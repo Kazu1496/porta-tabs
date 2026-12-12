@@ -164,7 +164,7 @@ header button,
   height: 42px;
   padding: 0 15px;
 }
-.primary {
+button.primary {
   background: var(--purple);
   color: white;
   border: 1px solid #574bdd;
@@ -1169,4 +1169,37 @@ dialog small,
 }
 #restartNote {
   color: #9e5810;
+}
+
+#strip #updates.available {
+  color: white;
+  background: #464473;
+}
+#strip #updates.available small {
+  background: #6359ef;
+  padding: 3px 6px;
+  border-radius: 6px;
+}
+#updateDialog .update-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 500;
+  margin: 18px 0;
+}
+#autoCheck {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--purple);
+}
+#downloadProgress {
+  width: 100%;
+  accent-color: var(--purple);
+  margin-bottom: 14px;
+}
+#updateDialog {
+  max-height: 94vh;
+  overflow: auto;
 }

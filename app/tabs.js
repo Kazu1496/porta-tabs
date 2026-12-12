@@ -1,6 +1,9 @@
 'use strict';
 let snapshot = { tabs: [], current: null, shared: {} };
-const folded = new Set();
+const folded = new Set(JSON.parse(localStorage.foldedGroups || '[]'));
+function saveGroups() {
+  localStorage.foldedGroups = JSON.stringify([...folded]);
+}
 const activeTab = () => snapshot.tabs.find((t) => t.id === snapshot.current);
 const accent = ['#7ab4ff', '#bba2ff', '#ffad66', '#6fceae', '#f497b2', '#65cce0'];
 
@@ -63,6 +66,7 @@ function drawStrip() {
       () => {
         if (collapsed) folded.delete(name);
         else folded.add(name);
+        saveGroups();
         drawStrip();
       },
       'fold',
@@ -136,7 +140,8 @@ function display(next, action) {
   if (action === 'changed' || changed || previous.tabs.length !== next.tabs.length) {
     if (changed && t) {
       $('#quick').value = '';
-      folded.clear();
+      const group = t.temp ? '一時タブ' : rows.find((r) => r.id === t.id)?.group || '未分類';
+      if (folded.delete(group)) saveGroups();
     }
     refresh().then(() => {
       if (changed) $('#tabs .chosen')?.scrollIntoView({ block: 'nearest' });
@@ -226,7 +231,16 @@ if (desktop) {
     await run('home');
     await refresh();
     const row = rows.find((r) => r.id === id);
-    if (row) edit(row);
+    if (row) {
+      edit(row);
+      editor.addEventListener(
+        'close',
+        () => {
+          if (!snapshot.current && snapshot.tabs.some((t) => t.id === id)) run('select', id);
+        },
+        { once: true },
+      );
+    }
   };
   request('state')
     .then((state) => display(state, 'changed'))

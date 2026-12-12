@@ -6,7 +6,8 @@ const { latest, download } = require('./releases');
 const { checkLocation, extract, replace } = require('./installer');
 const version = require('../package.json').version;
 class Updater {
-  constructor(root) {
+  constructor(root, onProgress) {
+    this.onProgress = onProgress;
     this.file = join(root, 'github-update.bin');
     this.busy = false;
   }
@@ -62,7 +63,7 @@ class Updater {
         const dest = checkLocation(process.execPath);
         const stage = await fs.promises.mkdtemp(join(dirname(dest), '.porta-update-'));
         try {
-          await download(this.asset, token, join(stage, 'update.zip'));
+          await download(this.asset, token, join(stage, 'update.zip'), fetch, this.onProgress);
           await extract(stage, this.asset.version);
           this.stage = stage;
         } catch (err) {

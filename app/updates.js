@@ -4,10 +4,21 @@ if (desktop) {
     button = $('#updateAction'),
     status = $('#updateStatus'),
     token = $('#token');
+  const auto = $('#autoCheck');
+  auto.checked = localStorage.checkOnStart === 'yes';
+  auto.onchange = () => {
+    localStorage.checkOnStart = auto.checked ? 'yes' : 'no';
+  };
+  const progress = $('#downloadProgress');
+  desktop.onProgress((value) => {
+    progress.value = value;
+    status.textContent = value === 100 ? '更新ファイルを検証中…' : 'ダウンロード中 ' + value + '%';
+  });
   let busy = false;
   let step = 'check';
   function render(state, checked) {
-    $('#version').textContent = 'v' + state.version;
+    $('#version').textContent = state.next ? '新版あり' : 'v' + state.version;
+    $('#updates').classList.toggle('available', !!state.next);
     $('#credentials').hidden = state.configured;
     $('#forgetToken').hidden = !state.configured;
     $('#restartNote').hidden = !state.ready;
@@ -32,6 +43,12 @@ if (desktop) {
   async function update(action) {
     if (busy) return;
     busy = true;
+    progress.hidden = action !== 'download';
+    progress.value = 0;
+    if (action === 'forget') {
+      auto.checked = false;
+      auto.onchange();
+    }
     for (const control of panel.querySelectorAll('button,input')) control.disabled = true;
     status.textContent =
       {
@@ -44,9 +61,11 @@ if (desktop) {
     try {
       const state = await request('update', action, key);
       if (state) render(state, action === 'check');
+      return state;
     } catch (e) {
       status.textContent = e.message;
     } finally {
+      progress.hidden = true;
       busy = false;
       for (const control of panel.querySelectorAll('button,input')) control.disabled = false;
     }
@@ -65,5 +84,7 @@ if (desktop) {
   button.onclick = () => update(step);
   $('#forgetToken').onclick = () => update('forget');
   $('#tokenPage').onclick = () => update('setup');
-  update('status');
+  update('status').then((state) => {
+    if (state?.configured && auto.checked && !panel.open) update('check');
+  });
 }

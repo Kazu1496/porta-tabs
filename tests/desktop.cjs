@@ -130,6 +130,15 @@ app
     await click('#form .primary');
     await waitFor(() => !a.row.temp);
     await waitFor('document.querySelector("#tabs").textContent.includes("QA")');
+    await waitFor(() => tabs.current === a.row.id);
+    await waitFor('document.querySelector("#keep").hidden');
+    await click('#tabs .fold');
+    await click('.opened .siteName');
+    await waitFor(() => tabs.current === b.row.id);
+    assert.equal(
+      await js('document.querySelector("#tabs .fold").getAttribute("aria-expanded")'),
+      'false',
+    );
     await tabs.close(a.row.id);
     await tabs.open(a.row, url);
     const restored = tabs.items.get(a.row.id);

@@ -14,7 +14,7 @@ jobs:
         include:
           - os: windows-latest
             name: Windows-x64
-          - os: macos-15
+          - os: macos-latest
             name: macOS-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
@@ -80,9 +80,20 @@ jobs:
             if ($proc) { break }
             Start-Sleep -Seconds 1
           }
-          if (!$proc) { throw 'Upgraded window missing' }
+          if (!$proc) {
+            Get-Process -Name Porta -ErrorAction SilentlyContinue | Format-List Path,Id,MainWindowHandle
+            throw 'Upgraded window missing'
+          }
           $proc.CloseMainWindow()
           if (!(Test-Path 'out/Update test/.porta-update-*/previous/old.txt')) { throw 'Backup missing' }
+      - name: Show updater diagnostics on failure
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -d "out/Update test" ]]; then
+            find "out/Update test" -maxdepth 3 -type d
+            cat "out/Update test"/.porta-update-*/install.log || true
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: Porta-${{ matrix.name }}
@@ -114,3 +125,20 @@ jobs:
           gh release create "$tag" release/Porta-Windows-x64.zip release/Porta-macOS-arm64.zip \
             --target "$GITHUB_SHA" --title "Porta $tag" \
             --notes 'Windows x64 / Mac Apple シリコン向け試験版。発行元署名・公証はありません。インストールとアプリ内更新の手順は README をご覧ください。'
+
+  verify-download:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check published files with the in-app downloader
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tests/published.cjs

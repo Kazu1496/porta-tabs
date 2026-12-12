@@ -43,6 +43,7 @@ async function extract(stage, version) {
 // the new process has started. The helper runs outside both application folders.
 const shellScript = `
 set -eu
+echo ready > "$PORTA_STAGE/ready"
 for i in {1..120}; do
   if ! kill -0 "$PORTA_PID" 2>/dev/null; then break; fi
   sleep 0.5
@@ -61,6 +62,7 @@ $ErrorActionPreference = 'Stop'
 $old = Join-Path $env:PORTA_STAGE 'previous'
 $new = Join-Path $env:PORTA_STAGE 'Porta-win32-x64'
 $dest = $env:PORTA_DEST
+[IO.File]::WriteAllText((Join-Path $env:PORTA_STAGE 'ready'), 'ready')
 $parent = Get-Process -Id $env:PORTA_PID -ErrorAction SilentlyContinue
 if ($parent -and !$parent.WaitForExit(60000)) { exit 1 }
 try {
@@ -68,9 +70,12 @@ try {
     try { [IO.Directory]::Move($dest, $old); break }
     catch { if ($i -eq 49) { throw }; Start-Sleep -Milliseconds 300 }
   }
+  Write-Output "Previous version backed up"
   [IO.Directory]::Move($new, $dest)
+  Write-Output "Starting updated version"
   Start-Process -FilePath (Join-Path $dest 'Porta.exe') -WorkingDirectory $dest
 } catch {
+  Write-Output $_.Exception.Message
   if (Test-Path -LiteralPath $old) {
     if (Test-Path -LiteralPath $dest) { [IO.Directory]::Move($dest, (Join-Path $env:PORTA_STAGE 'failed')) }
     [IO.Directory]::Move($old, $dest)
@@ -86,14 +91,28 @@ async function replace(dest, stage) {
   const args = mac
     ? ['-c', shellScript]
     : ['-NoProfile', '-NonInteractive', '-Command', powerScript];
-  const child = spawn(command, args, {
-    cwd: dirname(dest),
-    windowsHide: true,
-    detached: true,
-    stdio: 'ignore',
-    env: { ...process.env, PORTA_DEST: dest, PORTA_PID: String(process.pid), PORTA_STAGE: stage },
-  });
-  await once(child, 'spawn');
+  const log = fs.openSync(join(stage, 'install.log'), 'a', 0o600);
+  let child;
+  try {
+    child = spawn(command, args, {
+      cwd: dirname(dest),
+      windowsHide: true,
+      detached: true,
+      stdio: ['ignore', log, log],
+      env: { ...process.env, PORTA_DEST: dest, PORTA_PID: String(process.pid), PORTA_STAGE: stage },
+    });
+    await once(child, 'spawn');
+  } finally {
+    fs.closeSync(log);
+  }
   child.unref();
+  // Do not exit if the OS refuses to start the helper.
+  for (let i = 0; i < 150; i++) {
+    if (fs.existsSync(join(stage, 'ready'))) return;
+    if (child.exitCode !== null) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (child.exitCode === null) child.kill();
+  throw Error('更新プログラムを起動できませんでした。');
 }
 module.exports = { checkLocation, extract, replace, bundle, exe };

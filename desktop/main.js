@@ -42,7 +42,11 @@ function show() {
 async function boot(opts = {}) {
   const root = app.getPath('userData');
   const store = new Store(root);
-  const updater = opts.updater || new Updater(root);
+  const updater =
+    opts.updater ||
+    new Updater(root, (percent) => {
+      if (win && !win.isDestroyed()) win.webContents.send('update-progress', percent);
+    });
   const find = opts.find || detect;
   const launchPassword = opts.launchPassword || (() => shell.openExternal('onepassword://'));
   let queue = Promise.resolve();

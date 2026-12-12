@@ -49,7 +49,7 @@ async function latest(token, version, platform, request = fetch) {
   if (res.status !== 200) throw Error('GitHub で更新を確認できません。');
   return release(await res.json(), version, platform);
 }
-async function download(asset, token, file, request = fetch) {
+async function download(asset, token, file, request = fetch, progress = () => {}) {
   const signal = AbortSignal.timeout(300000);
   let res = await github('assets/' + asset.id, token, 'application/octet-stream', signal, request);
   if (res.status === 302) {
@@ -68,13 +68,19 @@ async function download(asset, token, file, request = fetch) {
   }
   if (res.status !== 200 || !res.body) throw Error('更新ファイルを取得できません。');
   const hash = createHash('sha256');
-  let bytes = 0;
+  let bytes = 0,
+    percent = -1;
   await pipeline(
     res.body,
     new Transform({
       transform(chunk, _, cb) {
         bytes += chunk.length;
         if (bytes > asset.size) return cb(Error('ファイルのサイズが一致しません。'));
+        const done = Math.floor((100 * bytes) / asset.size);
+        if (done > percent) {
+          percent = done;
+          progress(done);
+        }
         hash.update(chunk);
         cb(null, chunk);
       },

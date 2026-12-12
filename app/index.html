@@ -221,6 +221,16 @@
         /></label>
         <small>確認後、OS の暗号化機能を使ってこの端末に保存します。</small>
       </div>
+      <label class="update-toggle"
+        ><input id="autoCheck" type="checkbox" /> 起動時に新しいバージョンを確認する</label
+      >
+      <progress
+        id="downloadProgress"
+        hidden
+        max="100"
+        value="0"
+        aria-label="ダウンロード進捗"
+      ></progress>
       <button id="forgetToken" hidden>保存したトークンを削除</button>
       <p id="restartNote" hidden>
         再起動で一時タブと編集中の内容は失われます。必要なタブや作業を先に保存してください。
