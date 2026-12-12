@@ -22,8 +22,8 @@ const browsers = {
 function candidates(key, platform = process.platform, env = process.env) {
   const b = browsers[key];
   if (platform === 'darwin')
-    return ['/Applications', path.join(env.HOME, 'Applications')].map((base) =>
-      path.join(base, b.mac + '.app', 'Contents', 'MacOS', b.mac),
+    return ['/Applications', path.posix.join(env.HOME, 'Applications')].map((base) =>
+      path.posix.join(base, b.mac + '.app', 'Contents', 'MacOS', b.mac),
     );
   if (platform === 'win32')
     return [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA]

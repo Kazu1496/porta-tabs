@@ -29,6 +29,8 @@ jobs:
       - run: npm test
       - run: npm run smoke
         timeout-minutes: 2
+      - run: node tests/browser.cjs
+        timeout-minutes: 2
       - run: npm run package
       - name: Verify and archive Mac application
         if: runner.os == 'macOS'
@@ -36,7 +38,7 @@ jobs:
           bundle=out/Porta-darwin-arm64/Porta.app
           codesign --force --deep --sign - "$bundle"
           codesign --verify --deep --strict "$bundle"
-          lipo -verify_arch arm64 "$bundle/Contents/MacOS/Porta"
+          lipo "$bundle/Contents/MacOS/Porta" -verify_arch arm64
           "$bundle/Contents/MacOS/Porta" &
           pid=$!
           sleep 5
