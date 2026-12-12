@@ -55,9 +55,62 @@ jobs:
           $proc.CloseMainWindow()
           if (!$proc.WaitForExit(10000)) { throw 'Porta did not exit' }
           7z a -tzip Porta-Windows-x64.zip .\out\Porta-win32-x64
+      - name: Stage the archive and restart via the native updater
+        run: npx --no-install electron tests/stage.cjs
+        timeout-minutes: 2
+      - name: Confirm upgraded Mac app started
+        if: runner.os == 'macOS'
+        run: |
+          for i in {1..40}; do
+            pid=$(pgrep -f '/Update test/Porta.app/Contents/MacOS/Porta' | head -1 || true)
+            if [[ -n "$pid" ]]; then break; fi
+            sleep 1
+          done
+          test -n "$pid"
+          sleep 3
+          kill -0 "$pid"
+          kill "$pid"
+          test -f "out/Update test"/.porta-update-*/previous/old.txt
+      - name: Confirm upgraded Windows app started
+        if: runner.os == 'Windows'
+        run: |
+          $path = Join-Path $pwd 'out\Update test\Porta-win32-x64\Porta.exe'
+          for ($i=0; $i -lt 45; $i++) {
+            $proc = Get-Process -Name Porta -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $path -and $_.MainWindowHandle.ToInt64() }
+            if ($proc) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (!$proc) { throw 'Upgraded window missing' }
+          $proc.CloseMainWindow()
+          if (!(Test-Path 'out/Update test/.porta-update-*/previous/old.txt')) { throw 'Backup missing' }
       - uses: actions/upload-artifact@v4
         with:
           name: Porta-${{ matrix.name }}
           path: Porta-*.zip
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v')
+    needs: desktop
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish tested packages to private GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(git log -1 --format=%s)" == "Release $tag" ]]
+          gh release create "$tag" release/Porta-Windows-x64.zip release/Porta-macOS-arm64.zip \
+            --target "$GITHUB_SHA" --title "Porta $tag" \
+            --notes 'Windows x64 / Mac Apple シリコン向け試験版。発行元署名・公証はありません。インストールとアプリ内更新の手順は README をご覧ください。'

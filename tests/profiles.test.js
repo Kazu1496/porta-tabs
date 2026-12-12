@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Store, address, safe } = require('../desktop/store');
+const { Store, address, safe, destination } = require('../desktop/store');
 const { mkdtempSync, rmSync, existsSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -71,6 +71,14 @@ test('bookmarks migrate once without importing old profile data or transient tab
 test('storage remains per-tab even for matching sites and names across groups', (t) => {
   const dir = fixture(t);
   const s = new Store(dir);
+  assert.equal(s.rows.length, 0);
+  s.change('add', null, {
+    name: 'Work',
+    theme: 1,
+    service: 'custom',
+    url: 'https://example.org/',
+    group: 'work',
+  });
   const a = s.rows[0];
   s.change('add', null, { ...a, group: 'QA' });
   const b = s.rows.at(-1);
@@ -95,4 +103,14 @@ test('web navigation accepts HTTPS and loopback only', () => {
     'chrome://settings',
   ])
     assert.throws(() => address(url));
+});
+
+test('web search is explicit and unsafe protocols are never forwarded', () => {
+  assert.equal(
+    destination('猫 画像'),
+    'https://www.google.com/search?q=' + encodeURIComponent('猫 画像'),
+  );
+  assert.equal(destination('example.org/a?q=1'), 'https://example.org/a?q=1');
+  assert.throws(() => destination('file:///tmp'));
+  assert.throws(() => destination('https://user:pw@example.org/'));
 });

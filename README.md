@@ -1,19 +1,31 @@
-# Porta Desktop 0.3
+# Porta Desktop 0.4
 
-Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。画面左のグループからサイトを選ぶと、Porta の中で切り替わります。通常のブラウジングに Chrome・Edge・Firefox のインストールは不要です。
+Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。検索語か URL を入力してサイトを開き、左のグループからタブを切り替えます。通常のブラウジングに Chrome・Edge・Firefox のインストールは不要です。
 
 ![独立タブとグループ](docs/tabs.png)
 
 ## インストール
 
-[GitHub Actions の Porta Desktop](../../actions/workflows/desktop.yml) で成功した実行結果を開き、Artifacts から対象の ZIP をダウンロードしてください。中の配布用 ZIP も展開します。
+[最新のリリース](https://github.com/Kazu1496/porta-tabs/releases/latest) から、ご利用の OS 用の ZIP を一度ダウンロードします。旧版（0.3 以前）からの入れ替えもこの手順です。
 
-- **Windows x64** — フォルダごと展開し、同梱ファイルをそのままにして `Porta.exe` を起動します。
-- **macOS arm64** — `Porta.app` をアプリケーションフォルダに移して起動します。
+- **Windows x64** — Porta-Windows-x64.zip をユーザーが書き込める場所に展開し、Porta-win32-x64 フォルダの中の Porta.exe を起動します。フォルダ名は変更せず、個人ファイルは入れないでください。
+- **macOS arm64** — Porta-macOS-arm64.zip を展開し、Porta.app をホーム内の「アプリケーション」（~/Applications）など書き込み可能な場所へ移して起動します。
 
 試験版です。Windows の発行元署名や Apple Developer ID 署名・公証がないため、OS や組織の設定によっては実行が制限されます。
 
+## アプリ内で更新する
+
+1. 左下の「アップデート」を開きます。非公開リポジトリのため、初回に「GitHub でトークンを作成」を選び、Fine-grained token の対象を Kazu1496/porta-tabs だけに、Contents を Read-only に設定します。書き込み権限は不要です。
+2. 発行した値を Porta の更新画面にのみ入力し「更新を確認」を押します。認証成功後は OS の暗号化機能で保護し、端末内に保存します。期限切れの場合は「保存したトークンを削除」から再設定してください。GitHub 上での失効は別途必要です。
+3. 新しい版では「ダウンロード」→「再起動して更新」を選べます。更新前に作業中の内容と一時タブを保存してください。保存済みのタブデータや設定はアプリ本体と別の場所に保管されます。
+
+更新確認は手動です。GitHub Releases の配布サイズと SHA-256、内包バージョンを検証します。旧版はアプリの隣の `.porta-update-*/previous` に退避します。動作を確認してから不要な旧版を整理してください。ハッシュは GitHub の配布情報に依存し、発行元の署名に代わるものではありません。
+
+![更新画面](docs/update.png)
+
 ## タブとグループ
+
+- ホームで検索語や URL を入力すると新しいタブが開きます。タブ内のアドレスバーでは同じタブ内で移動します。検索語は Google に送信されます。サイトを開くと favicon を取得し、画像が取得できない場合は頭文字を表示します。
 
 - 「サイトを追加」で開始 URL、名前、グループを登録します。グループ欄には任意の名前を入力できます。左側のサイトを右クリックすると編集できます。
 - 同じサイトでも、別のカードや「新しい独立タブ」で開くと Cookie とローカルストレージが分離されます。グループは表示上の整理にだけ使います。同じカードをもう一度選ぶと既存タブに戻ります。
@@ -46,3 +58,6 @@ Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。画
 Node.js 24 で `npm ci` → `npm test` → `npm run smoke` → `npm start`。内蔵タブには Electron の WebContentsView とタブごとに異なる Session を使用します。テストではローカル HTTP サーバーで実際のサイトデータ分離・再利用・消去を確認します。1Password や外部アプリの呼び出しはテスト用に置き換えています。実際の保管庫は使用しません。
 
 `npm run package` でホスト OS に対応するアプリを out/ に生成します。GitHub Actions は Windows と macOS で起動を確認します。GitHub と AWS のアイコンは [Simple Icons 11.15.0](https://github.com/simple-icons/simple-icons/tree/11.15.0) を使用しました。各商標は各権利者に帰属します。
+
+
+配布する際は package.json とロックファイルのバージョンを更新し、main に「Release v0.4.0」のようにバージョンと一致する件名でコミットします。両 OS で配布物を展開し、更新処理による差し替えと再起動のテストが成功すると GitHub Releases に配布用 ZIP を登録します。

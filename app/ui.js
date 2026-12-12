@@ -76,8 +76,7 @@ const matches = (a, f) =>
   (f === 'favorite' ? a.favorite : f === 'temp' ? a.temp : !a.temp && a.service === f);
 function drawNav() {
   nav.replaceChildren();
-  for (const id of [...Object.keys(filters), ...Object.keys(services)]) {
-    if (id === 'google') nav.append(el('h3', '', 'サービス'));
+  for (const id of Object.keys(filters)) {
     const label = filters[id]?.[0] || services[id].name;
     const b = btn(label, null, () => {
       filter = id;
@@ -147,7 +146,7 @@ function card(a) {
     cover = el('div', 'cover');
   cover.style.backgroundImage = 'url(icons/view' + a.theme + '.svg)';
   const badge = el('div', 'badge');
-  badge.append(a.temp ? icon('temp') : logo(a.service));
+  badge.append(desktop ? siteIcon(a) : a.temp ? icon('temp') : logo(a.service));
   cover.append(badge);
   if (!a.temp)
     cover.append(
@@ -162,7 +161,7 @@ function card(a) {
     name = el('h2', '', a.name);
   const sub = a.temp
     ? '一時セッション'
-    : a.service === 'custom'
+    : desktop || a.service === 'custom'
       ? new URL(a.url).hostname
       : services[a.service].name;
   text.append(name, el('span', 'sub', sub));
@@ -225,15 +224,16 @@ function draw() {
   for (const key of ['grid', 'list']) $('#' + key).setAttribute('aria-pressed', mode === key);
   const q = query.value.trim().toLowerCase();
   const result = rows.filter(
-    (a) =>
-      matches(a, filter) &&
-      [a.name, a.url, a.group, services[a.service].name].join(' ').toLowerCase().includes(q),
+    (a) => matches(a, filter) && [a.name, a.url, a.group].join(' ').toLowerCase().includes(q),
   );
   if (sort.value === 'live') result.sort((a, b) => b.count - a.count);
-  if (['service', 'name'].includes(sort.value))
+  if (sort.value === 'name')
     result.sort((a, b) => a[sort.value].localeCompare(b[sort.value], 'ja'));
   result.forEach((a) => cards.append(card(a)));
-  $('#empty').hidden = !!result.length;
+  const welcome = !!desktop && !rows.length && filter === 'all';
+  $('#welcome').hidden = !welcome;
+  $('.toolbar').hidden = welcome;
+  $('#empty').hidden = welcome || !!result.length;
   $('#empty').textContent = q
     ? '一致するセッションがありません。'
     : filter === 'temp'
@@ -248,15 +248,15 @@ function pick(index) {
 }
 function edit(row) {
   editing = row;
-  const s = row?.service || (Object.hasOwn(services, filter) ? filter : 'custom');
+
   $('#editTitle').textContent = row
     ? row.temp
       ? '名前を付けて保存'
       : 'セッションを編集'
     : 'セッションを追加';
-  $('#service').value = s;
+
   $('#name').value = row?.name || '';
-  $('#url').value = row?.url || services[s].url;
+  $('#url').value = row?.url || '';
   pick(row?.theme ?? rows.length % colors.length);
   $('#warning').textContent = row?.store
     ? 'このコンテナーの Cookie とログイン状態を引き継ぎます。'
@@ -276,12 +276,6 @@ function edit(row) {
   $('.error').textContent = '';
   editor.showModal();
 }
-for (const [id, s] of Object.entries(services)) $('#service').add(new Option(s.name, id));
-$('#service').onchange = () => {
-  const input = $('#url');
-  if (!input.value || Object.values(services).some((s) => s.url === input.value))
-    input.value = services[$('#service').value].url;
-};
 landscapes.forEach((label, i) => {
   const b = btn(label, null, () => pick(i));
   b.textContent = '';
@@ -294,7 +288,7 @@ $('#form').onsubmit = async (e) => {
   const data = {
     group: $('#groupName').value,
     name: $('#name').value,
-    service: $('#service').value,
+    service: editing?.service || 'custom',
     url: $('#url').value,
     theme,
   };
@@ -338,6 +332,7 @@ $('#add').onclick = () => edit();
 if (desktop) {
   document.body.classList.add('desktop');
   $('#groupField').hidden = false;
+  $('#webSearch').hidden = false;
   $('#new').onclick = () => act('temp');
   $('#help').onclick = () =>
     ask(

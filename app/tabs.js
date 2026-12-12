@@ -4,6 +4,16 @@ const folded = new Set();
 const activeTab = () => snapshot.tabs.find((t) => t.id === snapshot.current);
 const accent = ['#7ab4ff', '#bba2ff', '#ffad66', '#6fceae', '#f497b2', '#65cce0'];
 
+function siteIcon(row, tab) {
+  const src = tab?.icon || row.icon;
+  if (src?.startsWith('data:image/png;base64,')) {
+    const img = el('img', 'favicon');
+    img.src = src;
+    img.alt = '';
+    return img;
+  }
+  return el('span', 'initial', Array.from(tab?.title || row.name || '?')[0].toUpperCase());
+}
 function drawStrip() {
   const strip = $('#tabs'),
     scroll = strip.scrollTop;
@@ -14,7 +24,7 @@ function drawStrip() {
     const label = row.temp ? '一時タブ' : row.group || '未分類';
     const title = row.temp ? tab?.title || row.name : row.name;
     if (
-      ![label, title, row.name, row.url, services[row.service].name, tab?.title]
+      ![label, title, row.name, row.url, tab?.url, tab?.title]
         .join(' ')
         .toLowerCase()
         .includes(term)
@@ -24,7 +34,7 @@ function drawStrip() {
     const line = el('div', 'site' + (row.id === snapshot.current ? ' chosen' : ''));
     const open = btn(title, null, () => run('switch', row.id), 'siteName');
     const badge = el('span', 'mini');
-    badge.append(row.temp ? icon('temp') : logo(row.service));
+    badge.append(siteIcon(row, tab));
     open.replaceChildren(badge, el('span', 'siteTitle', title));
     open.title = [row.name, tab?.title || row.url].filter(Boolean).join(' · ');
     line.append(open);
@@ -116,8 +126,8 @@ function display(next, action) {
       input.select();
     }
   } else if (action === 'address') {
-    query.focus();
-    query.select();
+    $('#keywords').focus();
+    $('#keywords').select();
   }
   if (action === 'quick') {
     $('#quick').focus();
@@ -131,6 +141,9 @@ function display(next, action) {
     refresh().then(() => {
       if (changed) $('#tabs .chosen')?.scrollIntoView({ block: 'nearest' });
     });
+  } else if (action === 'icon') {
+    drawStrip();
+    if (!t) schedule();
   } else if (next.tabs.some((tab, i) => tab.title !== previous.tabs[i]?.title)) drawStrip();
 }
 async function showSettings() {
@@ -161,6 +174,15 @@ async function apply(install) {
 }
 if (desktop) {
   $('#chrome').hidden = false;
+  $('#webSearch').onsubmit = (e) => {
+    e.preventDefault();
+    const value = $('#keywords').value.trim();
+    if (value) {
+      run('search', null, { url: value });
+      $('#keywords').value = '';
+    }
+  };
+
   desktop.onTabs(display);
   $('#home').onclick = () => run('home');
   $('#plus').onclick = () => run('temp');

@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { starter, validate } = require('../app/model');
+const { validate } = require('../app/model');
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
 function address(input) {
@@ -22,6 +22,17 @@ function address(input) {
   )
     throw Error('HTTPS のアドレスを入力してください。');
   return u.href;
+}
+function destination(input) {
+  const value = String(input || '').trim();
+  if (!value) throw Error('検索語か URL を入力してください。');
+  // Do not turn explicit schemes or pasted credentials into search queries.
+  if (
+    /^[a-z][\w+.-]*:/i.test(value) ||
+    (!/[\s]/.test(value) && (/[.@。]/.test(value) || value === 'localhost'))
+  )
+    return address(value);
+  return 'https://www.google.com/search?q=' + encodeURIComponent(value);
 }
 function safe(url) {
   try {
@@ -43,7 +54,7 @@ class Store {
     } else {
       // Import the previous launcher's bookmarks, never its browser data.
       const old = path.join(root, 'sessions.json');
-      const initial = fs.existsSync(old) ? JSON.parse(fs.readFileSync(old, 'utf8')) : starter;
+      const initial = fs.existsSync(old) ? JSON.parse(fs.readFileSync(old, 'utf8')) : [];
       this.rows = initial
         .filter((r) => !r.temp)
         .map((r, i) => ({
@@ -102,12 +113,14 @@ class Store {
       )
         throw Error('このサービスでは同じ名前が使われています。');
       if (op === 'add') this.rows.push({ ...fields, id: randomUUID(), favorite: false });
-      else if (row) Object.assign(row, fields, { temp: false });
-      else throw Error('タブは閉じられました。');
+      else if (row) {
+        if (row.url && new URL(row.url).origin !== new URL(fields.url).origin) delete row.icon;
+        Object.assign(row, fields, { temp: false });
+      } else throw Error('タブは閉じられました。');
     } else if (op === 'favorite' && row) row.favorite = !row.favorite;
     else if (op === 'delete' && row) this.rows = this.rows.filter((r) => r !== row);
     else throw Error('セッションが見つかりません。');
     this.save();
   }
 }
-module.exports = { Store, address, safe };
+module.exports = { Store, address, safe, destination };

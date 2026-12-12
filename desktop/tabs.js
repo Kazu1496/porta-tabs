@@ -1,7 +1,8 @@
 'use strict';
 const { WebContentsView, session, Menu } = require('electron');
 const { randomUUID } = require('node:crypto');
-const { address, safe } = require('./store');
+const { observe } = require('./favicon');
+const { address, safe, destination } = require('./store');
 const height = 58,
   side = 224;
 class Tabs {
@@ -60,6 +61,7 @@ class Tabs {
         name: t.row.name,
         temp: t.row.temp,
         theme: t.row.theme,
+        icon: t.icon,
         title: t.wc.getTitle().slice(0, 200),
         url: t.wc.getURL() || t.initial,
         loading: t.wc.isLoading(),
@@ -144,6 +146,9 @@ class Tabs {
     const wc = view.webContents;
     const t = { row, view, wc, initial: '', error: '' };
     this.items.set(row.id, t);
+    observe(t, this.store, () => {
+      if (this.items.get(row.id) === t) this.send('icon');
+    });
     this.keys(wc);
     this.win.contentView.addChildView(view);
     wc.setWindowOpenHandler(({ url }) => {
@@ -230,6 +235,8 @@ class Tabs {
           const url = view?.wc.getURL();
           return {
             ...r,
+            icon: view?.icon || r.icon,
+            name: r.temp && view?.wc.getTitle() ? view.wc.getTitle().slice(0, 40) : r.name,
             store: !!view,
             count: view ? 1 : 0,
             url: r.temp && url?.startsWith('https://') ? new URL(url).origin + '/' : r.url,
@@ -237,6 +244,8 @@ class Tabs {
         });
       case 'state':
         return this.snapshot();
+      case 'search':
+        return this.temp(destination(data.url));
       case 'temp':
         return this.temp(data?.url);
       case 'home':
@@ -252,7 +261,7 @@ class Tabs {
         if (row) return this.open(row);
         break;
       case 'navigate':
-        if (t) return this.navigate(t, data.url);
+        if (t) return this.navigate(t, destination(data.url));
         break;
       case 'back':
       case 'forward':
@@ -273,6 +282,10 @@ class Tabs {
         break;
       default:
         this.store.change(op, id, data);
+        if (op === 'edit' && t?.icon && new URL(t.wc.getURL()).origin === new URL(row.url).origin) {
+          row.icon = t.icon;
+          this.store.save();
+        }
         this.send('changed');
         return;
     }

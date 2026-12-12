@@ -8,8 +8,19 @@ const assert = require('node:assert/strict');
 const { boot } = require('../desktop/main');
 app.setPath('userData', mkdtempSync(join(tmpdir(), 'porta-ui-')));
 const server = http.createServer((req, res) => {
+  if (req.url === '/favicon.ico') {
+    res.setHeader('Content-Type', 'image/png');
+    return res.end(
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    );
+  }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.end('<title>Session test</title><h1>Porta</h1><a href="/next" target="_blank">new tab</a>');
+  res.end(
+    '<link rel="icon" href="/favicon.ico"><title>Session test</title><h1>Porta</h1><a href="/next" target="_blank">new tab</a>',
+  );
 });
 app
   .whenReady()
@@ -45,9 +56,19 @@ app
         (await win.webContents.capturePage()).toPNG(),
       );
     }
-    await waitFor('document.querySelectorAll("article").length===6');
+    await waitFor('!document.querySelector("#welcome").hidden');
     assert.equal(await js('typeof require'), 'undefined');
     await screenshot('');
+    await click('#updates');
+    await waitFor(
+      'document.querySelector("#updateDialog").open && !document.querySelector("#updateAction").disabled',
+    );
+    assert.equal(
+      await js("document.querySelector('#version').textContent"),
+      'v' + require('../package.json').version,
+    );
+    await screenshot('-update');
+    await click('#updateDialog .cancel');
     await click('#preferences');
     await waitFor('document.querySelector("#setup").open');
     await js("document.querySelector('#companion').value='edge'");
@@ -72,7 +93,17 @@ app
       );
       return t;
     }
-    const a = await fresh();
+    assert.ok(await js('!document.querySelector("#service")'));
+    await js(
+      "document.querySelector('#keywords').value=" +
+        JSON.stringify(url) +
+        ";document.querySelector('#webSearch').requestSubmit()",
+    );
+    await waitFor(() => tabs.items.size === 1);
+    const a = tabs.items.get(tabs.current);
+    await waitFor(() => a.icon?.startsWith('data:image/png;base64,'));
+    await waitFor('document.querySelector(".opened .favicon")!==null');
+    assert.equal(a.wc.getURL(), url);
     await a.wc.executeJavaScript(
       "document.cookie='who=alice; max-age=600';localStorage.name='alice'",
     );

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Porta – アカウント管理</title>
@@ -13,6 +13,7 @@
     <script defer src="model.js"></script>
     <script defer src="ui.js"></script>
     <script defer src="tabs.js"></script>
+    <script defer src="updates.js"></script>
   </head>
   <body>
     <div id="chrome" hidden>
@@ -29,6 +30,9 @@
         <button id="plus" aria-label="独立タブを追加" title="独立タブを追加">
           <span data-i="plus"></span>新しい独立タブ</button
         ><button id="preferences"><img src="icons/key.svg" alt="" />1Password 設定</button>
+        <button id="updates">
+          <span data-i="reload"></span>アップデート<small id="version"></small>
+        </button>
       </div>
       <div id="controls" hidden>
         <button id="back" aria-label="戻る"><span data-i="back"></span></button>
@@ -40,7 +44,7 @@
             id="address"
             dir="ltr"
             aria-label="アドレス"
-            placeholder="サイトのアドレスを入力"
+            placeholder="Google で検索、または URL を入力"
             autocomplete="off"
             spellcheck="false"
           />
@@ -63,7 +67,7 @@
         <form id="entry">
           <input
             id="destination"
-            placeholder="例：calendar.google.com"
+            placeholder="検索キーワードまたは URL"
             aria-label="開くサイト"
             autocomplete="off"
           /><button class="primary">開く <span data-i="arrow"></span></button>
@@ -82,6 +86,16 @@
       </footer>
     </aside>
     <main>
+      <form id="webSearch" hidden>
+        <span data-i="search"></span>
+        <input
+          id="keywords"
+          placeholder="Google で検索、または URL を入力"
+          aria-label="ウェブ検索または URL"
+          autocomplete="off"
+        />
+        <button class="primary">開く <span data-i="arrow"></span></button>
+      </form>
       <header>
         <h1 id="heading">すべてのセッション</h1>
         <button id="add"><span data-i="save"></span>セッションを追加</button
@@ -94,7 +108,7 @@
             id="query"
             type="search"
             aria-label="検索"
-            placeholder="名前・サービスで検索"
+            placeholder="保存したサイトを絞り込む"
           /><kbd>/</kbd></label
         >
         <div class="sort">
@@ -102,7 +116,7 @@
           ><select id="sort" aria-label="並べ替え">
             <option value="order">登録順</option>
             <option value="name">名前順</option>
-            <option value="service">サービス順</option>
+
             <option value="live">タブ数順</option></select
           ><span data-i="down"></span>
         </div>
@@ -117,12 +131,20 @@
       <div id="error" role="alert" hidden></div>
       <section id="cards" aria-label="アカウント"></section>
       <p id="empty" hidden></p>
+      <section id="welcome" hidden>
+        <div>
+          <img src="icons/porta.svg" alt="" />
+          <h2>いつものサイトを、ここに。</h2>
+          <p>
+            上の検索欄からサイトを開いて「保存」を押すと、<br />次回から左の一覧で切り替えられます。
+          </p>
+        </div>
+      </section>
     </main>
     <dialog id="editor">
       <form id="form">
         <h2 id="editTitle"></h2>
 
-        <label>サービス<select id="service"></select></label>
         <label id="groupField" hidden
           >グループ<input
             id="groupName"
@@ -180,6 +202,32 @@
       <button id="store" hidden>設定を保存して公式ストアを開く</button>
       <div class="actions">
         <button class="cancel">キャンセル</button><button class="primary" id="apply">保存</button>
+      </div>
+    </dialog>
+    <dialog id="updateDialog" aria-labelledby="updateTitle">
+      <h2 id="updateTitle">Porta のアップデート</h2>
+      <p id="updateStatus" role="status"></p>
+      <div id="credentials">
+        <p>非公開の配布ページを確認するため、初回のみ GitHub の読み取り権限が必要です。</p>
+        <button id="tokenPage">GitHub でトークンを作成 ↗</button>
+        <small>対象は Kazu1496/porta-tabs のみ、Contents は Read-only に設定します。</small>
+        <label
+          >Fine-grained token<input
+            id="token"
+            type="password"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="github_pat_…"
+        /></label>
+        <small>確認後、OS の暗号化機能を使ってこの端末に保存します。</small>
+      </div>
+      <button id="forgetToken" hidden>保存したトークンを削除</button>
+      <p id="restartNote" hidden>
+        再起動で一時タブと編集中の内容は失われます。必要なタブや作業を先に保存してください。
+      </p>
+      <div class="actions">
+        <button class="cancel">閉じる</button
+        ><button class="primary" id="updateAction">更新を確認</button>
       </div>
     </dialog>
     <dialog id="info">

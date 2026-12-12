@@ -1076,3 +1076,97 @@ dialog small,
   color: #bfc2dd;
   font-weight: 500;
 }
+#webSearch {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: white;
+  border: 1px solid #dedfeb;
+  box-shadow: 0 4px 16px #35395a08;
+  border-radius: 14px;
+  margin-bottom: 32px;
+  padding: 8px 9px 8px 18px;
+  color: #797e98;
+}
+#webSearch:focus-within,
+#entry:focus-within {
+  border-color: #8880ea;
+}
+#webSearch input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  border: 0;
+  color: #24243a;
+}
+#webSearch button {
+  padding: 11px 20px;
+}
+#welcome {
+  background: white url(icons/view0.svg) bottom center / 100% 38% no-repeat;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  text-align: center;
+  overflow: hidden;
+  margin-top: 30px;
+  height: clamp(340px, 53vh, 550px);
+}
+#welcome div {
+  height: 65%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: linear-gradient(#fff 70%, #ebf5ff);
+}
+#welcome img {
+  width: 46px;
+}
+#welcome p {
+  color: #737893;
+  line-height: 1.8;
+}
+.initial {
+  color: var(--purple);
+  font-size: 14px;
+  font-weight: 700;
+}
+.badge .initial {
+  font-size: 21px;
+}
+.favicon {
+  object-fit: contain;
+}
+#strip #updates {
+  color: #cdd0eb;
+}
+#version {
+  margin-left: auto;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+#updateDialog p {
+  font-size: 14px;
+  line-height: 1.7;
+  margin: 15px 0;
+}
+#updateDialog small {
+  display: block;
+  line-height: 1.6;
+  margin: 9px 0;
+}
+#updateDialog .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 24px;
+}
+#tokenPage,
+#forgetToken {
+  background: #f0effb;
+  color: #5348b9;
+}
+#restartNote {
+  color: #9e5810;
+}

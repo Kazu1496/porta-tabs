@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, Menu, dialog, shell } = require('electron')
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { companion, detect } = require('./profiles');
+const { Updater } = require('./updater');
 const { Store } = require('./store');
 const { Tabs } = require('./tabs');
 const page = join(__dirname, '../app/index.html');
@@ -41,6 +42,7 @@ function show() {
 async function boot(opts = {}) {
   const root = app.getPath('userData');
   const store = new Store(root);
+  const updater = opts.updater || new Updater(root);
   const find = opts.find || detect;
   const launchPassword = opts.launchPassword || (() => shell.openExternal('onepassword://'));
   let queue = Promise.resolve();
@@ -58,6 +60,7 @@ async function boot(opts = {}) {
     )
       throw Error('Invalid request');
     try {
+      if (msg.op === 'update') return { result: await updater.execute(msg.id, msg.data) };
       return {
         result: await enqueue(async () => {
           if (msg.op === 'available') return ['chrome', 'edge'].filter((key) => find(key));
