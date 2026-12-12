@@ -1,9 +1,13 @@
 'use strict';
 const desktop = window.porta;
 const browserNames = { chrome: 'Chrome', edge: 'Edge' };
-let installed = [];
+
 const $ = (s) => document.querySelector(s);
 const paths = {
+  back: 'M20 12H4m7-7-7 7 7 7',
+  forward: 'M4 12h16m-7-7 7 7-7 7',
+  reload: 'M20 10A8 8 0 1 0 20 15M20 4v6h-6',
+  close: 'M6 6l12 12M6 18 18 6',
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   list: 'M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11',
   star: 'M12 2l3 6.4 7 1-5 5 1.2 7-6.2-3.3-6.2 3.3 1.2-7-5-5 7-1Z',
@@ -100,7 +104,6 @@ function fail(e) {
 }
 async function refresh() {
   try {
-    if (desktop) installed = await request('available');
     rows = await request('read');
     draw();
   } catch (e) {
@@ -176,12 +179,7 @@ function card(a) {
   );
   menu.append(btn(a.temp ? '名前を付けて保存' : '編集', null, () => edit(a)));
   if (!a.temp) {
-    if (desktop) menu.append(btn('1Password を設定', null, () => setup(a)));
-    menu.append(
-      btn(desktop ? '新しい独立ウィンドウで開く' : '新しい独立タブで開く', null, () =>
-        desktop ? fresh(a) : act('temp', null, { url: a.url }),
-      ),
-    );
+    menu.append(btn('新しい独立タブで開く', null, () => act('temp', null, { url: a.url })));
     if (!desktop && a.count)
       menu.append(btn('同じセッションで別タブを開く', null, () => launch(a, 'open')));
   }
@@ -195,7 +193,7 @@ function card(a) {
           '「' +
             a.name +
             (desktop
-              ? '」の専用プロファイルを削除します。Cookie、履歴、ブックマーク、拡張機能など、このプロファイル内の全データが失われます。元に戻せません。'
+              ? '」のタブを閉じ、Porta 内の Cookie とサイトデータを削除します。元に戻せません。'
               : '」を削除します。専用コンテナーのタブはすべて閉じられ、Cookie とサイトデータが失われます。元に戻せません。'),
           '削除する',
           () => act('delete', a.id),
@@ -210,22 +208,17 @@ function card(a) {
     a.count ? 'state live' : 'state',
     a.missing ? '要再作成' : a.count ? a.count + ' タブ' : 'タブなし',
   );
-  if (desktop) state.textContent = browserNames[a.browser] + (a.count ? ' 起動中' : '');
-  const open = btn(desktop ? '開く' : a.count ? '切り替え' : '開く', null, () => launch(a), 'open');
+  const open = btn(a.count ? '切り替え' : '開く', null, () => launch(a), 'open');
   open.append(icon('arrow'));
   bottom.append(state);
   if (a.temp) bottom.append(btn('保存', null, () => edit(a), 'persist'));
-  if (desktop && !a.temp) {
-    const one = btn('1Password を設定', null, () => setup(a), 'one');
-    one.replaceChildren(logo('key'));
-    bottom.append(one);
-  }
   bottom.append(open);
   node.append(cover, text, more, menu, bottom);
   return node;
 }
 function draw() {
   drawNav();
+  if (desktop) drawStrip();
   $('#heading').textContent = filters[filter]?.[0] || services[filter].name;
   cards.className = mode;
   cards.replaceChildren();
@@ -234,23 +227,17 @@ function draw() {
   const result = rows.filter(
     (a) =>
       matches(a, filter) &&
-      [a.name, a.url, services[a.service].name].join(' ').toLowerCase().includes(q),
+      [a.name, a.url, a.group, services[a.service].name].join(' ').toLowerCase().includes(q),
   );
   if (sort.value === 'live') result.sort((a, b) => b.count - a.count);
   if (['service', 'name'].includes(sort.value))
     result.sort((a, b) => a[sort.value].localeCompare(b[sort.value], 'ja'));
   result.forEach((a) => cards.append(card(a)));
-  if (desktop && !installed.length)
-    fail(
-      Error('Google Chrome または Microsoft Edge をインストールして、Porta を開き直してください。'),
-    );
   $('#empty').hidden = !!result.length;
   $('#empty').textContent = q
     ? '一致するセッションがありません。'
     : filter === 'temp'
-      ? desktop
-        ? '「独立ウィンドウを開く」で新しいプロファイルを作れます。'
-        : '「独立タブを開く」で、Cookie が分かれた新しいタブを作れます。'
+      ? '「独立タブを開く」で、Cookie が分かれた新しいタブを作れます。'
       : filter === 'favorite'
         ? 'カードの ☆ でお気に入りに追加できます。'
         : '「セッションを追加」から、よく使うサイトを登録できます。';
@@ -275,13 +262,17 @@ function edit(row) {
     ? 'このコンテナーの Cookie とログイン状態を引き継ぎます。'
     : '初めて開くときに専用のコンテナーを作成します。';
   if (desktop) {
-    const select = $('#browserChoice');
-    choices(select, row?.browser);
-    select.disabled = !!row?.store;
-    $('#warning').textContent = row?.store
-      ? '既存のログイン状態とブラウザを引き継ぎます。'
-      : '初回起動時に専用プロファイルを作成します。';
+    $('#groupName').value = row?.group || '';
+    $('#groups').replaceChildren(
+      ...[...new Set(['仕事', 'プライベート', ...rows.map((r) => r.group).filter(Boolean)])].map(
+        (g) => new Option(g, g),
+      ),
+    );
   }
+  if (desktop)
+    $('#warning').textContent = row?.store
+      ? 'このタブの Cookie とログイン状態を引き継ぎます。'
+      : 'このセッション専用の Cookie 領域を使います。';
   $('.error').textContent = '';
   editor.showModal();
 }
@@ -301,7 +292,7 @@ landscapes.forEach((label, i) => {
 $('#form').onsubmit = async (e) => {
   e.preventDefault();
   const data = {
-    browser: $('#browserChoice').value,
+    group: $('#groupName').value,
     name: $('#name').value,
     service: $('#service').value,
     url: $('#url').value,
@@ -336,57 +327,22 @@ document.addEventListener('keydown', (event) => {
     !event.ctrlKey &&
     !event.altKey &&
     !$('dialog[open]') &&
-    document.activeElement !== query
+    document.activeElement !== query &&
+    !event.target.matches('input')
   ) {
     event.preventDefault();
     query.focus();
   }
 });
 $('#add').onclick = () => edit();
-function choices(select, preferred) {
-  select.replaceChildren();
-  for (const key of new Set([...installed, ...(preferred ? [preferred] : [])]))
-    select.add(new Option(browserNames[key] + (installed.includes(key) ? '' : '（未検出）'), key));
-  if (preferred) select.value = preferred;
-}
-function setup(row) {
-  const target = $('#target');
-  target.replaceChildren();
-  for (const a of rows.filter((a) => !a.temp))
-    target.add(
-      new Option(
-        a.name + '  ·  ' + services[a.service].name + '  /  ' + browserNames[a.browser],
-        a.id,
-      ),
-    );
-  if (!target.length) return edit();
-  if (row) target.value = row.id;
-  $('#store').onclick = () => {
-    $('#setup').close();
-    act('install', target.value);
-  };
-  $('#setup').showModal();
-}
-function fresh(row) {
-  const select = $('#temporaryBrowser');
-  choices(select, row?.browser);
-  $('#createTemporary').onclick = () => {
-    $('#fresh').close();
-    act('temp', null, { url: row?.url, browser: select.value });
-  };
-  $('#fresh').showModal();
-}
 if (desktop) {
   document.body.classList.add('desktop');
-  $('#browserLabel').hidden = false;
-  $('#sort option[value=live]').textContent = '起動中を優先';
-  $('#new').lastChild.textContent = '独立ウィンドウを開く';
-  $('#new').onclick = () => fresh();
-  $('#password').onclick = () => setup();
+  $('#groupField').hidden = false;
+  $('#new').onclick = () => act('temp');
   $('#help').onclick = () =>
     ask(
       'Porta の使い方',
-      '「セッションを追加」で名前、ブラウザ、開始 URL を設定します。カードの「開く」で専用のウィンドウが開きます。初期の6件は未ログインです。\n\n別のアカウントを使う場合は、別のカードか「独立ウィンドウを開く」を使ってください。同じプロファイルのタブは Cookie を共有します。\n\n一時セッションを残すにはブラウザを終了する前に「保存」を押してください。Mac はウィンドウを閉じてもブラウザが動作し続ける場合があります。\n\nカードの鍵マークから 1Password 公式拡張を追加できます。',
+      '＋ で新しい独立タブを開けます。各タブは専用の Cookie 領域を持ち、閉じると一時データが消えます。ログインを残すには閉じる前に「保存」を選びます。\n\n保存済みカードを開くと同じタブに切り替わります。別のアカウントで開く場合は「…」から「新しい独立タブで開く」を選んでください。\n\nCtrl / ⌘ + T で新規タブ、L で URL 入力、W で閉じる、数字でタブ切り替え。1Password の共通設定は左下から開けます。',
     );
 } else {
   $('#new').onclick = () => act('temp');
@@ -419,15 +375,10 @@ function schedule() {
   clearTimeout(timer);
   timer = setTimeout(refresh, 120);
 }
-if (desktop) {
-  desktop.onChange((message) => {
-    if (message) fail(Error(message));
-    schedule();
-  });
-} else {
+if (!desktop) {
   browser.storage.onChanged.addListener(schedule);
   browser.tabs.onCreated.addListener(schedule);
   browser.tabs.onRemoved.addListener(schedule);
 }
 window.addEventListener('focus', schedule);
-refresh();
+if (!desktop) refresh();

@@ -1,25 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
+const { Store, address, safe } = require('../desktop/store');
 const { mkdtempSync, rmSync, existsSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { Profiles, candidates, browsers } = require('../desktop/profiles');
+const { companion, candidates, browsers } = require('../desktop/profiles');
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'porta-unit-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const calls = [];
-  const load = () =>
-    new Profiles(
-      dir,
-      () => {},
-      (key) => key,
-      async (...args) => {
-        calls.push(args);
-        return Object.assign(new EventEmitter(), { pid: process.pid });
-      },
-    );
-  return { load, calls, dir };
+  return dir;
 }
 test('detect Chrome and Edge in standard locations on both platforms', () => {
   assert.equal(
@@ -31,41 +20,79 @@ test('detect Chrome and Edge in standard locations on both platforms', () => {
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   );
 });
-test('separate saved sessions and store links use the intended profile across restarts', async (t) => {
-  const { load, calls } = fixture(t);
-  const p = load();
-  for (const { id } of p.rows) await p.execute({ op: 'switch', id });
-  assert.equal(new Set(calls.map((c) => c[1])).size, 6);
-  const { id } = p.rows[0];
-  await load().execute({ op: 'install', id });
-  assert.deepEqual(calls.at(-1), ['chrome', calls[0][1], browsers.chrome.store]);
-  await assert.rejects(p.execute({ op: 'edit', id, data: { ...p.rows[0], browser: 'edge' } }));
-  await assert.rejects(p.execute({ op: 'delete', id }));
+test('one global profile for extension setup and explicit origin-only browser launches', async (t) => {
+  const dir = fixture(t);
+  const calls = [];
+  const open = (target) =>
+    companion(
+      dir,
+      'edge',
+      target,
+      (k) => k,
+      async (...args) => calls.push(args),
+    );
+  await open(null);
+  await open('https://example.org/login?private=1#hash');
+  await open('https://example.com/page');
+  assert.equal(new Set(calls.map((c) => c[1])).size, 1);
+  assert.deepEqual(
+    calls.map((c) => c[2]),
+    [browsers.edge.store, 'https://example.org/', 'https://example.com/'],
+  );
+  await assert.rejects(open('file:///tmp/test'));
 });
-test('saving a temporary session keeps the same directory and removes only expired temporary profiles', async (t) => {
-  const { load, calls } = fixture(t);
-  const p = load();
-  for (let i = 0; i < 2; i++) await p.execute({ op: 'temp', data: { browser: 'edge' } });
-  const [a, b] = p.rows.slice(-2);
-  await p.execute({ op: 'edit', id: a.id, data: { ...a, url: 'https://example.com/' } });
-  await p.execute({ op: 'install', id: a.id });
-  assert.deepEqual(calls[2], ['edge', calls[0][1], browsers.edge.store]);
-  a.pid = b.pid = 2147483646;
-  p.cleanup();
-  assert.ok(existsSync(calls[0][1]));
-  assert.ok(!existsSync(calls[1][1]));
-  assert.equal(load().rows.length, 7);
+test('bookmarks migrate once without importing old profile data or transient tabs', (t) => {
+  const dir = fixture(t),
+    legacy = join(dir, 'sessions.json');
+  writeFileSync(
+    legacy,
+    JSON.stringify([
+      {
+        name: 'user',
+        theme: 2,
+        service: 'custom',
+        url: 'https://example.com',
+        pid: 7,
+        browser: 'edge',
+      },
+      { temp: true },
+    ]),
+  );
+  const s = new Store(dir);
+  assert.equal(s.rows.length, 1);
+  assert.equal(s.rows[0].pid, undefined);
+  assert.equal(s.rows[0].browser, undefined);
+  s.change('settings', null, { browser: 'chrome', showKey: false });
+  const next = new Store(dir);
+  assert.deepEqual(next.shared, { browser: 'chrome', showKey: false });
+  assert.deepEqual(next.rows, s.rows);
+  assert.ok(existsSync(legacy));
 });
-test('reject profile path traversal, invalid URLs and arbitrary executables', async (t) => {
-  const { load, calls, dir } = fixture(t);
-  const p = load();
-  for (const data of [
-    { browser: 'bad' },
-    { browser: 'chrome', url: 'file:///etc/passwd' },
-    { url: '--test' },
+test('storage remains per-tab even for matching sites and names across groups', (t) => {
+  const dir = fixture(t);
+  const s = new Store(dir);
+  const a = s.rows[0];
+  s.change('add', null, { ...a, group: 'QA' });
+  const b = s.rows.at(-1);
+  assert.notEqual(s.folder(a.id), s.folder(b.id));
+  assert.throws(() => s.folder('../BrowserProfiles'));
+  const unused = s.folder(b.id);
+  s.change('delete', b.id);
+  new Store(dir);
+  assert.ok(existsSync(s.folder(a.id)));
+  assert.ok(!existsSync(unused));
+});
+test('web navigation accepts HTTPS and loopback only', () => {
+  assert.equal(address('example.org'), 'https://example.org/');
+  assert.ok(safe('http://127.0.0.1:7000/'));
+  for (const url of [
+    'file:///tmp/index',
+    'javascript:alert(1)',
+    'onepassword://',
+    'http://example.org',
+    'https://user:pw@example.org',
+    'data:text/html,test',
+    'chrome://settings',
   ])
-    await assert.rejects(p.execute({ op: 'temp', data }));
-  assert.equal(calls.length, 0);
-  writeFileSync(join(dir, 'sessions.json'), JSON.stringify([{ id: '../foo', browser: 'edge' }]));
-  assert.throws(load);
+    assert.throws(() => address(url));
 });

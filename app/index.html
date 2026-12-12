@@ -12,8 +12,65 @@
     <link rel="stylesheet" href="style.css" />
     <script defer src="model.js"></script>
     <script defer src="ui.js"></script>
+    <script defer src="tabs.js"></script>
   </head>
   <body>
+    <div id="chrome" hidden>
+      <div id="strip">
+        <button id="home" title="セッション一覧">
+          <img src="icons/porta.svg" alt="" />Porta <small>ホーム</small>
+        </button>
+        <label class="quick"
+          ><span data-i="search"></span
+          ><input type="search" id="quick" placeholder="タブを検索" aria-label="タブを検索"
+        /></label>
+        <div id="tabs" aria-label="タブ一覧"></div>
+        <button id="newSite"><span data-i="save"></span>サイトを追加</button>
+        <button id="plus" aria-label="独立タブを追加" title="独立タブを追加">
+          <span data-i="plus"></span>新しい独立タブ</button
+        ><button id="preferences"><img src="icons/key.svg" alt="" />1Password 設定</button>
+      </div>
+      <div id="controls" hidden>
+        <button id="back" aria-label="戻る"><span data-i="back"></span></button>
+        <button id="forward" aria-label="進む"><span data-i="forward"></span></button>
+        <button id="reload" aria-label="再読み込み"><span data-i="reload"></span></button>
+        <form id="bar">
+          <span data-i="shield"></span
+          ><input
+            id="address"
+            dir="ltr"
+            aria-label="アドレス"
+            placeholder="サイトのアドレスを入力"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </form>
+        <button id="keep" title="現在のタブに名前を付けて保存">
+          <span data-i="save"></span>保存
+        </button>
+        <button id="key" title="1Password デスクトップアプリを開く">
+          <img src="icons/key.svg" alt="" />1Password
+        </button>
+        <button id="outside" hidden title="共通ブラウザでサイトのトップを開く">
+          外部で開く <span data-i="arrow"></span>
+        </button>
+      </div>
+      <div id="notice" role="alert" hidden></div>
+      <div id="blank" hidden>
+        <img src="icons/porta.svg" alt="" />
+        <h2>新しい独立タブ</h2>
+        <p>このタブの Cookie はほかのタブと共有されません。</p>
+        <form id="entry">
+          <input
+            id="destination"
+            placeholder="例：calendar.google.com"
+            aria-label="開くサイト"
+            autocomplete="off"
+          /><button class="primary">開く <span data-i="arrow"></span></button>
+        </form>
+        <small>ログイン状態を残すには、閉じる前に「保存」を押してください。</small>
+      </div>
+    </div>
     <aside>
       <div class="brand"><img src="icons/porta.svg" alt="" />Porta</div>
       <nav id="nav"></nav>
@@ -64,8 +121,15 @@
     <dialog id="editor">
       <form id="form">
         <h2 id="editTitle"></h2>
-        <label id="browserLabel" hidden>ブラウザ<select id="browserChoice"></select></label>
+
         <label>サービス<select id="service"></select></label>
+        <label id="groupField" hidden
+          >グループ<input
+            id="groupName"
+            list="groups"
+            maxlength="28"
+            placeholder="仕事、プライベート、プロジェクト名など" /><datalist id="groups"></datalist
+        ></label>
         <label
           >セッション名<input id="name" required maxlength="40" placeholder="例：仕事用"
         /></label>
@@ -94,31 +158,28 @@
       </form>
     </dialog>
     <dialog id="setup">
-      <h2>1Password を設定</h2>
+      <h2>1Password の共通設定</h2>
       <p>
-        セッションごとに公式拡張を追加します。ストアで追加を承認し、1Password
-        にサインインしてください。
+        すべてのタブから、この PC の 1Password アプリを開けます。保管庫やロックは 1Password
+        で管理します。
       </p>
-      <label>セッション<select id="target"></select></label>
-      <small
-        >ログイン情報の保存・入力やパスキーの作成・利用は、対応サイトで 1Password
-        の案内に従ってください。</small
+      <label class="toggle"
+        ><input type="checkbox" id="showKey" />各タブに 1Password ボタンを表示</label
       >
-      <div class="actions">
-        <button class="cancel">閉じる</button
-        ><button class="primary" id="store">公式ストアを開く</button>
-      </div>
-    </dialog>
-    <dialog id="fresh">
-      <h2>独立ウィンドウを開く</h2>
+      <button id="launchKey">1Password アプリを開く</button>
+      <hr />
+      <h3>公式拡張を使う場合</h3>
       <p>
-        新しい専用プロファイルで開きます。ブラウザを完全に終了すると、一時セッションは削除されます。
+        内蔵タブは公式拡張による自動保存・自動入力・パスキーに非対応です。必要な場合だけ「外部で開く」を選択できます。
       </p>
-      <label>ブラウザ<select id="temporaryBrowser"></select></label>
-      <small>1Password を継続して使うには「セッションを追加」がおすすめです。</small>
+      <label>共通の外部ブラウザ<select id="companion"></select></label>
+      <small
+        >外部では専用プロファイルを共用します。ログイン状態も外部ウィンドウ間で共有され、Porta
+        内には反映されません。</small
+      >
+      <button id="store" hidden>設定を保存して公式ストアを開く</button>
       <div class="actions">
-        <button class="cancel">キャンセル</button
-        ><button class="primary" id="createTemporary">開く</button>
+        <button class="cancel">キャンセル</button><button class="primary" id="apply">保存</button>
       </div>
     </dialog>
     <dialog id="info">

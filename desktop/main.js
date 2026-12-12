@@ -1,10 +1,12 @@
-const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog, shell } = require('electron');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { Profiles } = require('./profiles');
+const { companion, detect } = require('./profiles');
+const { Store } = require('./store');
+const { Tabs } = require('./tabs');
 const page = join(__dirname, '../app/index.html');
 let win;
-function createWindow() {
+function createWindow(store, enqueue) {
   win = new BrowserWindow({
     width: 1300,
     height: 860,
@@ -27,17 +29,20 @@ function createWindow() {
   win.on('closed', () => {
     win = null;
   });
-  return win.loadFile(page);
+  const tabs = new Tabs(win, store, enqueue);
+  return { tabs, loaded: win.loadFile(page) };
 }
 function show() {
-  if (!win) return createWindow();
+  if (!win) return;
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
 }
 async function boot(opts = {}) {
-  const notify = (message) => win?.webContents.send('sessions-changed', message);
-  const profiles = new Profiles(app.getPath('userData'), notify, opts.find, opts.start);
+  const root = app.getPath('userData');
+  const store = new Store(root);
+  const find = opts.find || detect;
+  const launchPassword = opts.launchPassword || (() => shell.openExternal('onepassword://'));
   let queue = Promise.resolve();
   function enqueue(job) {
     const result = queue.then(job);
@@ -53,27 +58,41 @@ async function boot(opts = {}) {
     )
       throw Error('Invalid request');
     try {
-      return { result: await enqueue(() => profiles.execute(msg)) };
+      return {
+        result: await enqueue(async () => {
+          if (msg.op === 'available') return ['chrome', 'edge'].filter((key) => find(key));
+          if (msg.op === 'password') {
+            try {
+              await launchPassword();
+            } catch {
+              throw Error(
+                '1Password を起動できません。デスクトップ版のインストールを確認してください。',
+              );
+            }
+            return;
+          }
+          if (msg.op === 'install' || msg.op === 'external') {
+            const url = msg.op === 'external' ? tabs.items.get(tabs.current)?.wc.getURL() : null;
+            if (msg.op === 'external' && !url?.startsWith('https://'))
+              throw Error('HTTPS サイトを開いてください。');
+            return companion(root, store.shared.browser, url, find, opts.start);
+          }
+          return tabs.execute(msg);
+        }),
+      };
     } catch (err) {
       return { error: err.message };
     }
   });
-  const clean = () =>
-    enqueue(() => {
-      const size = profiles.rows.length;
-      profiles.cleanup();
-      if (size !== profiles.rows.length) notify('');
-    });
-  await clean();
-  setInterval(clean, 5000).unref();
   if (process.platform === 'darwin')
     Menu.setApplicationMenu(
       Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]),
     );
   else Menu.setApplicationMenu(null);
-  await createWindow();
+  const { tabs, loaded } = createWindow(store, enqueue);
+  await loaded;
   app.on('activate', show);
-  return { win, profiles };
+  return { win, tabs, store };
 }
 if (require.main === module) {
   if (!app.requestSingleInstanceLock()) app.quit();
