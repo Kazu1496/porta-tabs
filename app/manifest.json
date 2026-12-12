@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Porta – アカウント管理",
+  "version": "1.0.0",
+  "description": "アカウントごとに異なる Firefox コンテナーでサイトを開きます。",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "porta-containers@porta.invalid",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  },
+  "permissions": ["contextualIdentities", "cookies", "storage", "menus"],
+  "background": {
+    "scripts": ["model.js", "background.js"]
+  },
+  "icons": {
+    "48": "icons/porta.svg",
+    "96": "icons/porta.svg"
+  },
+  "action": {
+    "default_title": "Porta を開く",
+    "default_icon": "icons/porta.svg"
+  },
+  "options_ui": {
+    "page": "index.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      }
+    },
+    "independent": {
+      "suggested_key": {
+        "default": "Alt+Shift+T"
+      },
+      "description": "新しい独立タブを開く"
+    }
+  }
+}
