@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { packager } from '@electron/packager';
 import { resolve } from 'node:path';
 const platform = process.argv[2] || process.platform;
@@ -15,8 +16,30 @@ const result = await packager({
   electronZipDir: process.env.ELECTRON_ZIP_DIR,
   ignore: [
     /^\/(?!app(?:\/|$)|desktop(?:\/|$)|package\.json$)/,
-    /^\/desktop\/(assets|package\.mjs)/,
+    /^\/desktop\/(assets|PortaUpdate\.cs|package\.mjs)/,
     /^\/app\/(manifest\.json|background\.js)$/,
   ],
 });
+if (platform === 'win32') {
+  if (process.platform !== 'win32')
+    throw Error('Build Windows packages on Windows to compile the updater.');
+  const compiler = resolve(
+    process.env.SystemRoot,
+    'Microsoft.NET',
+    'Framework64',
+    'v4.0.30319',
+    'csc.exe',
+  );
+  execFileSync(
+    compiler,
+    [
+      '/nologo',
+      '/target:winexe',
+      '/optimize+',
+      '/out:' + resolve(result[0], 'resources', 'PortaUpdate.exe'),
+      resolve('desktop/PortaUpdate.cs'),
+    ],
+    { stdio: 'inherit' },
+  );
+}
 console.log(result);
