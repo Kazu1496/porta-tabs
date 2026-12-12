@@ -661,3 +661,56 @@ dialog small,
     padding: 0;
   }
 }
+.desktop .one {
+  height: 32px;
+  width: 32px;
+}
+.one img {
+  width: 19px;
+  height: 19px;
+}
+.desktop #setup p,
+.desktop #fresh p {
+  margin: 16px 0;
+  color: #545970;
+  line-height: 1.7;
+}
+.desktop dialog small {
+  margin-top: 12px;
+  line-height: 1.65;
+}
+.desktop .list .state {
+  margin-right: 10px;
+}
+.desktop .bottom {
+  margin-inline: 14px;
+}
+.desktop .menu {
+  top: auto;
+  bottom: 25%;
+}
+.desktop .list .menu {
+  bottom: auto;
+  top: 75%;
+}
+.desktop .list article:last-child:not(:first-child) .menu {
+  top: auto;
+  bottom: 70%;
+}
+.desktop #error {
+  padding: 12px 14px;
+  background: #fff1f2;
+  margin: 15px 0;
+  border-radius: 8px;
+}
+.desktop .sub {
+  max-width: 100%;
+}
+.desktop .list article {
+  grid-template-columns: 86px minmax(0, 1fr) auto auto;
+}
+@media (max-width: 1180px) {
+  .desktop .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

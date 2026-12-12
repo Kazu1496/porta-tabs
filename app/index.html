@@ -2,6 +2,10 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Porta – アカウント管理</title>
     <link rel="icon" href="icons/porta.svg" />
@@ -60,6 +64,7 @@
     <dialog id="editor">
       <form id="form">
         <h2 id="editTitle"></h2>
+        <label id="browserLabel" hidden>ブラウザ<select id="browserChoice"></select></label>
         <label>サービス<select id="service"></select></label>
         <label
           >セッション名<input id="name" required maxlength="40" placeholder="例：仕事用"
@@ -87,6 +92,34 @@
           ><button class="primary">保存</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="setup">
+      <h2>1Password を設定</h2>
+      <p>
+        セッションごとに公式拡張を追加します。ストアで追加を承認し、1Password
+        にサインインしてください。
+      </p>
+      <label>セッション<select id="target"></select></label>
+      <small
+        >ログイン情報の保存・入力やパスキーの作成・利用は、対応サイトで 1Password
+        の案内に従ってください。</small
+      >
+      <div class="actions">
+        <button class="cancel">閉じる</button
+        ><button class="primary" id="store">公式ストアを開く</button>
+      </div>
+    </dialog>
+    <dialog id="fresh">
+      <h2>独立ウィンドウを開く</h2>
+      <p>
+        新しい専用プロファイルで開きます。ブラウザを完全に終了すると、一時セッションは削除されます。
+      </p>
+      <label>ブラウザ<select id="temporaryBrowser"></select></label>
+      <small>1Password を継続して使うには「セッションを追加」がおすすめです。</small>
+      <div class="actions">
+        <button class="cancel">キャンセル</button
+        ><button class="primary" id="createTemporary">開く</button>
+      </div>
     </dialog>
     <dialog id="info">
       <h2></h2>

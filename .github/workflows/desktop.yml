@@ -1,0 +1,61 @@
+name: Porta Desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['desktop/**', 'app/**', 'tests/**', 'package*.json', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows-x64
+          - os: macos-15
+            name: macOS-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: npm run smoke
+        timeout-minutes: 2
+      - run: npm run package
+      - name: Verify and archive Mac application
+        if: runner.os == 'macOS'
+        run: |
+          bundle=out/Porta-darwin-arm64/Porta.app
+          codesign --force --deep --sign - "$bundle"
+          codesign --verify --deep --strict "$bundle"
+          lipo -verify_arch arm64 "$bundle/Contents/MacOS/Porta"
+          "$bundle/Contents/MacOS/Porta" &
+          pid=$!
+          sleep 5
+          kill -0 "$pid"
+          kill "$pid"
+          ditto -c -k --sequesterRsrc --keepParent "$bundle" Porta-macOS-arm64.zip
+      - name: Verify and archive Windows application
+        if: runner.os == 'Windows'
+        run: |
+          $proc = Start-Process -FilePath .\out\Porta-win32-x64\Porta.exe -PassThru
+          Start-Sleep -Seconds 6
+          $proc.Refresh()
+          if ($proc.HasExited -or !$proc.MainWindowHandle.ToInt64()) { throw 'Porta window missing' }
+          $proc.CloseMainWindow()
+          if (!$proc.WaitForExit(10000)) { throw 'Porta did not exit' }
+          7z a -tzip Porta-Windows-x64.zip .\out\Porta-win32-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Porta-${{ matrix.name }}
+          path: Porta-*.zip
+          if-no-files-found: error
+          compression-level: 0

@@ -1,0 +1,18 @@
+{
+  "name": "porta-tabs",
+  "productName": "Porta",
+  "version": "0.2.0",
+  "private": true,
+  "description": "デスクトップ版 Porta — 独立タブで複数のアカウントを管理",
+  "main": "desktop/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "smoke": "electron tests/desktop.cjs",
+    "package": "node desktop/package.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "@electron/packager": "20.3.1"
+  }
+}

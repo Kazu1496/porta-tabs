@@ -1,4 +1,7 @@
 'use strict';
+const desktop = window.porta;
+const browserNames = { chrome: 'Chrome', edge: 'Edge' };
+let installed = [];
 const $ = (s) => document.querySelector(s);
 const paths = {
   grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -84,7 +87,9 @@ function drawNav() {
   }
 }
 async function request(op, id, data) {
-  const res = await browser.runtime.sendMessage({ op, id, data });
+  const res = desktop
+    ? await desktop.request(op, id, data)
+    : await browser.runtime.sendMessage({ op, id, data });
   if (!res) throw Error('拡張機能を再読み込みしてください。');
   if (res.error) throw Error(res.error);
   return res.result;
@@ -95,6 +100,7 @@ function fail(e) {
 }
 async function refresh() {
   try {
+    if (desktop) installed = await request('available');
     rows = await request('read');
     draw();
   } catch (e) {
@@ -170,8 +176,14 @@ function card(a) {
   );
   menu.append(btn(a.temp ? '名前を付けて保存' : '編集', null, () => edit(a)));
   if (!a.temp) {
-    menu.append(btn('新しい独立タブで開く', null, () => act('temp', null, { url: a.url })));
-    if (a.count) menu.append(btn('同じセッションで別タブを開く', null, () => launch(a, 'open')));
+    if (desktop) menu.append(btn('1Password を設定', null, () => setup(a)));
+    menu.append(
+      btn(desktop ? '新しい独立ウィンドウで開く' : '新しい独立タブで開く', null, () =>
+        desktop ? fresh(a) : act('temp', null, { url: a.url }),
+      ),
+    );
+    if (!desktop && a.count)
+      menu.append(btn('同じセッションで別タブを開く', null, () => launch(a, 'open')));
   }
   menu.append(
     btn(
@@ -182,7 +194,9 @@ function card(a) {
           'セッションを削除',
           '「' +
             a.name +
-            '」を削除します。専用コンテナーのタブはすべて閉じられ、Cookie とサイトデータが失われます。元に戻せません。',
+            (desktop
+              ? '」の専用プロファイルを削除します。Cookie、履歴、ブックマーク、拡張機能など、このプロファイル内の全データが失われます。元に戻せません。'
+              : '」を削除します。専用コンテナーのタブはすべて閉じられ、Cookie とサイトデータが失われます。元に戻せません。'),
           '削除する',
           () => act('delete', a.id),
           true,
@@ -196,10 +210,16 @@ function card(a) {
     a.count ? 'state live' : 'state',
     a.missing ? '要再作成' : a.count ? a.count + ' タブ' : 'タブなし',
   );
-  const open = btn(a.count ? '切り替え' : '開く', null, () => launch(a), 'open');
+  if (desktop) state.textContent = browserNames[a.browser] + (a.count ? ' 起動中' : '');
+  const open = btn(desktop ? '開く' : a.count ? '切り替え' : '開く', null, () => launch(a), 'open');
   open.append(icon('arrow'));
   bottom.append(state);
   if (a.temp) bottom.append(btn('保存', null, () => edit(a), 'persist'));
+  if (desktop && !a.temp) {
+    const one = btn('1Password を設定', null, () => setup(a), 'one');
+    one.replaceChildren(logo('key'));
+    bottom.append(one);
+  }
   bottom.append(open);
   node.append(cover, text, more, menu, bottom);
   return node;
@@ -220,11 +240,17 @@ function draw() {
   if (['service', 'name'].includes(sort.value))
     result.sort((a, b) => a[sort.value].localeCompare(b[sort.value], 'ja'));
   result.forEach((a) => cards.append(card(a)));
+  if (desktop && !installed.length)
+    fail(
+      Error('Google Chrome または Microsoft Edge をインストールして、Porta を開き直してください。'),
+    );
   $('#empty').hidden = !!result.length;
   $('#empty').textContent = q
     ? '一致するセッションがありません。'
     : filter === 'temp'
-      ? '「独立タブを開く」で、Cookie が分かれた新しいタブを作れます。'
+      ? desktop
+        ? '「独立ウィンドウを開く」で新しいプロファイルを作れます。'
+        : '「独立タブを開く」で、Cookie が分かれた新しいタブを作れます。'
       : filter === 'favorite'
         ? 'カードの ☆ でお気に入りに追加できます。'
         : '「セッションを追加」から、よく使うサイトを登録できます。';
@@ -248,6 +274,14 @@ function edit(row) {
   $('#warning').textContent = row?.store
     ? 'このコンテナーの Cookie とログイン状態を引き継ぎます。'
     : '初めて開くときに専用のコンテナーを作成します。';
+  if (desktop) {
+    const select = $('#browserChoice');
+    choices(select, row?.browser);
+    select.disabled = !!row?.store;
+    $('#warning').textContent = row?.store
+      ? '既存のログイン状態とブラウザを引き継ぎます。'
+      : '初回起動時に専用プロファイルを作成します。';
+  }
   $('.error').textContent = '';
   editor.showModal();
 }
@@ -267,6 +301,7 @@ landscapes.forEach((label, i) => {
 $('#form').onsubmit = async (e) => {
   e.preventDefault();
   const data = {
+    browser: $('#browserChoice').value,
     name: $('#name').value,
     service: $('#service').value,
     url: $('#url').value,
@@ -308,23 +343,70 @@ document.addEventListener('keydown', (event) => {
   }
 });
 $('#add').onclick = () => edit();
-$('#new').onclick = () => act('temp');
-$('#new').title = '新しい Cookie 領域で開く  ·  Alt + Shift + T';
-$('#password').onclick = () =>
-  ask(
-    '1Password を使う',
-    'この Firefox に公式の 1Password 拡張機能を追加し、ロックを解除してください。開いたサイトのログイン欄で使うアカウントを選びます。\n\nPorta はパスワードを取得しません。保管庫や候補は全コンテナーで共通です。',
-    '公式アドオンを開く',
-    () =>
-      browser.tabs.create({
-        url: 'https://addons.mozilla.org/ja/firefox/addon/1password-x-password-manager/',
-      }),
-  );
-$('#help').onclick = () =>
-  ask(
-    'Porta の使い方',
-    '独立タブ  ·  Alt + Shift + T\n毎回、新しい Cookie 領域で開きます。アドレスバーに好きなサイトを入力してください。リンクの右クリックからも開けます。\n\n一時セッションは、同じコンテナーの最後のタブを閉じると削除されます。残すには閉じる前に Porta に戻り「保存」を選びます。\n\n保存したセッションは開き直しても同じ領域を使います。カードの「…」から、新しい独立タブでも開けます。\n\n管理画面  ·  Alt + Shift + P\nFirefox の通常の＋ボタンやリンク先のタブは自動分離されません。',
-  );
+function choices(select, preferred) {
+  select.replaceChildren();
+  for (const key of new Set([...installed, ...(preferred ? [preferred] : [])]))
+    select.add(new Option(browserNames[key] + (installed.includes(key) ? '' : '（未検出）'), key));
+  if (preferred) select.value = preferred;
+}
+function setup(row) {
+  const target = $('#target');
+  target.replaceChildren();
+  for (const a of rows.filter((a) => !a.temp))
+    target.add(
+      new Option(
+        a.name + '  ·  ' + services[a.service].name + '  /  ' + browserNames[a.browser],
+        a.id,
+      ),
+    );
+  if (!target.length) return edit();
+  if (row) target.value = row.id;
+  $('#store').onclick = () => {
+    $('#setup').close();
+    act('install', target.value);
+  };
+  $('#setup').showModal();
+}
+function fresh(row) {
+  const select = $('#temporaryBrowser');
+  choices(select, row?.browser);
+  $('#createTemporary').onclick = () => {
+    $('#fresh').close();
+    act('temp', null, { url: row?.url, browser: select.value });
+  };
+  $('#fresh').showModal();
+}
+if (desktop) {
+  document.body.classList.add('desktop');
+  $('#browserLabel').hidden = false;
+  $('#sort option[value=live]').textContent = '起動中を優先';
+  $('#new').lastChild.textContent = '独立ウィンドウを開く';
+  $('#new').onclick = () => fresh();
+  $('#password').onclick = () => setup();
+  $('#help').onclick = () =>
+    ask(
+      'Porta の使い方',
+      '「セッションを追加」で名前、ブラウザ、開始 URL を設定します。カードの「開く」で専用のウィンドウが開きます。初期の6件は未ログインです。\n\n別のアカウントを使う場合は、別のカードか「独立ウィンドウを開く」を使ってください。同じプロファイルのタブは Cookie を共有します。\n\n一時セッションを残すにはブラウザを終了する前に「保存」を押してください。Mac はウィンドウを閉じてもブラウザが動作し続ける場合があります。\n\nカードの鍵マークから 1Password 公式拡張を追加できます。',
+    );
+} else {
+  $('#new').onclick = () => act('temp');
+  $('#new').title = '新しい Cookie 領域で開く  ·  Alt + Shift + T';
+  $('#password').onclick = () =>
+    ask(
+      '1Password を使う',
+      'この Firefox に公式の 1Password 拡張機能を追加し、ロックを解除してください。開いたサイトのログイン欄で使うアカウントを選びます。\n\nPorta はパスワードを取得しません。保管庫や候補は全コンテナーで共通です。',
+      '公式アドオンを開く',
+      () =>
+        browser.tabs.create({
+          url: 'https://addons.mozilla.org/ja/firefox/addon/1password-x-password-manager/',
+        }),
+    );
+  $('#help').onclick = () =>
+    ask(
+      'Porta の使い方',
+      '独立タブ  ·  Alt + Shift + T\n毎回、新しい Cookie 領域で開きます。アドレスバーに好きなサイトを入力してください。リンクの右クリックからも開けます。\n\n一時セッションは、同じコンテナーの最後のタブを閉じると削除されます。残すには閉じる前に Porta に戻り「保存」を選びます。\n\n保存したセッションは開き直しても同じ領域を使います。カードの「…」から、新しい独立タブでも開けます。\n\n管理画面  ·  Alt + Shift + P\nFirefox の通常の＋ボタンやリンク先のタブは自動分離されません。',
+    );
+}
 query.oninput = draw;
 sort.onchange = draw;
 for (const key of ['grid', 'list'])
@@ -337,8 +419,15 @@ function schedule() {
   clearTimeout(timer);
   timer = setTimeout(refresh, 120);
 }
-browser.storage.onChanged.addListener(schedule);
-browser.tabs.onCreated.addListener(schedule);
-browser.tabs.onRemoved.addListener(schedule);
+if (desktop) {
+  desktop.onChange((message) => {
+    if (message) fail(Error(message));
+    schedule();
+  });
+} else {
+  browser.storage.onChanged.addListener(schedule);
+  browser.tabs.onCreated.addListener(schedule);
+  browser.tabs.onRemoved.addListener(schedule);
+}
 window.addEventListener('focus', schedule);
 refresh();

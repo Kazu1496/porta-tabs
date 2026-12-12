@@ -48,3 +48,5 @@ function validate(input) {
     throw Error('ユーザー名・パスワードを含まない https:// の URL を指定してください。');
   return { name, service, theme, url: url.href };
 }
+
+if (typeof module !== 'undefined') module.exports = { starter, services, validate };
