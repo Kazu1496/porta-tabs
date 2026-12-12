@@ -1203,3 +1203,47 @@ dialog small,
   max-height: 94vh;
   overflow: auto;
 }
+#setup {
+  width: min(514px, 94%);
+  max-height: 92vh;
+  overflow: auto;
+}
+#setup .actions {
+  position: sticky;
+  bottom: -28px;
+  padding: 14px 0 18px;
+  background: white;
+  border-top: 1px solid var(--line);
+  margin-bottom: -18px;
+}
+#setup #fillConfig {
+  border-radius: 12px;
+  background: #f7f7fc;
+  margin: 12px 0;
+  padding: 4px 16px 15px;
+}
+#passkeySettings,
+#connectVaults {
+  margin-top: 10px;
+  padding: 9px 12px;
+  color: #4f46ce;
+  background: #eeebff;
+}
+#setup summary {
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#setup #passkeyGuide {
+  margin: 9px 0 0;
+  font-size: 13px;
+}
+#vaultStatus {
+  margin-top: 6px;
+  font-size: 13px;
+  color: #a23e39;
+}
+#key.connecting {
+  background: #efecff;
+  cursor: progress;
+}

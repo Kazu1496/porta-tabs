@@ -1,4 +1,4 @@
-# Porta Desktop 0.4
+# Porta Desktop 0.5
 
 Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。検索語か URL を入力してサイトを開き、左のグループからタブを切り替えます。通常のブラウジングに Chrome・Edge・Firefox のインストールは不要です。
 
@@ -37,9 +37,27 @@ Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。検
 
 ## 1Password の共通設定
 
-左下の「1Password 設定」は全グループ・全タブに適用されます。タブ上部のボタンでインストール済みの 1Password デスクトップアプリを呼び出します。保管庫やロックは 1Password で管理します。Porta は保管庫やパスワード、パスキーの秘密鍵を取得しません。
+### 内蔵タブでの自動入力（Windows・Mac）
 
-**内蔵タブには 1Password 公式ブラウザ拡張を組み込んでいません。** 公式拡張による自動入力・保存やパスキーの作成・認証には、次のオプションを使ってください。
+1. [1Password デスクトップアプリ](https://1password.com/downloads/)でサインインし、「設定」→「開発者」で SDK の他のアプリとの連携（Integrate with other apps）をオンにします。
+2. Porta 左下の「1Password 設定」で「内蔵タブで自動入力を使う」をオンにし、1Password 左上のアカウント名を入力します。マスターパスワードや Secret Key は入力しません。
+3. 「接続して保管庫を選ぶ」を押して 1Password 側で承認し、使用する保管庫を選んで「保存」します。設定は全タブ共通です。
+4. サイトのログイン画面で上部の「1Password」を押し、接続先と項目名を確認して「入力する」を選びます。「次の候補」で別のアカウントに切り替えられます。ユーザー名とパスワードが別画面にある場合は、それぞれの画面で押します。ログインの送信は手動です。
+
+Porta は[公式 SDK のデスクトップ認証](https://www.1password.dev/sdks)を使用します。SDK の承認はアカウントに対するものです。Porta は保管庫一覧と選択した保管庫の項目概要を取得し、入力を承認した項目の内容を一時的にメモリで扱います。アプリの設定にはアカウント名、保管庫名、保管庫 ID を保存します。パスワードを設定ファイルやクリップボードには保存しません。入力後の内容はサイトから読めるため、必ず接続先を確認してください。無効にするにはチェックを外して保存してください。
+
+対象は 1Password のログイン項目に登録した HTTPS のホスト名とポートが完全に一致し、自動入力が許可されたページです。サブドメインは別の接続先です。トップページとログイン先が異なる場合は、正規のログイン先を確認して項目の URL に追加してください。iframe、非表示の欄、新規パスワード欄、送信先が別のオリジンのフォームには入力しません。独自のフォームでは認識できないことがあります。
+
+### パスキー
+
+- **Windows** — 最新の Windows 11 と MSIX 版 1Password が必要です。[1Password の公式手順](https://support.1password.com/save-use-passkeys-windows/)に従い、「自動入力」でパスキー候補をオンにし、Windows の「設定」→「アカウント」→「パスキー」→「詳細オプション」で 1Password を有効にします。Porta 内のサイトでパスキーを登録または使用し、Windows の確認画面で 1Password を選びます。保管庫の SDK 設定とは独立した OS の機能です。
+- **Mac** — 今の配布版では内蔵タブから 1Password のパスキーは使えません。[Electron のプラットフォームパスキー](https://www.electronjs.org/docs/latest/api/app#appconfigurewebauthnoptions-macos)には Apple の署名とプロビジョニング、各サイトでのアプリの関連付けが必要です。
+
+Porta は WebAuthn のアカウント選択に対応し、パスキーの秘密鍵を受け取りません。自動テストではテスト用保管庫と仮想認証器を使用します。実際の 1Password や Windows のプロバイダーとの接続は未検証です。
+
+### 公式拡張を使う場合
+
+パスワードの自動保存と Mac での 1Password パスキーには、次のオプションを使ってください。
 
 1. 「1Password 設定」で共通の Chrome または Edge を選び「設定を保存して公式ストアを開く」を押します。選択したブラウザの専用プロファイルで、公式拡張を一度だけ追加してロックを解除します。
 2. 必要なタブで「外部で開く」を押します。外部ブラウザに渡すのは現在の HTTPS サイトのオリジン（スキーム、ホスト、ポート）のみです。パス・クエリ・Cookie は渡しません。
@@ -55,9 +73,9 @@ Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。検
 
 ## 開発
 
-Node.js 24 で `npm ci` → `npm test` → `npm run smoke` → `npm start`。内蔵タブには Electron の WebContentsView とタブごとに異なる Session を使用します。テストではローカル HTTP サーバーで実際のサイトデータ分離・再利用・消去を確認します。1Password や外部アプリの呼び出しはテスト用に置き換えています。実際の保管庫は使用しません。
+Node.js 24 で `npm ci` → `npm test` → `npm run smoke` → `npx electron tests/credentials.cjs` → `npm start`。内蔵タブには Electron の WebContentsView とタブごとに異なる Session を使用します。テストではローカル HTTP サーバーで実際のサイトデータ分離・再利用・消去を確認します。1Password や外部アプリの呼び出しはテスト用に置き換えています。実際の保管庫は使用しません。
 
 `npm run package` でホスト OS に対応するアプリを out/ に生成します。GitHub Actions は Windows と macOS で起動を確認します。GitHub と AWS のアイコンは [Simple Icons 11.15.0](https://github.com/simple-icons/simple-icons/tree/11.15.0) を使用しました。各商標は各権利者に帰属します。
 
 
-配布する際は package.json とロックファイルのバージョンを更新し、main に「Release v0.4.0」のようにバージョンと一致する件名でコミットします。両 OS で配布物を展開し、更新処理による差し替えと再起動のテストが成功すると GitHub Releases に配布用 ZIP を登録します。
+配布する際は package.json とロックファイルのバージョンを更新し、main に「Release v0.5.0」のようにバージョンと一致する件名でコミットします。両 OS で配布物を展開し、更新処理による差し替えと再起動のテストが成功すると GitHub Releases に配布用 ZIP を登録します。

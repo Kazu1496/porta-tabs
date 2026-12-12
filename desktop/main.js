@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, Menu, dialog, shell } = require('electron')
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { companion, detect } = require('./profiles');
+const { Autofill } = require('./onepassword');
 const { Updater } = require('./updater');
 const { Store } = require('./store');
 const { Tabs } = require('./tabs');
@@ -64,6 +65,13 @@ async function boot(opts = {}) {
     )
       throw Error('Invalid request');
     try {
+      if (msg.op === 'vaults') return { result: await autofill.vaults(msg.data) };
+      if (msg.op === 'fill') return { result: await autofill.fill(msg.id) };
+      if (msg.op === 'platform') return { result: process.platform };
+      if (msg.op === 'passkeySettings' && process.platform === 'win32') {
+        await shell.openExternal('ms-settings:savedpasskeys');
+        return { result: true };
+      }
       if (msg.op === 'update') return { result: await updater.execute(msg.id, msg.data) };
       return {
         result: await enqueue(async () => {
@@ -97,6 +105,7 @@ async function boot(opts = {}) {
     );
   else Menu.setApplicationMenu(null);
   const { tabs, loaded } = createWindow(store, enqueue);
+  const autofill = new Autofill(tabs, opts.client, opts.choose);
   await loaded;
   app.on('activate', show);
   return { win, tabs, store };

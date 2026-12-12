@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { profile } = require('./onepassword');
 const { validate } = require('../app/model');
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
@@ -98,7 +99,11 @@ class Store {
     const row = this.rows.find((r) => r.id === id);
     if (op === 'settings') {
       if (!['', 'chrome', 'edge'].includes(data.browser)) throw Error('無効なブラウザです。');
-      this.shared = { browser: data.browser, showKey: !!data.showKey };
+      this.shared = {
+        browser: data.browser,
+        showKey: !!data.showKey,
+        ...(data.autofill ? { autofill: profile(data.autofill) } : {}),
+      };
     } else if (op === 'edit' || op === 'add') {
       const fields = validate(data);
       fields.group = data.group?.trim().slice(0, 28) || '未分類';

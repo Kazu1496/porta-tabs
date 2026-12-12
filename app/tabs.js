@@ -119,6 +119,9 @@ function display(next, action) {
     $('#reload').disabled = !t.url;
     $('#keep').hidden = !t.temp;
     $('#key').hidden = !next.shared.showKey;
+    $('#key').title = next.shared.autofill
+      ? '1Password で自動入力'
+      : '1Password デスクトップアプリを開く';
     $('#outside').hidden = !next.shared.browser;
     $('#outside').disabled = !t.url.startsWith('https://');
     $('#bar').classList.toggle('waiting', t.loading);
@@ -163,12 +166,41 @@ async function showSettings() {
     $('#store').hidden = !select.value;
   };
   select.onchange();
+  const platform = await request('platform');
+  $('#passkeyGuide').textContent =
+    platform === 'win32'
+      ? '最新の Windows 11 と MSIX 版 1Password が必要です。1Password の「自動入力」でパスキーの候補をオンにし、Windows の「アカウント」→「パスキー」→「詳細オプション」で 1Password を有効にします。サイトでパスキーを選び、Windows の画面で保存・認証してください。'
+      : 'この Mac 配布版では内蔵タブから 1Password のパスキーを利用できません。必要な場合は下の公式拡張を設定してください。';
+  $('#passkeySettings').hidden = platform !== 'win32';
+  const config = snapshot.shared.autofill;
+  $('#useFill').checked = !!config;
+  $('#account').value = config?.account || '';
+  $('#fillConfig').hidden = !config;
+  $('#vault').replaceChildren();
+  if (config) $('#vault').add(new Option(config.label || '設定済みの保管庫', config.vault));
+  $('#vaultLabel').hidden = !config;
+  $('#vaultStatus').textContent = '';
+  $('#externalOptions').open = !!select.value;
   $('#setup').showModal();
+  $('#setup').scrollTop = 0;
 }
 async function apply(install) {
+  const autofill = $('#useFill').checked
+    ? {
+        account: $('#account').value,
+        vault: $('#vault').value,
+        label: $('#vault').selectedOptions[0]?.textContent,
+      }
+    : null;
+  if (autofill && !autofill.vault) {
+    $('#vaultStatus').textContent = '先に保管庫を選択してください。';
+    $('#connectVaults').focus();
+    return;
+  }
   $('#setup').close();
   try {
     await request('settings', null, {
+      autofill,
       browser: $('#companion').value,
       showKey: $('#showKey').checked,
     });
@@ -208,7 +240,57 @@ if (desktop) {
     $('#setup').close();
     run('password');
   };
-  $('#key').onclick = () => run('password');
+  $('#key').onclick = async () => {
+    if (!snapshot.shared.autofill) return run('password');
+    const key = $('#key');
+    key.disabled = true;
+    key.classList.add('connecting');
+    try {
+      await run('fill', snapshot.current);
+    } finally {
+      key.disabled = false;
+      key.classList.remove('connecting');
+    }
+  };
+  $('#passkeySettings').onclick = () => run('passkeySettings');
+  $('#useFill').onchange = () => {
+    $('#fillConfig').hidden = !$('#useFill').checked;
+    if ($('#useFill').checked) {
+      $('#showKey').checked = true;
+      $('#account').focus();
+    }
+  };
+  $('#account').oninput = () => {
+    $('#vault').replaceChildren();
+    $('#vaultLabel').hidden = true;
+    $('#vaultStatus').textContent = '';
+  };
+  $('#connectVaults').onclick = async () => {
+    const account = $('#account').value.trim();
+    const controls = ['#account', '#connectVaults', '#apply', '#store'].map($);
+    controls.forEach((c) => (c.disabled = true));
+    const feedback = $('#vaultStatus');
+    feedback.textContent = '1Password で接続を承認してください…';
+    try {
+      const vaults = await request('vaults', null, account);
+      if (!$('#setup').open || $('#account').value.trim() !== account) return;
+      const select = $('#vault');
+      const previous = select.value;
+      select.replaceChildren(
+        new Option('保管庫を選択', ''),
+        ...vaults.map((v) => new Option(v.title, v.id)),
+      );
+      if (vaults.some((v) => v.id === previous)) select.value = previous;
+      else if (vaults.length === 1) select.selectedIndex = 1;
+      $('#vaultLabel').hidden = !vaults.length;
+      feedback.textContent = vaults.length ? '' : '利用できる保管庫がありません。';
+      select.focus();
+    } catch (e) {
+      feedback.textContent = e.message;
+    } finally {
+      controls.forEach((c) => (c.disabled = false));
+    }
+  };
   $('#outside').onclick = () => run('external');
   $('#apply').onclick = () => apply(false);
   $('#store').onclick = () => apply(true);

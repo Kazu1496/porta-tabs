@@ -1,6 +1,8 @@
 'use strict';
 const { WebContentsView, session, Menu } = require('electron');
 const { randomUUID } = require('node:crypto');
+const { join } = require('node:path');
+const { bindPasskeys } = require('./onepassword');
 const { observe } = require('./favicon');
 const { address, safe, destination } = require('./store');
 const height = 58,
@@ -13,6 +15,7 @@ class Tabs {
     this.items = new Map();
     this.current = null;
     this.serial = 0;
+    this.selection = 0;
     win.on('resize', () => this.layout());
     win.on('closed', () => {
       for (const t of this.items.values()) if (!t.wc.isDestroyed()) t.wc.close();
@@ -90,6 +93,7 @@ class Tabs {
   }
   select(id) {
     if (id && !this.items.has(id)) return;
+    if (id !== this.current) this.selection++;
     this.current = id;
     this.layout();
     const t = this.items.get(id);
@@ -135,6 +139,7 @@ class Tabs {
     const view = new WebContentsView({
       webPreferences: {
         session: ses,
+        preload: join(__dirname, 'login-preload.js'),
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true,
@@ -146,6 +151,7 @@ class Tabs {
     const wc = view.webContents;
     const t = { row, view, wc, initial: '', error: '' };
     this.items.set(row.id, t);
+    bindPasskeys(this, t);
     observe(t, this.store, () => {
       if (this.items.get(row.id) === t) this.send('icon');
     });

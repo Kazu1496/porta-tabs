@@ -15,7 +15,8 @@ const result = await packager({
   overwrite: true,
   electronZipDir: process.env.ELECTRON_ZIP_DIR,
   ignore: [
-    /^\/(?!app(?:\/|$)|desktop(?:\/|$)|package\.json$)/,
+    /^\/(?!app(?:\/|$)|desktop(?:\/|$)|package\.json$|node_modules(?:\/|$))/,
+    /^\/node_modules\/(?!@1password(?:\/|$))/,
     /^\/desktop\/(assets|PortaUpdate\.cs|package\.mjs)/,
     /^\/app\/(manifest\.json|background\.js)$/,
   ],

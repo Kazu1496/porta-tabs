@@ -29,6 +29,8 @@ jobs:
       - run: npm test
       - run: npm run smoke
         timeout-minutes: 2
+      - run: npx --no-install electron tests/credentials.cjs
+        timeout-minutes: 2
       - run: node tests/browser.cjs
         timeout-minutes: 2
       - run: npm run package

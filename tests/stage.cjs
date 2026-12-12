@@ -18,6 +18,16 @@ app
       process.platform === 'darwin' ? 'Porta-macOS-arm64.zip' : 'Porta-Windows-x64.zip';
     fs.copyFileSync(archive, join(stage, 'update.zip'));
     await extract(stage, version);
+    const asar = join(
+      stage,
+      bundle,
+      process.platform === 'darwin' ? 'Contents/Resources' : 'resources',
+      'app.asar',
+    );
+    const sdk = require(join(asar, 'node_modules', '@1password', 'sdk'));
+    assert.equal(typeof sdk.DesktopAuth, 'function');
+    assert.equal(typeof sdk.createClient, 'function');
+    assert.ok(fs.existsSync(join(asar, 'desktop', 'login-preload.js')));
     assert.equal(checkLocation(join(stage, bundle, exe)), join(stage, bundle));
     await replace(dest, stage);
     app.quit();

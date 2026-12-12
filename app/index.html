@@ -52,9 +52,7 @@
         <button id="keep" title="現在のタブに名前を付けて保存">
           <span data-i="save"></span>保存
         </button>
-        <button id="key" title="1Password デスクトップアプリを開く">
-          <img src="icons/key.svg" alt="" />1Password
-        </button>
+        <button id="key" title="1Password"><img src="icons/key.svg" alt="" />1Password</button>
         <button id="outside" hidden title="共通ブラウザでサイトのトップを開く">
           外部で開く <span data-i="arrow"></span>
         </button>
@@ -182,24 +180,52 @@
     <dialog id="setup">
       <h2>1Password の共通設定</h2>
       <p>
-        すべてのタブから、この PC の 1Password アプリを開けます。保管庫やロックは 1Password
-        で管理します。
+        すべてのタブで同じ 1Password
+        アカウントと保管庫を使います。各タブのログイン状態は分かれたままです。
       </p>
+      <label class="toggle"><input type="checkbox" id="useFill" />内蔵タブで自動入力を使う</label>
+      <div id="fillConfig" hidden>
+        <small
+          >1Password アプリの「設定」→「開発者」で SDK
+          の「他のアプリと連携」をオンにしてください。</small
+        >
+        <label
+          >1Password のアカウント名<input
+            id="account"
+            maxlength="160"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="アプリの左上に表示される名前"
+        /></label>
+        <button id="connectVaults">接続して保管庫を選ぶ</button>
+        <label id="vaultLabel" hidden>保管庫<select id="vault"></select></label>
+        <small
+          >サイト上部の 1Password を押し、ログインを選ぶと入力します。登録先と一致する HTTPS
+          ページのみが対象です。パスワードは Porta に保存しません。</small
+        >
+        <div role="status" id="vaultStatus"></div>
+      </div>
       <label class="toggle"
         ><input type="checkbox" id="showKey" />各タブに 1Password ボタンを表示</label
       >
       <button id="launchKey">1Password アプリを開く</button>
       <hr />
-      <h3>公式拡張を使う場合</h3>
-      <p>
-        内蔵タブは公式拡張による自動保存・自動入力・パスキーに非対応です。必要な場合だけ「外部で開く」を選択できます。
-      </p>
-      <label>共通の外部ブラウザ<select id="companion"></select></label>
-      <small
-        >外部では専用プロファイルを共用します。ログイン状態も外部ウィンドウ間で共有され、Porta
-        内には反映されません。</small
-      >
-      <button id="store" hidden>設定を保存して公式ストアを開く</button>
+      <h3>パスキー</h3>
+      <p id="passkeyGuide"></p>
+      <button id="passkeySettings" hidden>Windows のパスキー設定を開く</button>
+      <hr />
+      <details id="externalOptions">
+        <summary>公式拡張と自動保存を使う場合</summary>
+        <p>
+          内蔵タブはパスワードの自動保存には対応していません。公式拡張が必要な場合だけ「外部で開く」を選べます。
+        </p>
+        <label>共通の外部ブラウザ<select id="companion"></select></label>
+        <small
+          >外部では専用プロファイルを共用します。ログイン状態も外部ウィンドウ間で共有され、Porta
+          内には反映されません。</small
+        >
+        <button id="store" hidden>設定を保存して公式ストアを開く</button>
+      </details>
       <div class="actions">
         <button class="cancel">キャンセル</button><button class="primary" id="apply">保存</button>
       </div>
