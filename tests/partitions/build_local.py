@@ -1,6 +1,7 @@
 """Build the Chromium partition experiment on Linux or WSL2."""
 import argparse
 import fcntl
+import hashlib
 import json
 import mmap
 import os
@@ -139,6 +140,34 @@ def apply_patch(src, patch):
     run(src, *cmd)
 
 
+# The session patch overlaps two earlier patches. Accept only the exact
+# completed files on repeat builds, and preserve an installed newer frame.
+FRAME = Path("chrome/browser/ui/views/frame/browser_view.cc")
+FRAME_V2 = "62a2d2ae3a4dc4e9dbc1868213f6a6dc04eda9fa3e0592d188819a9f269bcca6"
+SESSION_FRAMES = {
+    "f4772e9fb8d38069e9b84f44e2654930e9d4f856d1fa3439202c598a894b0909",
+    "a931d9760ce4510ff263904f05cbd3b4b8a68619a0caf8430b45262b16c2c7eb",
+}
+SESSION_STRIP = "c8413cc6980dba7995b5bcd2416d4cbd62cd2a8ce0197704a2abd81e66da1c10"
+
+
+def source_hash(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+def apply_patches(src):
+    apply_patch(src, HERE / "chromium.patch")
+    if source_hash(src / "chrome/browser/ui/browser_tabstrip.cc") != SESSION_STRIP:
+        apply_patch(src, HERE / "independent-tabs.patch")
+    frame = source_hash(src / FRAME)
+    if frame == FRAME_V2 or frame in SESSION_FRAMES:
+        run(src, "git", "apply", "--reverse", "--check", "--exclude=" + FRAME.as_posix(),
+            HERE / "porta-shell.patch")
+    else:
+        apply_patch(src, HERE / "porta-shell.patch")
+    apply_patch(src, HERE / "session-tabs.patch")
+
+
 def build(work, setup, jobs):
     src = work / "src"
     if setup:
@@ -164,9 +193,7 @@ def build(work, setup, jobs):
         check_revision(src, REVISION)
         run(work, "gclient", "runhooks")
         synced.touch()
-    apply_patch(src, HERE / "chromium.patch")
-    apply_patch(src, HERE / "independent-tabs.patch")
-    apply_patch(src, HERE / "porta-shell.patch")
+    apply_patches(src)
     run(src, "gn", "gen", "out/Porta",
         "--args=is_debug=false symbol_level=0 is_component_build=false use_thin_lto=false")
     run(src, "autoninja", "-C", "out/Porta", "-j", str(jobs), "chrome")
@@ -258,7 +285,8 @@ def execute(work, action, jobs):
                 with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
                     shell = image.find(b"porta-shell-extension") != -1
             if shell:
-                run(lab, "xvfb-run", "-a", sys.executable, "-B", REPO / "browser/frame_test.py", binary)
+                run(lab, "xvfb-run", "-a", "env", "PORTA_LIVE_TABS=1", sys.executable,
+                    "-B", REPO / "browser/frame_test.py", binary)
             command = ["xvfb-run", "-a", "env", "PORTA_LIVE_TABS=1", sys.executable,
                        "tests/partitions/run.py", "--isolated", binary]
             if action == "core-only":

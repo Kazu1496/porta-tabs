@@ -13,6 +13,9 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 VERSION = "156.0.8078.80"
 SOURCES = {
+    "../extensions/extension_tab_util.cc": "33fd97e60845e9fbbef192e04e874fe115a7f07d7fcfba0e29e7fd53c8907815",
+    "browser_commands.cc": "de20f2ef2252b2511e0a5a50dac1341e462b0be91beb6bc666dac515c603f10a",
+    "browser_tabstrip.h": "5922f9df86d514895e01eff0ae08fa3467f7abadc24ca44e3a3e94f48fd50565",
     "views/frame/layout/browser_view_layout_delegate_impl.cc": "608453bf6a67f0f6eea0fb5d08b80d6177a7ec8983b54b2934fcd899f8574b60",
     "views/frame/browser_view.h": "0672990c45e87d45d3b0918a1fa46d14b1de078203f93c9d8ba0bd42036af766",
     "views/frame/browser_view.cc": "1f50fd9bd07c94240a180e004fdec4469356f256fc936936363541f740942e0a",
@@ -45,11 +48,12 @@ def download(url, path, digest, encoded=False):
 def check_patch(root):
     origin = f"https://chromium.googlesource.com/chromium/src/+/refs/tags/{VERSION}/"
     for name, digest in SOURCES.items():
-        path = "chrome/browser/ui/" + name
+        path = (Path("chrome/browser/ui") / name).as_posix()
         dest = root / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         download(origin + path + "?format=TEXT", dest, digest, encoded=True)
-    patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch", HERE / "porta-shell.patch"]
+    patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch", HERE / "porta-shell.patch",
+               HERE / "session-tabs.patch"]
     for patch in patches:
         subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
         subprocess.run(["git", "apply", patch], cwd=root, check=True)
@@ -59,7 +63,7 @@ def check_patch(root):
     for name, digest in SOURCES.items():
         if hashlib.sha256((root / "chrome/browser/ui" / name).read_bytes()).hexdigest() != digest:
             raise RuntimeError(f"Patch reversal did not restore {name}")
-    print(f"PASS all three patches apply and reverse on {VERSION} (source check only)", flush=True)
+    print(f"PASS all four patches apply and reverse on {VERSION} (source check only)", flush=True)
 
 
 def stock(root):

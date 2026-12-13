@@ -171,7 +171,7 @@ class IndependentTabsPatchTest(OfflineCase):
             self.assertIn("refs/tags/156.0.8078.80/", downloads[0].args[0])
             self.assertTrue(downloads[0].kwargs["encoded"])
             commands = [list(c.args[0]) for c in execute.call_args_list]
-            for name in ("chromium.patch", "independent-tabs.patch", "porta-shell.patch"):
+            for name in ("chromium.patch", "independent-tabs.patch", "porta-shell.patch", "session-tabs.patch"):
                 file = probes.HERE / name
                 for options in (("--check",), (), ("--reverse", "--check")):
                     self.assertIn(["git", "apply", *options, file], commands)
@@ -210,7 +210,8 @@ class IndependentTabsPatchTest(OfflineCase):
             self.real_build(work, False, 1)
             self.assertEqual(apply.call_args_list, [call(work / "src", probes.HERE / "chromium.patch"),
                                                    call(work / "src", probes.HERE / "independent-tabs.patch"),
-                                                   call(work / "src", probes.HERE / "porta-shell.patch")])
+                                                   call(work / "src", probes.HERE / "porta-shell.patch"),
+                                                   call(work / "src", probes.HERE / "session-tabs.patch")])
 
     def test_additional_patch_conflict_never_reaches_compiler(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
