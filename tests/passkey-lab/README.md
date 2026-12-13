@@ -4,6 +4,8 @@
 
 ## 手元で試す
 
+[Local passkey test kit](https://github.com/Kazu1496/porta-tabs/actions/workflows/passkey-kit.yml) を手動実行すると、Windows と Mac 用のツールが Artifacts に 14 日間保存されます。Node.js を同梱しています。Porta の内蔵タブを試す場合は、既定のブラウザで登録を開始する前にコンソールの A と B の URL を Porta の新しい独立タブに一つずつ入力します。ブラウザを切り替えて比較するときは、サーバーを再起動してテストをやり直してください。
+
 1. テスト用保管庫を用意し、公式の 1Password 拡張を使うブラウザでロックを解除します。検証用アーカイブをすべて展開し、Windows は `Porta-Check.cmd`、Apple シリコンの Mac は `Porta-Check.command` を開きます。OS の実行許可に関する警告が出た場合は、下記のソース版も利用できます。
 2. 既定のブラウザにタブ A が開きます。別のブラウザを使う場合は、コンソールの A の URL をそのブラウザで開きます。テスト中はコンソールを開いたままにします。
 3. 「パスキーを作成」を押し、1Password の画面で `Porta-Test-` から始まるテスト項目を保存します。Windows Hello だけが表示されたらキャンセルします。

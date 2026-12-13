@@ -45,6 +45,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --no-audit --no-fund
+      - run: npm ci --prefix tests/passkey-lab --ignore-scripts --no-audit --no-fund
       - run: npm run test:e2e
         timeout-minutes: 4
       - run: npm run smoke
