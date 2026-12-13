@@ -126,11 +126,22 @@ async function run(root, control, restart) {
     log = (log + data).slice(-3000);
   });
   try {
-    for (let i = 0; i < 250 && !fs.existsSync(active); i++) {
+    // On Windows the file exists before Chromium has released its write lock.
+    let endpoint;
+    for (let i = 0; i < 250; i++) {
       if (proc.exitCode !== null || proc.signalCode) throw Error('Browser stopped at startup');
+      try {
+        const [port, path] = fs.readFileSync(active, 'utf8').split(/\r?\n/);
+        if (/^\d+$/.test(port) && path?.startsWith('/devtools/browser/')) {
+          endpoint = 'http://127.0.0.1:' + Number(port);
+          break;
+        }
+      } catch (error) {
+        if (!['ENOENT', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
+      }
       await sleep(100);
     }
-    const endpoint = 'http://127.0.0.1:' + Number(fs.readFileSync(active, 'utf8').split('\n')[0]);
+    assert.ok(endpoint, 'Browser startup timeout');
     const browser = await chromium.connectOverCDP(endpoint, { timeout: 12000, noDefaults: true });
     const pages = () =>
       labels.map((id) =>
