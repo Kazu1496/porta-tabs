@@ -12,6 +12,7 @@
   const windowId = panel ? Number(new URLSearchParams(location.search).get('window')) : 0;
   const shell = native && panel && Number.isSafeInteger(windowId) && windowId > 0;
   let compact = false;
+  let editor, layout, session;
   function setCompact(value) {
     compact = value;
     root.classList.toggle('compact', compact);
@@ -28,6 +29,9 @@
     location.replace(compact ? '#rail' : '#wide');
   }
   const paths = {
+    folder:'M3 6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM9 13h6m-3-3v6',
+    more:'M5 12h.1M12 12h.1M19 12h.1',
+    pencil:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1ZM14 6l4 4',
     collapse:'M3 4h18v16H3ZM10 4v16m6-11-3 3 3 3',
     back: 'M20 12H4m7-7-7 7 7 7', forward: 'M4 12h16m-7-7 7 7-7 7',
     reload: 'M20 10A8 8 0 1 0 20 15M20 4v6h-6', close: 'M6 6l12 12M6 18 18 6',
@@ -87,20 +91,39 @@
     if (shell) return explain('タブの切り替え', '保存タブは起動時の確認後に使えます。閉じた場合は Porta を再起動してください。');
     explain('タブの切り替え', '上部のタブ一覧で切り替えてください。閉じた保存タブは Porta の再起動で開きます。');
   }
-  function group(title, rows) {
+  function actionButton(label, glyph, action) {
+    const button = element('button', 'organizeAction');
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.append(icon(glyph));
+    button.onclick = action;
+    return button;
+  }
+  function group(title, rows, section) {
     const q = $('#quick').value.trim().toLowerCase();
     const matches = rows.filter(row => [title, row.label, row.url].join(' ').toLowerCase().includes(q));
-    if (!matches.length) return;
+    if (!matches.length && (!section || compact || q)) return;
+    const key = section?.id || title;
+    const container = element('div', 'tabGroup');
+    const header = element('div', 'groupHeader');
+    $('#tabs').append(container);
+    container.append(header);
+    if (section) {
+      container.dataset.section = section.id;
+      editor.dropTarget(container, section.id);
+    }
     const toggle = element('button', 'fold');
     toggle.disabled = compact;
     toggle.append(icon('down'), element('h3', '', title), element('b', '', String(matches.length)));
-    toggle.setAttribute('aria-expanded', String(!folded.has(title)));
+    toggle.setAttribute('aria-expanded', String(!folded.has(key)));
     toggle.onclick = () => {
-      if (folded.has(title)) folded.delete(title); else folded.add(title);
+      if (folded.has(key)) folded.delete(key); else folded.add(key);
       draw();
     };
-    $('#tabs').append(toggle);
-    if (folded.has(title)) return;
+    toggle.title = title;
+    header.append(toggle);
+    if (section) header.append(actionButton(title + 'を編集', 'pencil', () => editor.edit(section)));
+    if (folded.has(key)) return;
     for (const item of matches) {
       const line = element('div', 'site' + (item.active ? ' chosen' : '') + (item.link ? '' : ' opened'));
       line.dataset.slot = item.slot || 'other';
@@ -112,12 +135,18 @@
       if (panel && item.page?.startsWith('https://')) {
         const img = new Image();
         img.alt = '';
+        img.draggable = false;
         img.onload = () => mini.replaceChildren(img);
         img.src = chrome.runtime.getURL('_favicon/') + '?size=32&pageUrl=' + encodeURIComponent(item.page);
       }
       button.append(mini, element('span', 'siteTitle', item.label));
       button.onclick = item.click;
       line.append(button);
+      if (section && !compact) {
+        line.append(actionButton(item.label + 'のセクションを移動', 'more', () => editor.choose(item, section.id)));
+        editor.draggable(line, item);
+        mini.draggable = false;
+      }
       if (item.remove) {
         const close = element('button', 'dismiss');
         close.setAttribute('aria-label', item.label + (item.link ? 'を削除' : 'を閉じる'));
@@ -125,7 +154,7 @@
         close.onclick = item.remove;
         line.append(close);
       }
-      $('#tabs').append(line);
+      container.append(line);
     }
   }
   function tabLabel(tab, label) {
@@ -134,17 +163,24 @@
   }
   function draw() {
     $('#tabs').replaceChildren();
+    const rows = [];
     for (const [slot, [title, label]] of Object.entries(slots)) {
       if (shell && config.homeTitles && !ids[slot]) continue;
       const tab = tabs.find(t => t.id === ids[slot]);
-      group(title, [{slot, label:tabLabel(tab, label), page:tab?.url, active:slot === active,
-        click:() => select(slot)}]);
+      const row = {slot, label:tabLabel(tab, label), page:tab?.url, active:slot === active,
+        click:() => select(slot)};
+      if (editor) rows.push(row);
+      else group(title, [row]);
     }
     if (panel) {
-      group('その他のタブ', tabs.filter(t => !Object.values(ids).includes(t.id)).map(t => ({
-        label:t.title || 'タブ', page:t.url, active:t.active, click:() => chrome.tabs.update(t.id, {active:true}),
+      const others = tabs.filter(t => !Object.values(ids).includes(t.id)).map(t => ({
+        tabId:t.id, label:t.title || 'タブ', page:t.url, active:t.active, click:() => chrome.tabs.update(t.id, {active:true}),
         remove:shell ? () => chrome.tabs.remove(t.id) : undefined,
-      })));
+      }));
+      if (editor) {
+        for (const section of PortaSections.groups(layout, session, rows.concat(others)))
+          group(section.name, section.rows, section);
+      } else group('その他のタブ', others);
     }
     group('保存したサイト', links.map(link => ({
       ...link, page:link.url, link:true, click:() => select(active, link.url),
@@ -176,12 +212,16 @@
   let revision = 0;
   async function refresh() {
     const ticket = ++revision;
-    const saved = native ? (await chrome.storage.local.get({links:[]})).links : links;
+    const saved = native ? await chrome.storage.local.get({links:[], sections:null}) : {links};
     if (panel) {
       const id = shell ? windowId : (await chrome.windows.getCurrent()).id;
       const state = await chrome.storage.session.get(null);
       const current = await chrome.tabs.query({windowId:id});
       if (revision !== ticket) return;
+      if (editor) {
+        layout = PortaSections.read(saved.sections);
+        session = state;
+      }
       tabs = current;
       ids = {a:state[id + ':a'], b:state[id + ':b']};
       if (shell && config.homeTitles) {
@@ -206,7 +246,7 @@
       $('#newSite').disabled = !active;
     }
     if (revision !== ticket) return;
-    links = saved;
+    links = saved.links;
     draw();
     if (shell && !root.classList.contains('shell')) {
       root.classList.add('shell');
@@ -255,6 +295,18 @@
       ? 'Ctrl + T または上部の ＋ で一時タブを開けます。閉じるとログイン状態は復元できません。'
       : 'このビルドでは起動時の2枚だけが独立しています。新しい独立タブには、追加パッチを含む差分ビルドが必要です。');
     if (shell) {
+      layout = PortaSections.defaults();
+      session = {};
+      editor = createSectionEditor({
+        layout:() => layout, explain,
+        async reveal(id) {
+          $('#quick').value = '';
+          folded.delete(id);
+          await refresh();
+          for (const group of $('#tabs').children)
+            if (group.dataset.section === id) group.scrollIntoView({block:'nearest'});
+        },
+      });
       $('#collapse').onclick = () => setCompact(!compact);
       $('#showSearch').onclick = () => { setCompact(false); $('#quick').focus(); };
       for (const button of document.querySelectorAll('#strip > button')) {

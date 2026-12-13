@@ -6,6 +6,79 @@ const {once} = require('node:events');
 const {createInterface} = require('node:readline');
 const {chromium} = require('playwright-core');
 
+async function checkSections(panel, worker, windowId, restart) {
+  const section = name => panel.locator('.tabGroup').filter({has:panel.getByRole('heading', {name, exact:true})});
+  const row = slot => panel.locator('.opened[data-slot="' + slot + '"]');
+  const inSection = (slot, name) => section(name).locator('.opened[data-slot="' + slot + '"]').waitFor();
+  const edit = name => section(name).locator('.groupHeader .organizeAction').click();
+  const snapshot = () => worker.evaluate(async id =>
+    (await chrome.tabs.query({windowId:id})).map(({id,url,active}) => ({id,url,active})), windowId);
+  const before = await snapshot();
+  await panel.setViewportSize({width:252,height:830});
+  await panel.bringToFront();
+  if (!restart) {
+    await panel.locator('#addSection').click();
+    await panel.locator('#sectionName').fill('仕事');
+    await panel.locator('#commitSection').click();
+    await panel.locator('#sectionError').getByText('別の名前を入力してください。').waitFor();
+    await panel.locator('#sectionName').fill('開発');
+    await panel.locator('#commitSection').click();
+    await edit('開発');
+    await panel.locator('#sectionName').fill('設計');
+    await panel.locator('#sectionPosition').selectOption('0');
+    await panel.locator('#commitSection').click();
+    await section('設計').waitFor();
+    assert.equal(await panel.locator('.tabGroup h3').first().textContent(), '設計');
+    await row('a').locator('.siteName').dragTo(section('設計').locator('.fold'));
+    await inSection('a', '設計');
+    await row('other').locator('.organizeAction').click();
+    await panel.locator('#destinations').getByRole('button',{name:'設計'}).click();
+    await inSection('other', '設計');
+    await panel.reload();
+    await inSection('other', '設計');
+    await inSection('a', '設計');
+    if (process.env.PORTA_FRAME_PREVIEW) {
+      await panel.screenshot({path:process.env.PORTA_FRAME_PREVIEW + '-groups.png'});
+      await edit('設計');
+      await panel.screenshot({path:process.env.PORTA_FRAME_PREVIEW + '-edit.png'});
+      await panel.keyboard.press('Escape');
+    }
+    await panel.locator('#quick').fill('設計');
+    assert.equal(await panel.locator('.opened').count(), 2);
+    await panel.locator('#quick').fill('');
+    await panel.locator('#collapse').click();
+    await panel.setViewportSize({width:74,height:830});
+    assert.equal(await panel.locator('#addSection').isVisible(), false);
+    assert.equal(await panel.locator('.organizeAction:visible').count(), 0);
+    assert.ok(await panel.evaluate(() => document.querySelector('#strip').scrollWidth <= innerWidth));
+    await panel.locator('#collapse').click();
+    await panel.setViewportSize({width:252,height:830});
+  } else {
+    await inSection('a', '設計');
+    await inSection('other', 'その他のタブ');
+    await edit('その他のタブ');
+    assert.equal(await panel.locator('#deleteSection').isVisible(), false);
+    await panel.locator('#sectionName').fill('未分類');
+    await panel.locator('#commitSection').click();
+    await inSection('other', '未分類');
+    await edit('設計');
+    await panel.locator('#deleteSection').click();
+    await panel.locator('#cancelSection').click();
+    await inSection('a', '設計');
+    await edit('設計');
+    await panel.locator('#deleteSection').click();
+    await panel.locator('#commitSection').click();
+    await inSection('a', '未分類');
+    await inSection('other', '未分類');
+    await row('a').locator('.organizeAction').click();
+    await panel.locator('#destinations').getByRole('button',{name:'仕事'}).click();
+    await inSection('a', '仕事');
+    await inSection('b', '仕事');
+  }
+  assert.deepEqual(await snapshot(), before, 'Organizing must never reopen, switch or navigate a tab');
+  console.log('PASS section controls, tab identity and ' + (restart ? 'restart, rename and removal' : 'drag, menu and compact mode'));
+}
+
 // The native panel lives outside the tab strip. Open its document in a
 // separate window here so exactly the two startup tabs are in its query.
 async function checkShell(context, extension, host, reverse) {
@@ -40,11 +113,23 @@ async function checkShell(context, extension, host, reverse) {
     await panel.waitForFunction(() =>
       [...document.querySelectorAll('.site.opened')].map(row => row.dataset.slot).sort().join(',') === 'a,b');
     assert.equal(await panel.locator('#strip').count(), 1);
-    assert.equal(await panel.getByText('その他のタブ').count(), 0);
+    assert.equal(await panel.locator('.opened[data-slot="other"]').count(), 0);
     await panel.locator('.siteTitle', {hasText:'資料'}).waitFor();
   };
   for (const [,page] of pages) await page.locator('#status[data-ready]').waitFor();
   await checkRows();
+  if (!reverse && process.env.PORTA_FRAME_PREVIEW) {
+    await panel.setViewportSize({width:252,height:830});
+    await panel.bringToFront();
+    const capture = name => panel.screenshot({path:process.env.PORTA_FRAME_PREVIEW + '-' + name + '.png'});
+    await capture('sections');
+    await panel.getByRole('button',{name:'仕事を編集'}).click();
+    await capture('rename');
+    await panel.keyboard.press('Escape');
+    await panel.locator('[data-slot="b"] .organizeAction').click();
+    await capture('move');
+    await panel.keyboard.press('Escape');
+  }
   await a.reload();
   await a.locator('#status[data-ready]').waitFor();
   assert.equal(await a.locator('#strip,#controls').count(), 0);
@@ -64,6 +149,7 @@ async function checkShell(context, extension, host, reverse) {
   await duplicate.locator('#status[data-ready]').waitFor();
   await panel.locator('.opened[data-slot="other"]').waitFor();
   assert.equal(await panel.locator('.opened[data-slot="a"]').count(), 1);
+  await checkSections(panel, worker, windowId, reverse);
   await duplicate.close();
   await checkRows();
   console.log('PASS reused profile, one sidebar, one toolbar owner, two saved tabs, reload and routing', reverse ? 'panel first' : 'homes first');

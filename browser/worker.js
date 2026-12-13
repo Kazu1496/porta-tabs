@@ -44,3 +44,8 @@ async function panelState(windowId, visible) {
 }
 chrome.sidePanel.onOpened.addListener(({windowId}) => panelState(windowId, true));
 chrome.sidePanel.onClosed.addListener(({windowId}) => panelState(windowId, false));
+
+// Runtime tab IDs are never persisted in the user's saved section layout.
+if (config.homeTitles) {
+  chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove('section:' + id));
+}

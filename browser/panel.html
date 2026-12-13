@@ -7,7 +7,31 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="home.css">
   <script defer src="config.js"></script>
+  <script defer src="sections.js"></script>
+  <script defer src="section-editor.js"></script>
   <script defer src="strip.js"></script>
 </head>
-<body>@strip@</body>
+<body>
+@strip@
+<dialog id="sectionEditor" class="organize" aria-labelledby="sectionTitle">
+  <form id="sectionForm">
+    <h2 id="sectionTitle">セクションを追加</h2>
+    <label>名前<input id="sectionName" maxlength="24" autocomplete="off" placeholder="例：プロジェクト"></label>
+    <label>表示位置<select id="sectionPosition"></select></label>
+    <p id="sectionHint"></p>
+    <p id="sectionError" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="deleteSection">削除</button>
+      <button type="button" id="cancelSection">キャンセル</button>
+      <button type="submit" class="primary" id="commitSection">保存</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="moveTab" class="organize" aria-labelledby="moveTitle">
+  <h2 id="moveTitle">セクションを移動</h2>
+  <p id="movingTab"></p>
+  <div id="destinations"></div>
+  <button id="cancelMove">キャンセル</button>
+</dialog>
+</body>
 </html>
