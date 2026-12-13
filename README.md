@@ -88,7 +88,19 @@ Porta は WebAuthn のアカウント選択に対応し、パスキーの秘密�
 
 ## 開発
 
-Node.js 24 で `npm ci` → `npm test` → `npm run smoke` → `npx electron tests/credentials.cjs` → `npm start`。内蔵タブには Electron の WebContentsView とタブごとに異なる Session を使用します。テストではローカル HTTP サーバーで実際のサイトデータ分離・再利用・消去を確認します。1Password や外部アプリの呼び出しはテスト用に置き換えています。実際の保管庫は使用しません。
+Node.js 24 で `npm ci` を実行し、`npm start` で起動します。内蔵タブには Electron の WebContentsView とタブごとに異なる Session を使用します。
+
+### テスト
+
+- `npm run test:unit`（または `npm test`）で単体テストを実行します。URL 判定、1Password の入力条件、Windows のパスキー診断、更新ファイルの検証などを入力ごとに独立したテストとして報告します。
+- `npm run test:e2e` で Playwright から Electron を起動し、保存と削除、同一サイトのタブ間の Cookie・ローカルストレージ分離、再起動後の復元、1Password の候補選択と入力を画面操作で確認します。各テストは専用の一時プロファイルを使い、サイトと保管庫はテスト用に置き換えます。画面が必要です。Linux の仮想画面では `xvfb-run -a npm run test:e2e` を使用できます。
+- E2E ジョブでは上記に加えて `npm run smoke`、`npx electron tests/credentials.cjs`、`npx electron tests/chooser.cjs`、`node tests/browser.cjs` も実行します。
+
+### CI と配布
+
+GitHub Actions は PR、マージキュー、main への push、手動実行で Windows x64 と macOS arm64 の単体テストと E2E を並列実行します。4 ジョブすべてが成功した場合のみ `Porta Required` が成功します。ビルドは main への push または手動実行時に、このチェックの成功を条件に開始します。
+
+マージ自体にも必須とするには、GitHub の Settings → Rules → Rulesets で main に適用する有効なブランチルールに「Require status checks to pass」を追加し、GitHub Actions の `Porta Required` を指定します。個人所有の非公開リポジトリでは GitHub Pro が必要です。
 
 `npm run package` でホスト OS に対応するアプリを out/ に生成します。GitHub Actions は Windows と macOS で起動を確認します。GitHub と AWS のアイコンは [Simple Icons 11.15.0](https://github.com/simple-icons/simple-icons/tree/11.15.0) を使用しました。各商標は各権利者に帰属します。
 

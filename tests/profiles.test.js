@@ -90,27 +90,43 @@ test('storage remains per-tab even for matching sites and names across groups', 
   assert.ok(existsSync(s.folder(a.id)));
   assert.ok(!existsSync(unused));
 });
-test('web navigation accepts HTTPS and loopback only', () => {
-  assert.equal(address('example.org'), 'https://example.org/');
-  assert.ok(safe('http://127.0.0.1:7000/'));
-  for (const url of [
-    'file:///tmp/index',
-    'javascript:alert(1)',
-    'onepassword://',
-    'http://example.org',
-    'https://user:pw@example.org',
-    'data:text/html,test',
-    'chrome://settings',
-  ])
-    assert.throws(() => address(url));
-});
 
-test('web search is explicit and unsafe protocols are never forwarded', () => {
-  assert.equal(
-    destination('猫 画像'),
-    'https://www.google.com/search?q=' + encodeURIComponent('猫 画像'),
+for (const [input, canonical] of [
+  ['example.org', 'https://example.org/'],
+  ['  HTTPS://EXAMPLE.ORG:443/path  ', 'https://example.org/path'],
+  ['http://localhost:8080', 'http://localhost:8080/'],
+  ['http://127.0.0.1:7000/', 'http://127.0.0.1:7000/'],
+  ['http://[::1]:3000/', 'http://[::1]:3000/'],
+  ['example.org/a?q=1', 'https://example.org/a?q=1'],
+])
+  test('navigation normalizes ' + input, () => {
+    assert.equal(address(input), canonical);
+    assert.equal(destination(input), canonical);
+    assert.equal(safe(canonical), true);
+    assert.equal(safe(input), input === canonical);
+  });
+for (const input of [
+  'file:///tmp/index',
+  'javascript:alert(1)',
+  'onepassword://',
+  'http://example.org',
+  'http://localhost.example.org',
+  'https://user:pw@example.org',
+  'data:text/html,test',
+  'chrome://settings',
+  '',
+]) {
+  test('reject navigation without forwarding to search: ' + (input || 'empty'), () => {
+    assert.throws(() => address(input));
+    assert.throws(() => destination(input));
+    assert.equal(safe(input), false);
+  });
+}
+for (const text of ['猫 画像', 'Porta', 'login example.org', 'C++ & C#']) {
+  test('search term encoding: ' + text, () =>
+    assert.equal(
+      destination(' ' + text + ' '),
+      'https://www.google.com/search?q=' + encodeURIComponent(text),
+    ),
   );
-  assert.equal(destination('example.org/a?q=1'), 'https://example.org/a?q=1');
-  assert.throws(() => destination('file:///tmp'));
-  assert.throws(() => destination('https://user:pw@example.org/'));
-});
+}
