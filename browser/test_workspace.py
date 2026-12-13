@@ -63,13 +63,33 @@ class HomeTest(unittest.TestCase):
             binary = Path(tmp) / 'chrome'
             binary.write_bytes(b'stock')
             with self.assertRaises(RuntimeError):
-                launch(binary, Path(tmp))
+                launch(binary, Path(tmp) / "tabs-profile")
             run.assert_not_called()
             for temporary in (False, True):
                 binary.write_bytes(b'porta-lab-port' + (b' porta-independent-tabs' if temporary else b''))
-                launch(binary, Path(tmp))
+                launch(binary, Path(tmp) / "tabs-profile")
                 command = run.call_args.args[0]
                 self.assertEqual(command[-2:], ['http://localhost:12345/a', 'http://localhost:12345/b'])
                 self.assertIn('--porta-lab-port=12345', command)
                 self.assertEqual('--porta-independent-tabs' in command, temporary)
                 self.assertFalse(any('remote-debugging' in str(item) or 'no-sandbox' in str(item) for item in command))
+
+    def test_sidebar_is_scoped_to_launch_and_leaves_existing_preferences_intact(self):
+        import json
+        from sidebar import prepare
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp) / 'tabs-profile'
+            folder = prepare(profile, 'localhost:12345', True)
+            prefs = profile / 'Default/Preferences'
+            self.assertFalse(json.loads(prefs.read_text())['side_panel']['is_right_aligned'])
+            prefs.write_text('{"existing":true}')
+            self.assertEqual(folder, prepare(profile, 'localhost:12346', False))
+            self.assertEqual(prefs.read_text(), '{"existing":true}')
+            manifest = json.loads((folder / 'manifest.json').read_text())
+            self.assertNotIn('externally_connectable', manifest)
+            self.assertNotIn('host_permissions', manifest)
+            self.assertNotIn('cookies', manifest['permissions'])
+            self.assertEqual(manifest['content_scripts'][0]['include_globs'],
+                             ['http://localhost:12346/a', 'http://localhost:12346/b'])
+            self.assertNotIn('12345', (folder / 'config.js').read_text())
+            self.assertIn('data-temporary="no"', (folder / 'panel.html').read_text())
