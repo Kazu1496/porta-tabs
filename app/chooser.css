@@ -257,6 +257,16 @@ footer {
   border-top: 1px solid #e9eaf2;
   justify-content: flex-end;
 }
+#settings {
+  padding: 0 6px;
+  margin-right: auto;
+  color: var(--accent);
+  background: transparent;
+  border: none;
+}
+#settings:hover {
+  text-decoration: underline;
+}
 #confirm {
   min-width: 137px;
   background: var(--accent);

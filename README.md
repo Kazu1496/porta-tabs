@@ -62,6 +62,10 @@ Porta は[公式 SDK のデスクトップ認証](https://www.1password.dev/sdks
 3. すでにオンの場合、設定をやり直す必要はありません。1Password で該当サイトのログイン項目にパスキーが保存されていることを確認し、サイトでパスキーによるログインを試してください。Windows が別の方法を提示した場合は、表示される選択肢から 1Password を選びます。1Password を選択した後の Windows Hello は本人確認の場合があります。
 4. Windows Hello にだけ保存されているパスキーは自動で 1Password には移りません。別のログイン方法でサイトに入り、セキュリティ設定から新しいパスキーを追加して保存先に 1Password を選びます。新しいパスキーが使えるまで既存の方法を残してください。
 
+**スマホ用の QR コードしか出ない場合**　QR コードをキャンセルし、新しい独立タブでサイトのログイン画面を開きます。パスワード入力後の二段階認証と、最初からパスキーでサインインする場合とでは、候補が異なることがあります。GitHub では [パスキー用ログイン画面](https://github.com/login?passkey=true) から「Sign in with a passkey」を選びます。[GitHub 公式手順](https://docs.github.com/en/authentication/authenticating-with-a-passkey/signing-in-with-a-passkey)
+
+`P-unsupported / L-missing` は、Porta が Windows の登録状態を照会できず、取得した一覧からも 1Password を確認できなかった場合に表示されます。Windows で 1Password がオンなら再設定は不要です。診断結果でサイトのパスキー認証を制限することはありません。
+
 **診断コードが出たら**　Porta が有効状態を確認できなくても、Windows の認証は引き続き試せます。`P-` は 1Password の登録状態、`L-` は認証器一覧の照会結果です。`PK-API` は確認用 API が未対応、`PK-TIMEOUT` は時間切れ、`PK-FILE` は確認ツールの不足、`PK-BLOCKED` は実行権限のエラーです。問い合わせの際はコードだけを共有できます。コードにサイト名、アカウント名、パスキーは含まれません。
 
 ![テスト用のプロバイダー表示](docs/passkeys.png)
