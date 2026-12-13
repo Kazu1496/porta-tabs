@@ -167,6 +167,7 @@ def build(work, setup, jobs):
     apply_patch(src, HERE / "chromium.patch")
     apply_patch(src, HERE / "independent-tabs.patch")
     apply_patch(src, HERE / "porta-shell.patch")
+    apply_patch(src, HERE / "porta-window-controls.patch")
     run(src, "gn", "gen", "out/Porta",
         "--args=is_debug=false symbol_level=0 is_component_build=false use_thin_lto=false")
     run(src, "autoninja", "-C", "out/Porta", "-j", str(jobs), "chrome")
