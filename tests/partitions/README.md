@@ -1,6 +1,12 @@
 # Chromium の標準タブでサイトの保存先だけを分ける実験
 
-**検証中です。** 同じウィンドウの 3 タブを拡張から認識でき、検証用拡張の設定が共有されることを標準版で確認しました。サイトのデータを分ける [Chromium 用パッチ](chromium.patch) はソースへの適用まで確認しました。変更版のビルドと実行、1Password の実アカウントでの動作は未確認です。Porta 製品の動作に変更はありません。
+前回の [固定 A/B タブ版](chromium.patch) では、WSL2 で保存領域の分離と再起動の自動テストに合格し、利用者が 1Password のパスキー認証に成功しました。今回の [追加パッチ](independent-tabs.patch) はソースへの適用・取り消しと標準版での比較試験まで確認済みです。追加パッチを組み込んだ実行ファイルは未検証です。配布中の Porta 0.6.1 に変更はありません。
+
+## 新しい一時タブの実験
+
+[WSL のメニュー 7](WSL.md) または専用プロファイルと `--porta-independent-tabs` を指定した起動が対象です。通常ウィンドウで Ctrl+T または ＋ から空の新規タブを作る経路で、ブラウザがランダムな UUID を割り当てます。タブごとの保存領域はメモリ上に置きます。起動時の空白タブは共有領域です。拡張設定はプロファイル単位です。履歴やダウンロードなどを含めた完全なプライバシー分離は提供しません。
+
+Linux のビルドスクリプトが使う専用の Xvfb 内で、実際の Ctrl+T による追加、同じ URL での 5 項目、別サイトからの復帰、再読み込み、拡張設定、仮想パスキー、片方を閉じて新規作成したタブを検査します。`libXtst` と X11 が必要です。標準版では共有を期待し、変更版では新規タブの初期値が空で互いに影響しないことを要求します。1Password 公式ワーカーの起動だけでは実際の認証成功を判定できません。
 
 [前回の CEF 実験](../chromium/README.md) はプロファイルを分けたため、拡張の設定まで分かれました。今回は Chromium 156.0.8078.80 の標準タブ、プロファイル、拡張機能をそのまま使い、サイトに割り当てる `StoragePartition` を変える設計です。
 
@@ -28,7 +34,7 @@
 
 Chromium の [ナビゲーション処理](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/content/browser/renderer_host/navigation_request.cc#4700) と [別の SiteInstance を作る処理](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/content/browser/renderer_host/render_frame_host_manager.cc#4096) に固定領域を維持する実装があります。実際の保存、再起動、拡張との組み合わせは変更版での実測が必要です。
 
-このパッチは固定した二つのテスト用スロットだけを扱います。一般サイトで使う前に、Porta 側で管理する永続 ID の割り当て、タブ追加・複製・復元・削除、ポップアップと OAuth の継承範囲、拡張の権限、署名と更新の検証が必要です。
+固定 A/B と一時タブの実験を製品化する前に、Porta 側で管理する永続 ID の割り当て、タブの複製・復元・削除、ポップアップと OAuth の継承範囲、拡張の権限、署名と更新の検証が必要です。
 
 ## 再実行
 
@@ -43,7 +49,7 @@ python tests/partitions/run.py --stock
 
 最初に公式拡張を読み込まずに保存領域・ポップアップ・検証用拡張・仮想パスキー・再起動を検査します。次に Web Store の配布物を検証し、別の一時プロファイルで公式拡張を含めた同じ検査とワーカーの起動確認を行います。配布物の変更や取得失敗は全体の失敗として扱います。`--stock` または `--isolated 実行ファイル` に `--core-only` を追加すると最初の段階だけ再実行できます。
 
-GitHub Actions の **Chromium source patch and stock control** は上記を手動実行します。ソース 3 ファイルへのパッチ適用と標準版での比較が対象です。製品の必須 CI からは独立しています。
+GitHub Actions の **Chromium source patch and stock control** は上記を手動実行します。ソース 4 ファイルへのパッチ適用と標準版での比較が対象です。製品の必須 CI からは独立しています。
 
 ### 変更版の検証
 
@@ -56,16 +62,18 @@ Chromium の [公式ビルド手順](https://chromium.googlesource.com/chromium/
 ```sh
 git apply --check "$PORTA/tests/partitions/chromium.patch"
 git apply "$PORTA/tests/partitions/chromium.patch"
+git apply --check "$PORTA/tests/partitions/independent-tabs.patch"
+git apply "$PORTA/tests/partitions/independent-tabs.patch"
 gn gen out/Porta --args='is_debug=false symbol_level=0'
 autoninja -C out/Porta chrome
-python3 "$PORTA/tests/partitions/run.py" --isolated "$PWD/out/Porta/chrome"
+xvfb-run -a env PORTA_LIVE_TABS=1 python3 "$PORTA/tests/partitions/run.py" --isolated "$PWD/out/Porta/chrome"
 ```
 
-Windows では chrome.exe、Mac では Chromium.app 内の実行ファイルを指定します。分離テストは指定された実行ファイルだけを使い、標準版に自動で切り替わることはありません。パッチに含まれる上流のソース断片には [Chromium のライセンス](LICENSE.chromium) が適用されます。
+Xvfb を使わない場合は先頭の `xvfb-run -a env PORTA_LIVE_TABS=1` を外します。その場合、Ctrl+T で追加するタブの試験は省略されます。Windows では chrome.exe、Mac では Chromium.app 内の実行ファイルを指定します。分離テストは指定された実行ファイルだけを使い、標準版に自動で切り替わることはありません。パッチに含まれる上流のソース断片には [Chromium のライセンス](LICENSE.chromium) が適用されます。
 
 ### GitHub Actions でビルドする場合
 
-[Build Chromium and verify isolated tabs](https://github.com/Kazu1496/porta-tabs/actions/workflows/browser-build.yml) を main から手動で実行します。パッチ版の成否は `dedicated-build` で判断します。
+[Build Chromium and verify isolated tabs](https://github.com/Kazu1496/porta-tabs/actions/workflows/browser-build.yml) は対象のパッチを含むブランチで手動実行します。配布中の main には今回の追加パッチはありません。パッチ版の成否は `dedicated-build` で判断します。
 
 - `hosted-capacity` は標準 Ubuntu ランナーで空き容量を検査します。[実測](https://github.com/Kazu1496/porta-tabs/actions/runs/49062937845) は空き 13 GB、2 CPU、メモリ 7.7 GiB でした。空き容量が 100 GB を下回る場合はビルド前に停止します。
 - `dedicated-build` は `self-hosted`、`linux`、`x64`、`porta-chromium` の全ラベルを持つ専用ランナーで実行します。ランナーの登録や有料マシンの作成は行いません。検証専用の使い捨て VM に [Chromium のビルド依存関係](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/linux/build_instructions.md)、Git、curl、Xvfb、xauth と動作する Chromium サンドボックスが必要です。作業領域は RUNNER_TEMP です。ソース・依存関係・ビルド生成物用に余裕を持ったディスクを用意してください。

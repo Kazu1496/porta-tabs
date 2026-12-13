@@ -88,12 +88,12 @@ def preflight(work, action, requested_jobs=None):
     if work.exists() and any(work.iterdir()) and (
             not owned.is_file() or owned.read_text() != REVISION):
         raise RuntimeError(f"別の用途のフォルダーを保護するため停止します: {work}")
-    if action in ("test-only", "manual", "core-only") and not (work / "src/out/Porta/chrome").is_file():
+    if action in ("test-only", "manual", "tabs", "core-only") and not (work / "src/out/Porta/chrome").is_file():
         raise RuntimeError("検証版が見つかりません。先にビルドを完了してください。")
     ram = available_ram()
     jobs = requested_jobs or max(1, min(8, len(os.sched_getaffinity(0)) // 2, ram // (2 * 1024**3)))
     print(f"Linux x64  {distro or ''}  RAM {ram / 1024**3:.1f} GiB  並列数 {jobs}\n保存先 {work}")
-    if action in ("test-only", "manual", "core-only"):
+    if action in ("test-only", "manual", "tabs", "core-only"):
         return jobs
     free = shutil.disk_usage(probe).free
     host = windows_free(distro) if distro else None
@@ -164,6 +164,7 @@ def build(work, setup, jobs):
         run(work, "gclient", "runhooks")
         synced.touch()
     apply_patch(src, HERE / "chromium.patch")
+    apply_patch(src, HERE / "independent-tabs.patch")
     run(src, "gn", "gen", "out/Porta",
         "--args=is_debug=false symbol_level=0 is_component_build=false use_thin_lto=false")
     run(src, "autoninja", "-C", "out/Porta", "-j", str(jobs), "chrome")
@@ -185,7 +186,7 @@ def prepare_tests(work):
     for sub, patterns in {
         ".": ["package*.json"],
         "tests/extension": ["run.py"],
-        "tests/partitions": ["run.py", "*.cjs", "*.js"],
+        "tests/partitions": ["run.py", "tab_key.py", "*.cjs", "*.js"],
         "tests/passkey-lab": ["package*.json", "*.cjs", "*.js", "*.html", "*.css"],
     }.items():
         dest = lab / sub
@@ -196,6 +197,19 @@ def prepare_tests(work):
     for folder in (lab, lab / "tests/passkey-lab"):
         run(folder, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
     return lab
+
+
+def require_independent_tabs(binary):
+    # Read in chunks: the Chromium executable can be several hundred MB.
+    marker = b"porta-independent-tabs"
+    tail = b""
+    with binary.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            data = tail + chunk
+            if marker in data:
+                return
+            tail = data[-(len(marker) - 1):]
+    raise RuntimeError("この検証版は独立タブに未対応です。追加パッチを含めて再ビルドしてください。")
 
 
 def execute(work, action, jobs):
@@ -218,13 +232,22 @@ def execute(work, action, jobs):
         if action == "compile-only":
             print(f"ビルド完了: {binary} (テスト未実施)")
             return
-        if action == "manual" and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+        if action in ("manual", "tabs") and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
             raise RuntimeError("画面がありません。WSLg の設定を確認してください。")
+        if action == "tabs":
+            require_independent_tabs(binary)
+            print("独立タブの検証モード: 起動時の通常タブは共有領域です。"
+                  "Ctrl+T または ＋ で新しい独立タブを開き、Ctrl+L で URL を入力してください。"
+                  "独立タブの保存領域は一時的で、復元には対応していません。")
+            run(work, binary, "--user-data-dir=" + str(work / "tabs-profile"),
+                "--porta-independent-tabs", "--no-first-run", "--no-default-browser-check", "about:blank")
+            return
         lab = prepare_tests(work)
         if action == "manual":
             run(lab, "node", "tests/partitions/manual.cjs", binary, work / "manual-profile")
         else:
-            command = ["xvfb-run", "-a", sys.executable, "tests/partitions/run.py", "--isolated", binary]
+            command = ["xvfb-run", "-a", "env", "PORTA_LIVE_TABS=1", sys.executable,
+                       "tests/partitions/run.py", "--isolated", binary]
             if action == "core-only":
                 run(lab, *command, "--core-only")
                 print("基本テストが完了しました。公式拡張は未検証です。")
@@ -236,7 +259,7 @@ def execute(work, action, jobs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    for mode in ("menu", "preflight", "setup", "compile-only", "test-only", "manual", "core-only", "stock-control"):
+    for mode in ("menu", "preflight", "setup", "compile-only", "test-only", "manual", "tabs", "core-only", "stock-control"):
         modes.add_argument("--" + mode, dest="action", action="store_const", const=mode)
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args()
@@ -252,21 +275,23 @@ Porta   Chromium {VERSION} / Linux 検証版
   4   自動テストのみ
   5   1Password パスキーを手動確認 (WSLg・テスト用保管庫)
   6   基本テストのみ (1Password 公式拡張の取得を省略)
+  7   独立タブを手動確認 (WSLg・Ctrl+T / ＋・専用プロファイル)
   0   終了
 """)
         choice = input("番号を入力してください > ").strip()
         if choice in ("", "0"):
             return
         action = {"1": "preflight", "2": "setup", "3": "build", "4": "test-only",
-                  "5": "manual", "6": "core-only"}.get(choice)
+                  "5": "manual", "6": "core-only", "7": "tabs"}.get(choice)
         if not action:
-            parser.error("0 ～ 6 を選んでください。")
+            parser.error("0 ～ 7 を選んでください。")
     if action == "stock-control":
         # Exercise the container's browser sandbox before a long compilation.
         # This control must never reuse the isolated build's profile or files.
         with tempfile.TemporaryDirectory(prefix="porta-stock-") as tmp:
             lab = prepare_tests(Path(tmp))
-            run(lab, "xvfb-run", "-a", sys.executable, "tests/partitions/run.py", "--stock", "--core-only")
+            run(lab, "xvfb-run", "-a", "env", "PORTA_LIVE_TABS=1", sys.executable,
+                "tests/partitions/run.py", "--stock", "--core-only")
         return
     if os.getenv("GITHUB_ACTIONS") == "true":
         work = Path(tempfile.mkdtemp(prefix="porta-build.", dir=os.environ["RUNNER_TEMP"]))

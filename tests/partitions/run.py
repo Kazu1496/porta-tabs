@@ -13,6 +13,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 VERSION = "156.0.8078.80"
 SOURCES = {
+    "browser_tabstrip.cc": "1c881d1189eaaaa91ce7c24c432b67ddb1fb802655a8c5c17c19b7a40d55e5c8",
     "navigator/browser_navigator.cc": "97e34edc3add4fa7fdebee8250ff6148c86b2db14af83202109a1fe48e4ee166",
     "navigator/browser_navigator_params.h": "4b8c40a70ecc29d49eb2c0018a5ce05967eab2d610f7118c4c421030679b35b9",
     "startup/startup_browser_creator_impl.cc": "c91a60167e21e1cc78d724306d724e586bb872f24adb8efb7a9655b1791c4c3d",
@@ -45,11 +46,17 @@ def check_patch(root):
         dest = root / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         download(origin + path + "?format=TEXT", dest, digest, encoded=True)
-    patch = HERE / "chromium.patch"
-    subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
-    subprocess.run(["git", "apply", patch], cwd=root, check=True)
-    subprocess.run(["git", "apply", "--reverse", "--check", patch], cwd=root, check=True)
-    print(f"PASS patch applies to {VERSION} (source check only)", flush=True)
+    patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch"]
+    for patch in patches:
+        subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
+        subprocess.run(["git", "apply", patch], cwd=root, check=True)
+    for patch in reversed(patches):
+        subprocess.run(["git", "apply", "--reverse", "--check", patch], cwd=root, check=True)
+        subprocess.run(["git", "apply", "--reverse", patch], cwd=root, check=True)
+    for name, digest in SOURCES.items():
+        if hashlib.sha256((root / "chrome/browser/ui" / name).read_bytes()).hexdigest() != digest:
+            raise RuntimeError(f"Patch reversal did not restore {name}")
+    print(f"PASS both patches apply and reverse on {VERSION} (source check only)", flush=True)
 
 
 def stock(root):

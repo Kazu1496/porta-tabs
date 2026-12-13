@@ -2,6 +2,8 @@
 
 Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。検索語か URL を入力してサイトを開き、左のグループからタブを切り替えます。通常のブラウジングに Chrome・Edge・Firefox のインストールは不要です。
 
+> このソースには [独自 Chromium の一時タブ実験](tests/partitions/README.md) が含まれます。以前の WSL ビルドを更新する場合は [メニュー 3 → 7](tests/partitions/WSL.md) を参照してください。以下は配布中の Electron 版の説明です。
+
 ![独立タブとグループ](docs/tabs.png)
 
 ## インストール
