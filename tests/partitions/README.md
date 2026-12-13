@@ -44,6 +44,8 @@ GitHub Actions の **Chromium source patch and stock control** は上記を手�
 
 ### 変更版の検証
 
+Windows 11 では [WSL2 Ubuntu 用の手順](WSL.md) に沿って `Porta-Build.cmd` から開始できます。中断後は同じ作業先で再開できます。
+
 Chromium の [公式ビルド手順](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/get_the_code.md) に従い、専用のソースツリーをタグ `156.0.8078.80` とその依存関係に同期します。[Linux のビルド要件](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/linux/build_instructions.md#system-requirements) は空き 100 GB 以上で、今回の検証環境の空き容量は約 25 GB です。
 
 以下は Linux での例です。環境変数 `PORTA` にこのリポジトリの絶対パスを指定し、Chromium の src で実行します。

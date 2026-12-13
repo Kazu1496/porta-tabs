@@ -72,6 +72,14 @@ jobs:
           echo "Unit=$UNIT E2E=$E2E"
           test "$UNIT" = success
           test "$E2E" = success
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the Linux and WSL build launcher
+        run: |
+          bash -n tests/partitions/build-linux.sh
+          node --check tests/partitions/manual.cjs
+          python3 -B -m unittest discover -s tests/partitions -b -v
 
   desktop:
     needs: required

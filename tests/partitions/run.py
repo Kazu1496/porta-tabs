@@ -30,7 +30,10 @@ def download(url, path, digest, encoded=False):
     if encoded:
         path.write_bytes(base64.b64decode(path.read_bytes()))
     with path.open("rb") as src:
-        if hashlib.file_digest(src, "sha256").hexdigest() != digest:
+        checksum = hashlib.sha256()
+        for chunk in iter(lambda: src.read(1024 * 1024), b""):
+            checksum.update(chunk)
+        if checksum.hexdigest() != digest:
             raise RuntimeError(f"Unexpected download: {path.name}")
 
 

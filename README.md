@@ -98,6 +98,8 @@ Porta は WebAuthn のアカウント選択に対応し、パスキーの秘密�
 
 Node.js 24 で `npm ci` を実行し、`npm start` で起動します。内蔵タブには Electron の WebContentsView とタブごとに異なる Session を使用します。
 
+[Windows 11 と WSL2 Ubuntu で Chromium 検証版をビルドする](tests/partitions/WSL.md)
+
 ### テスト
 
 初回に `npm ci --prefix tests/passkey-lab --ignore-scripts` も実行します。パスキーの検証用依存関係は製品に含めません。CI の単体テストでは `npm test --prefix tests/passkey-lab` も必須です。E2E は内蔵タブでの仮想認証器の署名を検証し、別の独立タブに同じ URL を開いても検証用の HttpOnly Cookie が送られないことを確認します。
@@ -108,7 +110,7 @@ Node.js 24 で `npm ci` を実行し、`npm start` で起動します。内蔵�
 
 ### CI と配布
 
-GitHub Actions は PR、マージキュー、main への push、手動実行で Windows x64 と macOS arm64 の単体テストと E2E を並列実行します。4 ジョブすべてが成功した場合のみ `Porta Required` が成功します。ビルドは main への push または手動実行時に、このチェックの成功を条件に開始します。
+GitHub Actions は PR、マージキュー、main への push、手動実行で Windows x64 と macOS arm64 の単体テストと E2E を並列実行します。4 ジョブと Linux・WSL 用ビルドスクリプトのテストがすべて成功した場合のみ `Porta Required` が成功します。ビルドは main への push または手動実行時に、このチェックの成功を条件に開始します。
 
 マージ自体にも必須とするには、GitHub の Settings → Rules → Rulesets で main に適用する有効なブランチルールに「Require status checks to pass」を追加し、GitHub Actions の `Porta Required` を指定します。個人所有の非公開リポジトリでは GitHub Pro が必要です。
 
