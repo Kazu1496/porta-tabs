@@ -132,9 +132,21 @@ class IndependentTabsLaunchTest(OfflineCase):
                 calls = self.execute_command.call_args_list
                 self.assertEqual(len(calls), 2 if supported else 1)
                 if supported:
-                    self.assertEqual(calls[0].args[1:3], ("xvfb-run", "-a"))
+                    self.assertEqual(calls[0].args[1:5], ("xvfb-run", "-a", "env", "PORTA_LIVE_TABS=1"))
                     self.assertEqual(calls[0].args[-2:], (builder.REPO / "browser/frame_test.py", binary))
                 self.assertIn("--isolated", calls[-1].args)
+
+    def test_windows_frame_launcher_opts_in_only_inside_private_xvfb(self):
+        script = (builder.REPO / "Porta-Test-WSL.cmd").read_text(encoding="ascii")
+        binary = "/home/porta/porta-chromium/" + probes.VERSION + "/src/out/Porta/chrome"
+        self.assertIn('set "binary=' + binary + '"', script)
+        self.assertEqual(script.count("PORTA_LIVE_TABS"), 1)
+        self.assertEqual([line for line in script.splitlines() if "--exec" in line], [
+            '"%wslExe%" -d Ubuntu-24.04 -u porta --exec /usr/bin/xvfb-run -a '
+            '/usr/bin/env PORTA_LIVE_TABS=1 /usr/bin/python3 -Bu browser/frame_test.py "%binary%" || goto failed'
+        ])
+        self.assertNotIn("build-linux.sh", script)
+        self.assertNotIn("PORTA_LIVE_TABS", (builder.REPO / "Porta.cmd").read_text())
 
     def test_live_tab_keys_are_opted_in_only_inside_xvfb(self):
         self.binary()
