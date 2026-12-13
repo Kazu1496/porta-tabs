@@ -1,0 +1,229 @@
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const { createServer } = require('node:http');
+const { tmpdir } = require('node:os');
+const { join, resolve } = require('node:path');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { chromium } = require('playwright-core');
+
+const [mode, binary, official] = process.argv.slice(2);
+assert.ok(['stock', 'isolated'].includes(mode) && binary && official);
+const isolated = mode === 'isolated';
+const labels = ['a', 'b', 'plain'];
+const page = fs.readFileSync(join(__dirname, 'page.js'));
+const server = createServer((req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (labels.some((label) => req.url === '/' + label) || req.url === '/hop') {
+    res.setHeader('Content-Type', 'text/html');
+    return res.end('<!doctype html><title>Porta test</title><script src="/page.js"></script>');
+  }
+  if (req.url === '/page.js' || /^\/sw-[ab]\.js$/.test(req.url)) {
+    res.setHeader('Content-Type', 'text/javascript');
+    return res.end(
+      req.url === '/page.js' ? page : 'self.oninstall = (e) => e.waitUntil(self.skipWaiting());',
+    );
+  }
+  if (/^\/login\/[ab]$/.test(req.url) && req.method === 'POST') {
+    res.setHeader(
+      'Set-Cookie',
+      'fixture=' + req.url.at(-1) + '; Path=/; HttpOnly; Max-Age=1800; SameSite=Strict',
+    );
+    return res.end();
+  }
+  if (req.url === '/who')
+    return res.end(req.headers.cookie?.match(/(?:^|; )fixture=([ab])(?:;|$)/)?.[1] || '');
+  res.writeHead(404).end();
+});
+
+function extension(root) {
+  const dir = join(root, 'probe');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(
+    join(dir, 'manifest.json'),
+    JSON.stringify({
+      name: 'Porta local control',
+      version: '1.0',
+      manifest_version: 3,
+      permissions: ['storage', 'tabs', 'management'],
+      background: { service_worker: 'probe.js' },
+      content_scripts: [{ matches: ['http://localhost/*'], js: ['marker.js'] }],
+    }),
+  );
+  fs.copyFileSync(join(__dirname, 'probe.js'), join(dir, 'probe.js'));
+  fs.writeFileSync(
+    join(dir, 'marker.js'),
+    `
+    if (['/a','/b','/plain'].includes(location.pathname)) {
+      document.addEventListener('probe', async () => {
+        const result = await chrome.runtime.sendMessage(document.body.dataset.command);
+        document.body.dataset.result = JSON.stringify(result);
+      });
+      document.body.dataset.ready = 'yes';
+    }`,
+  );
+  return dir;
+}
+
+async function inspect(page, command = 'read') {
+  await page.waitForSelector('body[data-ready]', { state: 'attached', timeout: 10000 });
+  return page.evaluate(async (command) => {
+    document.body.dataset.command = command;
+    delete document.body.dataset.result;
+    document.dispatchEvent(new Event('probe'));
+    for (let tick = 0; tick < 100; tick++) {
+      if (document.body.dataset.result) return JSON.parse(document.body.dataset.result);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw Error('No extension response');
+  }, command);
+}
+
+async function verify(page, label, expected) {
+  const state = await page.evaluate(() => window.readMarkers());
+  assert.deepEqual(
+    state,
+    {
+      cookie: expected,
+      localStorage: expected,
+      indexedDB: expected,
+      cacheStorage: expected,
+      serviceWorker: expected ? 'sw-' + expected + '.js' : null,
+    },
+    'Unexpected storage in ' + label + ': ' + JSON.stringify(state),
+  );
+}
+
+async function run(root, control, restart) {
+  const profile = join(root, 'profile');
+  const port = server.address().port;
+  const origin = 'http://localhost:' + port;
+  const active = join(profile, 'DevToolsActivePort');
+  fs.rmSync(active, { force: true });
+  const dirs = [control, resolve(official)].join(',');
+  const proc = spawn(
+    resolve(binary),
+    [
+      '--user-data-dir=' + profile,
+      '--remote-debugging-port=0',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disable-background-networking',
+      '--disable-background-mode',
+      '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
+      '--proxy-server=http://127.0.0.1:1',
+      '--disable-extensions-except=' + dirs,
+      '--load-extension=' + dirs,
+      ...(isolated ? ['--porta-lab-port=' + port] : []),
+      ...labels.map((id) => origin + '/' + id),
+    ],
+    { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] },
+  );
+  const exit = once(proc, 'exit');
+  let log = '';
+  proc.stderr.on('data', (data) => {
+    log = (log + data).slice(-3000);
+  });
+  try {
+    for (let i = 0; i < 250 && !fs.existsSync(active); i++) {
+      if (proc.exitCode !== null || proc.signalCode) throw Error('Browser stopped at startup');
+      await sleep(100);
+    }
+    const endpoint = 'http://127.0.0.1:' + Number(fs.readFileSync(active, 'utf8').split('\n')[0]);
+    const browser = await chromium.connectOverCDP(endpoint, { timeout: 12000, noDefaults: true });
+    const pages = () =>
+      labels.map((id) =>
+        browser
+          .contexts()
+          .flatMap((c) => c.pages())
+          .find((p) => p.url() === origin + '/' + id),
+      );
+    for (let i = 0; i < 150 && !pages().every(Boolean); i++) await sleep(100);
+    const tabs = pages();
+    assert.ok(tabs.every(Boolean), 'Expected three startup tabs');
+    const [a, b, plain] = tabs;
+    const info = [];
+    for (const tab of tabs) {
+      await tab.bringToFront();
+      info.push(await inspect(tab, tab === a && !restart ? 'write' : 'read'));
+    }
+    const ids = info.map((t) => t.id).sort((a, b) => a - b);
+    assert.equal(new Set(ids).size, 3);
+    for (const t of info) {
+      assert.deepEqual(t.ids, ids);
+      assert.equal(t.windowId, info[0].windowId);
+      assert.ok(t.official && t.official === info[0].official);
+      assert.equal(t.previous, t === info[0] && !restart ? null : 'shared');
+    }
+    const targets = await fetch(endpoint + '/json/list').then((res) => res.json());
+    const worker = 'chrome-extension://' + info[0].official + '/background/background.js';
+    assert.equal(targets.filter((t) => t.type === 'service_worker' && t.url === worker).length, 1);
+    console.log(
+      'PASS',
+      mode,
+      browser.version(),
+      restart ? 'restart' : 'fresh',
+      '3 standard tabs, 1 window, shared control extension, 1 official worker',
+    );
+    if (!restart) {
+      for (const tab of tabs) await verify(tab, 'fresh', null);
+      await a.evaluate(() => window.saveMarker('a'));
+      await verify(a, 'A', 'a');
+      await verify(b, 'B after A', isolated ? null : 'a');
+      await verify(plain, 'default after A', isolated ? null : 'a');
+      await b.evaluate(() => window.saveMarker('b'));
+    }
+    const expected = isolated ? ['a', 'b', null] : ['b', 'b', 'b'];
+    for (const [i, tab] of tabs.entries()) await verify(tab, labels[i], expected[i]);
+    await a.goto('http://127.0.0.1:' + port + '/hop');
+    await a.goto(origin + '/a');
+    await verify(a, 'cross-site return', expected[0]);
+    assert.equal((await inspect(a)).previous, 'shared');
+    console.log(
+      'PASS',
+      mode,
+      'site markers (A,B,default)',
+      JSON.stringify(expected),
+      'and cross-site return',
+    );
+    const cdp = await browser.newBrowserCDPSession();
+    await cdp.send('Browser.close').catch(() => {});
+    const [code] = await Promise.race([
+      exit,
+      once(AbortSignal.timeout(15000), 'abort').then(() => {
+        throw Error('Browser shutdown timeout');
+      }),
+    ]);
+    assert.equal(code, 0);
+  } catch (error) {
+    if (proc.exitCode === null && !proc.signalCode) {
+      proc.kill();
+      await exit;
+    }
+    console.error(
+      log
+        .split('\n')
+        .filter((l) => /FATAL|Check failed|sandbox/.test(l))
+        .slice(-3),
+    );
+    throw error;
+  }
+}
+
+(async () => {
+  const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'porta-tabs-')));
+  try {
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const control = extension(root);
+    for (const restart of [false, true]) await run(root, control, restart);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+  }
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

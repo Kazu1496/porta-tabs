@@ -1,0 +1,41 @@
+name: Chromium source patch and stock control
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/fixed-tab-partitions]
+permissions:
+  contents: read
+jobs:
+  source:
+    name: Apply patch to upstream sources (no build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python tests/partitions/run.py --check-patch
+  control:
+    name: Stock browser control (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: python tests/partitions/run.py --stock

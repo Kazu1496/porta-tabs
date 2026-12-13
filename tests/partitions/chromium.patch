@@ -1,0 +1,99 @@
+diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
+index b95a279..b417573 100644
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -11,6 +11,7 @@
+ #include <string_view>
+ #include <utility>
+
++#include "base/check.h"
+ #include "base/feature_list.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/notimplemented.h"
+@@ -72,6 +73,7 @@
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_process_host.h"
+ #include "content/public/browser/render_view_host.h"
++#include "content/public/browser/site_instance.h"
+ #include "content/public/browser/site_isolation_policy.h"
+ #include "content/public/browser/web_contents.h"
+ #include "extensions/buildflags/buildflags.h"
+@@ -503,10 +505,18 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
+   // subsequent navigation is cross-process (i.e. cross-SiteInstance), then it
+   // will stay in the same BrowsingInstance (creating frame proxies as needed)
+   // preserving the requested opener relationship along the way.
+-  scoped_refptr<content::SiteInstance> initial_site_instance_for_new_contents =
+-      params.opener ? params.opener->GetSiteInstance()
+-                    : tab_util::GetSiteInstanceForNewTab(
+-                          params.browser->GetProfile(), url);
++  scoped_refptr<content::SiteInstance> initial_site_instance_for_new_contents;
++  if (params.porta_lab_partition) {
++    CHECK(!params.opener && !params.is_renderer_initiated);
++    initial_site_instance_for_new_contents =
++        content::SiteInstance::CreateForFixedStoragePartition(
++            params.browser->GetProfile(), url, *params.porta_lab_partition);
++  } else {
++    initial_site_instance_for_new_contents =
++        params.opener ? params.opener->GetSiteInstance()
++                      : tab_util::GetSiteInstanceForNewTab(
++                            params.browser->GetProfile(), url);
++  }
+
+   WebContents::CreateParams create_params(
+       params.browser->GetProfile(), initial_site_instance_for_new_contents);
+diff --git a/chrome/browser/ui/navigator/browser_navigator_params.h b/chrome/browser/ui/navigator/browser_navigator_params.h
+index 75d739d..b756e9d 100644
+--- a/chrome/browser/ui/navigator/browser_navigator_params.h
++++ b/chrome/browser/ui/navigator/browser_navigator_params.h
+@@ -24,6 +24,7 @@
+ #include "content/public/browser/reload_type.h"
+ #include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/site_instance.h"
++#include "content/public/browser/storage_partition_config.h"
+ #include "content/public/common/referrer.h"
+ #include "services/network/public/cpp/resource_request_body.h"
+ #include "services/network/public/cpp/shared_url_loader_factory.h"
+@@ -211,6 +212,9 @@ struct NavigateParams {
+   // (i.e. when |disposition| asks for a new tab or window).
+   raw_ptr<content::RenderFrameHost> opener = nullptr;
+
++  // Porta experiment. Set only by the lab launch path, never by a renderer.
++  std::optional<content::StoragePartitionConfig> porta_lab_partition;
++
+   // Sets browser->is_trusted_source.
+   bool trusted_source = false;
+
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index c19d4ba..aec31a8 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -68,6 +68,7 @@
+ #include "content/public/browser/child_process_security_policy.h"
+ #include "content/public/browser/dom_storage_context.h"
+ #include "content/public/browser/storage_partition.h"
++#include "content/public/browser/storage_partition_config.h"
+ #include "content/public/common/content_switches.h"
+ #include "ui/base/page_transition_types.h"
+ #include "ui/base/window_open_disposition.h"
+@@ -435,6 +436,21 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+     }
+
+     NavigateParams params(browser, tab.url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
++    // Assign stable slots only to the two exact loopback fixtures at startup.
++    // A navigation or redirect in an existing tab must not select a new slot.
++    if (process_startup == chrome::startup::IsProcessStartup::kYes &&
++        !tab.is_untrusted_launch && !profile_->IsOffTheRecord() &&
++        command_line_->HasSwitch("porta-lab-port") &&
++        tab.url.SchemeIs("http") && tab.url.host() == "localhost" &&
++        tab.url.has_port() &&
++        tab.url.port() == command_line_->GetSwitchValueASCII("porta-lab-port") &&
++        !tab.url.has_username() && !tab.url.has_password() &&
++        !tab.url.has_query() && !tab.url.has_ref() &&
++        (tab.url.path() == "/a" || tab.url.path() == "/b")) {
++      params.porta_lab_partition = content::StoragePartitionConfig::Create(
++          browser->GetProfile(), "portalab",
++          tab.url.path() == "/a" ? "personal" : "work", /*in_memory=*/false);
++    }
+     if (tab.is_untrusted_launch) {
+       // Force an opaque initiator origin for custom scheme launches triggered
+       // externally (e.g., from another browser). This prevents downstream
