@@ -1,8 +1,6 @@
 name: Chromium browser feasibility
 on:
   workflow_dispatch:
-  push:
-    branches: [research/chromium-browser]
 permissions:
   contents: read
 jobs:
