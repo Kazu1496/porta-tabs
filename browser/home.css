@@ -137,7 +137,7 @@ dialog button { padding: 10px 14px }
 #cancelMove { margin: 10px 0 0 auto }
 #movingTab { max-height: 3.3em; overflow: hidden }
 
-.shell .sessionHeading {
+.panel .sessionHeading {
   display: flex; align-items: center; justify-content: space-between;
   min-height: 34px; padding: 1px 3px 1px 10px; gap: 3px; font-size: 12px; color: #e3e4fb;
 }
@@ -151,4 +151,4 @@ dialog button { padding: 10px 14px }
 .compact .sessionHeading { justify-content: center; padding: 0 }
 .compact .sessionHeading strong { display: none }
 .compact .sessionHeading:not(:has(button)) { min-height: 1px }
-.shell .sessionHeading strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.panel .sessionHeading strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }

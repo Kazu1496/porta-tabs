@@ -196,6 +196,16 @@ async function run() {
       await page.locator('#status[data-ready]').waitFor();
       assert.match(await page.locator('#status').textContent(), /個人用と仕事用.*分離.*同じセッション.*共有/);
     }
+    const fallback = await context.newPage();
+    await fallback.route(origin + '/without-extension', async route => {
+      const response = await route.fetch({url:origin + '/a'});
+      await route.fulfill({response});
+    });
+    await fallback.goto(origin + '/without-extension');
+    await fallback.locator('html[data-strip="web"] #plus').click();
+    assert.match(await fallback.locator('#message').textContent(), /セッション対応版.*Ctrl\+T.*選択中.*共有/);
+    await fallback.close();
+    console.log('PASS Home sharing guidance without the extension content script');
     await a.bringToFront();
     if (process.env.PORTA_HOME_SCREENSHOT) await a.screenshot({path:process.env.PORTA_HOME_SCREENSHOT});
     await a.locator('#newSite').click();
@@ -344,6 +354,8 @@ async function run() {
           ? 'porta:personal' : 'porta:other'}));
     }, {personal,work});
     await panel.goto('chrome-extension://' + extension + '/panel.html');
+    await panel.getByRole('group', {name:'個人用'}).locator('.siteName').waitFor();
+    assert.equal(await panel.locator('.organizeAction,.addTab,.session .dismiss').count(), 0);
     await panel.getByRole('button', {name:'新しいセッション'}).click();
     assert.match(await panel.locator('#message').textContent(), /常設サイドバー.*新しいセッション.*Ctrl\+T.*選択中.*共有/);
     await panel.goto('chrome-extension://' + extension + '/panel.html?window=' + windowId);
