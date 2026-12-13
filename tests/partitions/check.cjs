@@ -6,6 +6,7 @@ const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
+const { virtualPasskey } = require('../passkey-lab/virtual.cjs');
 const { chromium } = require('playwright-core');
 
 const [mode, binary, official] = process.argv.slice(2);
@@ -209,6 +210,13 @@ async function run(root, control, restart) {
       JSON.stringify(expected),
       'including identical URLs and cross-site return',
     );
+    if (!restart) {
+      for (const tab of [a, b]) {
+        await tab.bringToFront();
+        await virtualPasskey(tab);
+      }
+      for (const [i, tab] of tabs.entries()) await verify(tab, labels[i], expected[i]);
+    }
     const cdp = await browser.newBrowserCDPSession();
     await cdp.send('Browser.close').catch(() => {});
     const [code] = await Promise.race([

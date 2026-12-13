@@ -50,9 +50,14 @@ GitHub Actions の **Chromium browser feasibility** を手動で実行します�
 
 ```sh
 npm ci --ignore-scripts
+npm ci --prefix tests/passkey-lab --ignore-scripts
 python tests/chromium/build.py --compare
 ```
 
 `--compare` を省くと Alloy 二つの構成だけを実行します。ビルドスクリプトの対象は Windows と macOS です。Linux の補足検証では同じバージョンの CEF と同じテストを仮想画面で実行しました。
 
 CEF と [公式拡張](../extension/run.py) は SHA-256 を照合し、異なる場合は展開前に停止します。CEF 同梱の cefsimple の起動コードとサンドボックスを利用し、一時ディレクトリでビルドします。テストはローカルのページと架空のアカウントだけを使い、外部通信を制限します。テスト用の拡張・ホスト・プロファイルは一時領域に作成します。検証コードや公式拡張を Porta の配布物に含めません。
+
+### パスキー検証の範囲
+
+[Windows と Mac のビルドと試験](https://github.com/Kazu1496/porta-tabs/actions/runs/49063848160) では、一時プロファイルの両タブで個別に仮想認証器を作り、本人確認フラグ、チャレンジ、署名をページ外で検証します。署名の変更と同じ応答の再送を拒否し、認証後と再起動後の HttpOnly Cookie と localStorage も確認します。拡張の初期設定用ウィンドウは検証用ブラウザの終了前に閉じます。実際の 1Password による署名は [実機用ツール](../passkey-lab/README.md) で別に確認します。

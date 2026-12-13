@@ -1,0 +1,39 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { providerHint, relyingParty } = require('./rp.cjs');
+const { start } = require('./serve.cjs');
+for (const [input, expected] of [
+  ['bada5566-a7aa-401f-bd96-45619a55120d', '1Password'],
+  ['00000000-0000-0000-0000-000000000000', 'unknown'],
+  [undefined, 'unknown'],
+  ['12345678-0000-0000-0000-000000000000', 'other'],
+])
+  test('provider hint ' + input, () => assert.equal(providerHint(input), expected));
+
+test('reject assertion before registration and reuse of a failed registration challenge', async () => {
+  const rp = relyingParty('http://localhost:8000');
+  await assert.rejects(rp.authentication(), /Register first/);
+  const data = await rp.registration();
+  assert.equal(data.rp.id, 'localhost');
+  assert.equal(data.authenticatorSelection.userVerification, 'required');
+  await assert.rejects(rp.register({}));
+  await assert.rejects(rp.register({}), /Challenge unavailable/);
+});
+test('diagnostic HTTP endpoints are local and same-origin only', async (t) => {
+  const { server, origin } = await start();
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const headers = { 'x-porta': 'lab', 'content-type': 'application/json', origin };
+  const send = (path, extra) =>
+    fetch(origin + path, { method: 'POST', headers: { ...headers, ...extra }, body: '{}' });
+  const status = await send('/status');
+  assert.equal(status.status, 200);
+  assert.equal((await status.json()).registered, false);
+  assert.equal((await send('/auth-options')).status, 400);
+  assert.equal((await send('/status', { origin: 'https://invalid.test' })).status, 403);
+  assert.equal((await send('/status', { 'x-porta': '' })).status, 403);
+  assert.equal((await send('/status', { 'content-type': 'text/plain' })).status, 403);
+  assert.equal((await fetch(origin.replace('localhost', '127.0.0.1') + '/a')).status, 403);
+});

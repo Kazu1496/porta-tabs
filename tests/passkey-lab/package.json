@@ -1,0 +1,12 @@
+{
+  "name": "porta-passkey-lab",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node serve.cjs",
+    "test": "node --test *.test.cjs"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "14.2.0"
+  }
+}

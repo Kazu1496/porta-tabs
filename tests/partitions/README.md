@@ -35,6 +35,7 @@ Chromium の [ナビゲーション処理](https://chromium.googlesource.com/chr
 
 ```sh
 npm ci --ignore-scripts
+npm ci --prefix tests/passkey-lab --ignore-scripts
 python tests/partitions/run.py --check-patch
 python tests/partitions/run.py --stock
 ```
@@ -56,3 +57,13 @@ python3 "$PORTA/tests/partitions/run.py" --isolated "$PWD/out/Porta/chrome"
 ```
 
 Windows では chrome.exe、Mac では Chromium.app 内の実行ファイルを指定します。分離テストは指定された実行ファイルだけを使い、標準版に自動で切り替わることはありません。パッチに含まれる上流のソース断片には [Chromium のライセンス](LICENSE.chromium) が適用されます。
+
+### GitHub Actions でビルドする場合
+
+[Build Chromium and verify isolated tabs](https://github.com/Kazu1496/porta-tabs/actions/workflows/browser-build.yml) を main から手動で実行します。パッチ版の成否は `dedicated-build` で判断します。
+
+- `hosted-capacity` は標準 Ubuntu ランナーで空き容量を検査します。[実測](https://github.com/Kazu1496/porta-tabs/actions/runs/49062937845) は空き 13 GB、2 CPU、メモリ 7.7 GiB でした。空き容量が 100 GB を下回る場合はビルド前に停止します。
+- `dedicated-build` は `self-hosted`、`linux`、`x64`、`porta-chromium` の全ラベルを持つ専用ランナーで実行します。ランナーの登録や有料マシンの作成は行いません。検証専用の使い捨て VM に [Chromium のビルド依存関係](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/linux/build_instructions.md)、Git、curl、Xvfb、xauth と動作する Chromium サンドボックスが必要です。作業領域は RUNNER_TEMP です。ソース・依存関係・ビルド生成物用に余裕を持ったディスクを用意してください。
+- [ビルドスクリプト](build-linux.sh) は depot_tools と Chromium のリビジョンを固定し、依存関係の同期、パッチ適用、GN、autoninja、分離条件での E2E を実行します。実アカウント、保管庫、配布用署名は使いません。専用ランナーでの完走は未確認です。
+
+[標準ブラウザでの比較](https://github.com/Kazu1496/porta-tabs/actions/runs/49063151707) では、各タブで仮想認証器の登録・認証と改ざん・再送の拒否を検査します。公式拡張のワーカー起動は、実際の 1Password による署名を示すものではありません。[本人操作による確認手順](../passkey-lab/README.md) は別に用意しています。

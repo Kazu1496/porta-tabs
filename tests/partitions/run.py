@@ -70,6 +70,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--check-patch", action="store_true")
+    modes.add_argument("--kit", action="store_true")
     modes.add_argument("--stock", action="store_true")
     modes.add_argument("--isolated", type=Path, metavar="PATCHED_CHROMIUM")
     args = parser.parse_args()
@@ -77,6 +78,9 @@ if __name__ == "__main__":
         root = Path(tmp).resolve()
         if args.check_patch:
             check_patch(root)
+        elif args.kit:
+            subprocess.run(["node", HERE.parent / "passkey-lab/ui-test.cjs", stock(root)],
+                           timeout=90, check=True)
         else:
             binary = stock(root) if args.stock else args.isolated.resolve(strict=True)
             sys.path.insert(0, str(HERE.parent / "extension"))

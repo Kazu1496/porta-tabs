@@ -1,0 +1,45 @@
+name: Build Chromium and verify isolated tabs
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Check hosted capacity or run on a dedicated ephemeral Linux builder
+        required: true
+        type: choice
+        default: hosted-capacity
+        options: [hosted-capacity, dedicated-build]
+permissions:
+  contents: read
+jobs:
+  capacity:
+    if: inputs.target == 'hosted-capacity'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: |
+          df -h "$RUNNER_TEMP"
+          nproc
+          free -h
+          bash tests/partitions/build-linux.sh --preflight
+  build:
+    if: inputs.target == 'dedicated-build' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, porta-chromium]
+    timeout-minutes: 1440
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix tests/passkey-lab --ignore-scripts --no-audit --no-fund
+      - name: Fetch pinned Chromium, patch, compile and run isolated assertions
+        run: bash tests/partitions/build-linux.sh

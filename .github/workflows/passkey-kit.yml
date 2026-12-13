@@ -1,0 +1,45 @@
+name: Local passkey test kit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  kit:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix tests/passkey-lab --ignore-scripts --no-audit --no-fund
+      - run: node tests/passkey-lab/pack.cjs
+      - name: Check the local interface with a virtual authenticator
+        run: python tests/partitions/run.py --kit
+      - if: runner.os == 'macOS'
+        run: tar -czf Porta-Check-mac-arm64.tar.gz -C out Porta-Check
+      - if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Porta-Check-Windows-x64
+          path: out/Porta-Check/
+          retention-days: 14
+          if-no-files-found: error
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Porta-Check-macOS-arm64
+          path: Porta-Check-mac-arm64.tar.gz
+          retention-days: 14
+          if-no-files-found: error
