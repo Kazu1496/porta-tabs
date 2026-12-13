@@ -25,8 +25,12 @@ async function visit(profile, key) {
     'http://127.0.0.1:' + server.address().port + '/' + key,
   );
   active.push(child);
-  for (let i = 0; i < 150 && !results.has(key); i++) await new Promise((r) => setTimeout(r, 100));
-  assert.ok(results.has(key), 'No response for ' + key);
+  // A cold browser profile on hosted Windows can take more than 15 seconds.
+  const deadline = Date.now() + 30_000;
+  while (!results.has(key) && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(results.has(key), `No response for ${key} within 30s (exit: ${child.exitCode ?? 'running'})`);
 }
 (async () => {
   try {

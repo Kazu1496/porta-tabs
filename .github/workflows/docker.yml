@@ -1,0 +1,66 @@
+name: Docker browser checks
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/docker.yml
+      - Dockerfile
+      - .dockerignore
+      - compose.yaml
+      - docker/**
+      - tests/partitions/**
+      - desktop/package.mjs
+      - package-lock.json
+permissions:
+  contents: read
+
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash -n docker/mac.sh
+      - run: docker compose run --rm --build unit
+      - run: docker build --target mac --output type=local,dest=out .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-docker-smoke
+          path: out/Porta-macOS-arm64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  mac:
+    needs: arm64
+    runs-on: macos-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-docker-smoke
+      - name: Check the Docker-built app on Apple Silicon
+        run: |
+          test "$(uname -m)" = arm64
+          tar -xzf Porta-macOS-arm64.tar.gz
+          test -s Porta.app/Contents/Resources/app.asar
+          lipo Porta.app/Contents/MacOS/Porta -verify_arch arm64
+          codesign --force --deep --sign - Porta.app
+          codesign --verify --deep --strict Porta.app
+          Porta.app/Contents/MacOS/Porta &
+          pid=$!
+          sleep 6
+          kill -0 "$pid"
+          kill "$pid"
+
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check builder dependencies and sandbox using a stock browser
+        run: docker compose run --rm --build test --stock-control

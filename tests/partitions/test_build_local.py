@@ -18,8 +18,47 @@ class LocalBuildTest(unittest.TestCase):
         env = patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
+        # The suite runs natively on ARM too. Exercise the x64 builder's
+        # conditions explicitly so earlier architecture checks cannot mask errors.
+        machine = patch("platform.machine", return_value="x86_64")
+        machine.start()
+        self.addCleanup(machine.stop)
         os.environ.pop("WSL_DISTRO_NAME", None)
         os.environ.pop("GITHUB_ACTIONS", None)
+
+    @patch("os.getuid", return_value=1000)
+    def test_builder_rejects_native_arm_before_checkout(self, _):
+        with patch("platform.machine", return_value="aarch64"), self.assertRaisesRegex(RuntimeError, "x86-64"):
+            builder.preflight(self.root, "compile-only")
+
+    def test_container_memory_limits(self):
+        limit = self.root / "memory.max"
+        with patch("os.sysconf", side_effect=lambda k: 4 if k == "SC_PAGE_SIZE" else 4 * GB):
+            for value, expected in [(None, 16), ("max", 16), ("6000000000", 6), ("32000000000", 16)]:
+                with self.subTest(limit=value):
+                    if value is not None:
+                        limit.write_text(value)
+                    self.assertEqual(builder.available_ram(limit), expected * GB)
+
+    def test_compile_only_requires_output_without_launching_browser(self):
+        binary = self.root / "src/out/Porta/chrome"
+        with patch.object(builder, "build") as build, patch.object(builder, "prepare_tests") as prepare:
+            with self.assertRaises(RuntimeError):
+                builder.execute(self.root, "compile-only", 3)
+            binary.parent.mkdir(parents=True)
+            binary.touch(mode=0o700)
+            builder.execute(self.root, "compile-only", 3)
+            build.assert_called_with(self.root, False, 3)
+            prepare.assert_not_called()
+
+    def test_stock_control_never_uses_or_creates_a_patched_build(self):
+        with patch("sys.argv", ["build", "--stock-control"]), patch.object(builder, "run") as run, \
+                patch.object(builder, "prepare_tests", return_value=self.root) as prepare, \
+                patch.object(builder, "execute") as execute:
+            builder.main()
+            self.assertFalse(prepare.call_args.args[0].exists())
+            self.assertEqual(run.call_args.args[-2:], ("--stock", "--core-only"))
+            execute.assert_not_called()
 
     def test_free_space(self):
         for linux, host, used, enough in [
@@ -48,7 +87,7 @@ class LocalBuildTest(unittest.TestCase):
     @patch("os.getuid", return_value=1000)
     def test_preflight_does_not_create_workspace_or_start_build(self, _):
         with patch("pathlib.Path.home", return_value=self.root), patch("sys.argv", ["build", "--preflight"]), \
-                patch("shutil.disk_usage") as disk, patch("os.sysconf", return_value=1000000), \
+                patch("shutil.disk_usage") as disk, patch.object(builder, "available_ram", return_value=16 * GB), \
                 patch.object(builder, "execute") as execute:
             disk.return_value.free = 100 * GB
             builder.main()

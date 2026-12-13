@@ -100,6 +100,8 @@ Porta は WebAuthn のアカウント選択に対応し、パスキーの秘密�
 
 Node.js 24 で `npm ci` を実行し、`npm start` で起動します。内蔵タブには Electron の WebContentsView とタブごとに異なる Session を使用します。
 
+[Docker で開発する（Mac・Windows）](docs/docker.md) — リポジトリ直下で `docker compose run --rm --build unit` を実行できます。Apple シリコン搭載 Mac でローカル検証用の Porta.app を作るには `bash docker/mac.sh` を実行します。
+
 [Windows 11 と WSL2 Ubuntu で Chromium 検証版をビルドする](tests/partitions/WSL.md)
 
 ### テスト
