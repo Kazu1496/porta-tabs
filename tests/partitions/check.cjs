@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync, execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const { createServer } = require('node:http');
@@ -13,6 +14,16 @@ const [mode, binary, official] = process.argv.slice(2);
 assert.ok(['stock', 'isolated'].includes(mode) && binary && official);
 const isolated = mode === 'isolated';
 const core = official === '--core-only';
+const liveTabs = process.env.PORTA_LIVE_TABS === '1';
+const python = process.env.PYTHON || 'python3';
+const tabKey = join(__dirname, 'tab_key.py');
+if (liveTabs) {
+  assert.equal(process.platform, 'linux', 'Live tab checks require Linux and a private xvfb-run');
+  const check = spawnSync(python, [tabKey, '--check-only'], { encoding: 'utf8', timeout: 10000 });
+  assert.ifError(check.error);
+  assert.equal(check.status, 0, 'Private Xvfb preflight failed: ' + check.stderr);
+}
+
 const labels = ['a', 'b', 'plain'];
 const page = fs.readFileSync(join(__dirname, 'page.js'));
 const server = createServer((req, res) => {
@@ -145,6 +156,91 @@ async function checkPopup([a, b, plain], expected, port) {
   console.log('PASS', mode, 'popup redirect, opener callback and HttpOnly cookie scope');
 }
 
+// Exercise the browser command, not Playwright newPage or renderer key events.
+// The helper refuses non-private displays and windows outside this child process.
+async function checkLiveTabs(browser, proc, profile, tabs, expected, origin, baseline) {
+  const [a, b, plain] = tabs;
+  const opened = [];
+  const allPages = () => browser.contexts().flatMap((context) => context.pages());
+  async function openTab() {
+    await plain.bringToFront();
+    const before = new Set(allPages());
+    const [tab] = await Promise.all([
+      plain.context().waitForEvent('page', { timeout: 10000 }),
+      promisify(execFile)(python, [tabKey, '--browser-pid', String(proc.pid), '--profile', profile], {
+        timeout: 10000,
+      }),
+    ]);
+    opened.push(tab);
+    assert.deepEqual(allPages().filter((page) => !before.has(page)), [tab], 'Ctrl+T must open one tab');
+    await tab.goto(origin + '/plain', { waitUntil: 'domcontentloaded', timeout: 10000 });
+    return tab;
+  }
+  async function originalTabs(stockValue) {
+    for (const [i, tab] of tabs.entries())
+      await verify(tab, 'original ' + labels[i] + ' after Ctrl+T', isolated ? expected[i] : stockValue);
+  }
+  async function sharedExtension(extra) {
+    const current = await Promise.all([...tabs, ...extra].map((tab) => inspect(tab)));
+    const ids = current.map((item) => item.id).sort((a, b) => a - b);
+    assert.equal(new Set(ids).size, current.length);
+    for (const item of current) {
+      assert.equal(item.previous, 'shared', 'New tabs must share extension settings');
+      assert.equal(item.windowId, baseline.windowId, 'New tabs must use the original window');
+      assert.equal(item.official, baseline.official);
+      assert.deepEqual(item.ids, ids);
+    }
+  }
+  try {
+    const first = await openTab();
+    const second = await openTab();
+    for (const tab of [first, second]) await verify(tab, 'new independent tab', isolated ? null : 'b');
+    await originalTabs('b');
+    await sharedExtension([first, second]);
+    await first.evaluate(() => window.saveMarker('a'));
+    await verify(first, 'new first after write', 'a');
+    await verify(second, 'new second after first write', isolated ? null : 'a');
+    await originalTabs('a');
+    await second.evaluate(() => window.saveMarker('b'));
+    await verify(first, 'new first after second write', isolated ? 'a' : 'b');
+    await verify(second, 'new second after write', 'b');
+    await originalTabs('b');
+    await first.bringToFront();
+    await virtualPasskey(first, second);
+    await first.bringToFront();
+    const hopURL = new URL('/hop', origin);
+    hopURL.hostname = '127.0.0.1';
+    const hop = await first.goto(hopURL.href, { waitUntil: 'domcontentloaded', timeout: 10000 });
+    assert.equal(hop.status(), 200);
+    await first.goto(origin + '/plain', { waitUntil: 'domcontentloaded', timeout: 10000 });
+    assert.equal(first.url(), second.url(), 'Live tabs must return to the identical URL');
+    await verify(first, 'new first after cross-site return', isolated ? 'a' : 'b');
+    await verify(second, 'new second after peer cross-site return', 'b');
+    await sharedExtension([first, second]);
+    for (const tab of [first, second])
+      await tab.reload({ waitUntil: 'domcontentloaded', timeout: 10000 });
+    await verify(first, 'new first after reload', isolated ? 'a' : 'b');
+    await verify(second, 'new second after reload', 'b');
+    await originalTabs('b');
+    await sharedExtension([first, second]);
+    await first.close();
+    const replacement = await openTab();
+    await verify(replacement, 'new tab after closing first', isolated ? null : 'b');
+    await verify(second, 'surviving tab after replacement', 'b');
+    await originalTabs('b');
+    await sharedExtension([second, replacement]);
+    console.log(
+      'PASS', mode,
+      isolated ? 'independent tabs succeeded' : 'shared storage observed (stock control)',
+      'real Ctrl+T: five storage markers, cross-site return, reload, shared extension, virtual passkey sync, fresh replacement',
+    );
+  } finally {
+    for (const tab of opened.reverse()) if (!tab.isClosed()) await tab.close();
+  }
+  // Stock must retain b for the existing restart assertions.
+  await originalTabs('b');
+}
+
 async function run(root, control, restart) {
   const profile = join(root, 'profile');
   const port = server.address().port;
@@ -166,6 +262,7 @@ async function run(root, control, restart) {
       '--disable-extensions-except=' + dirs,
       '--load-extension=' + dirs,
       ...(isolated ? ['--porta-lab-port=' + port] : []),
+      ...(liveTabs ? ['--porta-independent-tabs', '--ozone-platform=x11'] : []),
       ...labels.map((id) => origin + '/' + id),
     ],
     { cwd: root, stdio: ['ignore', 'ignore', 'pipe'] },
@@ -285,6 +382,8 @@ async function run(root, control, restart) {
       await virtualPasskey(a, b);
       for (const [i, tab] of tabs.entries()) await verify(tab, labels[i], expected[i]);
     }
+    if (liveTabs && !restart)
+      await checkLiveTabs(browser, proc, profile, tabs, expected, origin, info[0]);
     const cdp = await browser.newBrowserCDPSession();
     await cdp.send('Browser.close').catch(() => {});
     const [code] = await Promise.race([

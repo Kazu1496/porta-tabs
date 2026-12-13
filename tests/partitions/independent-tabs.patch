@@ -1,0 +1,125 @@
+diff --git a/chrome/browser/ui/browser_tabstrip.cc b/chrome/browser/ui/browser_tabstrip.cc
+--- a/chrome/browser/ui/browser_tabstrip.cc
++++ b/chrome/browser/ui/browser_tabstrip.cc
+@@ -6,8 +6,11 @@
+
+ #include <optional>
+
++#include "base/base64.h"
+ #include "base/command_line.h"
+ #include "base/feature_list.h"
++#include "base/uuid.h"
++#include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+@@ -23,6 +26,7 @@
+ #include "components/tab_groups/tab_group_id.h"
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/render_view_host.h"
++#include "content/public/browser/storage_partition_config.h"
+ #include "content/public/browser/web_contents.h"
+ #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+ #include "ui/base/page_transition_types.h"
+@@ -30,6 +34,71 @@
+ #include "url/gurl.h"
+
+ namespace chrome {
++
++namespace {
++
++static constexpr char kPortaStartPage[] = R"html(<!doctype html>
++<html lang="ja">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<meta http-equiv="Content-Security-Policy"
++      content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
++<title>一時的な独立タブ — Porta</title>
++<style>
++  * { box-sizing: border-box; }
++  body { margin: 0; min-height: 100vh; display: grid; place-items: center;
++    padding: 32px 20px; background: #f4f2fc; color: #242442;
++    font: 16px/1.8 system-ui, -apple-system, "Noto Sans JP", sans-serif; }
++  main { width: min(100%, 600px); padding: 44px 40px 36px; text-align: center;
++    background: #fff; border: 1px solid #e6e2f4; border-radius: 24px;
++    box-shadow: 0 16px 56px #29214d08; }
++  .brand { display: inline-flex; align-items: center; gap: 12px;
++    font-size: 20px; font-weight: 700; letter-spacing: .02em; }
++  .brand svg { width: 40px; height: 40px; }
++  h1 { margin: 28px 0 10px; font-size: clamp(24px, 4vw, 30px);
++    line-height: 1.5; letter-spacing: -.03em; }
++  .intro { margin: 0; color: #65627d; }
++  .keys { display: flex; justify-content: center; align-items: center;
++    gap: 12px; margin: 28px 0 16px; color: #847baf; }
++  kbd { min-width: 58px; padding: 6px 16px; border: 1px solid #d5cef8;
++    border-bottom-width: 4px; border-radius: 10px; background: #f0ecff;
++    color: #5946c7; font-family: inherit; font-size: 20px; font-weight: 600; }
++  .hint { margin: 0; font-size: 14px; color: #65627d; }
++  dl { margin: 32px 0 0; padding: 24px 0 0; border-top: 1px solid #edeaf5;
++    display: grid; grid-template-columns: auto 1fr; gap: 10px 20px;
++    text-align: left; font-size: 13px; }
++  dt { font-weight: 600; } dd { margin: 0; color: #65627d; }
++  @media (max-width: 480px) {
++    main { padding: 32px 24px 28px; }
++    dl { grid-template-columns: 1fr; gap: 2px; } dd { margin-bottom: 10px; }
++  }
++</style>
++</head>
++<body>
++<main>
++  <div class="brand">
++    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" aria-hidden="true">
++      <rect x="1" y="1" width="38" height="38" rx="12" fill="#6053ed"/>
++      <path d="M10 30V18a10 10 0 0 1 20 0v12h-5V18a5 5 0 0 0-10 0v12Z" fill="#fff"/>
++      <path d="M18 30V18a2 2 0 0 1 4 0v9Z" fill="#bdbbff"/>
++    </svg>
++    <span>Porta</span>
++  </div>
++  <h1>一時的な独立タブ</h1>
++  <p class="intro">このタブだけのログイン状態で、サイトを開けます。</p>
++  <div class="keys" aria-label="Control と L キー"><kbd>Ctrl</kbd><span>+</span><kbd>L</kbd></div>
++  <p class="hint">アドレスバーに URL や検索したい言葉を入力してください。</p>
++  <dl>
++    <dt>Cookie</dt><dd>他の独立タブとは別に管理されます。</dd>
++    <dt>1Password</dt><dd>共通の設定を使います。</dd>
++    <dt>一時タブ</dt><dd>復元の対象外です。必要な内容は閉じる前に保存してください。</dd>
++  </dl>
++</main>
++</body>
++</html>)html";
++
++}  // namespace
+
+ GURL GetNewTabURL(const BrowserWindowInterface* browser) {
+   if (browser) {
+@@ -49,8 +118,28 @@
+     std::optional<tab_groups::TabGroupId> group,
+     bool pinned,
+     std::optional<NavigateParams::WindowAction> window_action) {
+-  const GURL resolved_url = url.is_empty() ? GetNewTabURL(browser) : url;
++  // This opt-in experiment assigns a fresh partition only in the trusted
++  // browser new-tab path. URLs, renderers and popups cannot select its ID.
++  const bool independent_tab =
++      url.is_empty() &&
++      base::CommandLine::ForCurrentProcess()->HasSwitch("porta-independent-tabs") &&
++      browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
++      browser->GetProfile()->IsRegularProfile() &&
++      !browser->GetProfile()->IsOffTheRecord() &&
++      !browser->GetProfile()->IsGuestSession() &&
++      !web_app::AppBrowserController::From(browser);
++  // about:blank need not assign a SiteInstance; a static, non-privileged data
++  // page gives the fixed StoragePartition its initial site without network/JS.
++  const GURL resolved_url = independent_tab
++      ? GURL("data:text/html;charset=utf-8;base64," +
++             base::Base64Encode(kPortaStartPage))
++      : (url.is_empty() ? GetNewTabURL(browser) : url);
+   NavigateParams params(browser, resolved_url, ui::PAGE_TRANSITION_TYPED);
++  if (independent_tab) {
++    params.porta_lab_partition = content::StoragePartitionConfig::Create(
++        browser->GetProfile(), "portatabs",
++        base::Uuid::GenerateRandomV4().AsLowercaseString(), /*in_memory=*/true);
++  }
+   params.disposition = foreground ? WindowOpenDisposition::NEW_FOREGROUND_TAB
+                                   : WindowOpenDisposition::NEW_BACKGROUND_TAB;
+   if (window_action) {

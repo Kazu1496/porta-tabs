@@ -2,6 +2,12 @@
 
 Docker Desktop を Linux コンテナで起動し、[ソース一式](https://github.com/Kazu1496/porta-tabs/archive/refs/heads/main.zip) を展開します。ターミナルまたは PowerShell で `compose.yaml` があるフォルダを開きます。Compose v2 と BuildKit を使います。最初のイメージ作成にはネット接続が必要です。
 
+## ビルド済みデータを再利用する場合
+
+WSL の `~/porta-chromium` と Docker の名前付きボリューム `chromium` は別の保存先です。Docker Desktop の保存ドライブを変更しても WSL のビルドは取り込まれません。[WSL で完了したビルドの更新手順](../tests/partitions/WSL.md) を参照してください。Docker で完了したビルドを再利用する場合は以前と同じ Compose プロジェクト名を指定してください。フォルダー名が変わった場合は `docker compose ls --all` と `docker volume ls --filter label=com.docker.compose.volume=chromium` で確認し、各コマンドを `docker compose -p 以前のプロジェクト名 run …` の形で実行します。新規プロジェクトでのビルドは大容量の再取得を伴います。
+
+Apple シリコンの Mac で独自 Chromium 版をネイティブに動かすには、macOS arm64 向けのビルドが必要です。Mac のビルド環境で作成・署名・公証したアプリを配布すれば、利用者側でのビルドは不要です。現状の Docker の Chromium ターゲットは Linux x64 専用です。下記の `docker/mac.sh` は現行の Electron 版専用です。
+
 ## まず単体テストを実行する
 
 ```sh
@@ -48,3 +54,7 @@ docker compose run --rm --build test
 ビルド出力は Compose の名前付きボリューム `chromium` に残ります。再開時は同じフォルダ、同じ Compose プロジェクト名を使い、ボリュームは削除しないでください。並列数を減らすには `docker compose run --rm --build build --compile-only --jobs 2` を使います。WSL 上の既存のソースや途中成果はこのボリュームに移行されません。既に WSL でビルド中の場合、そのまま完了できます。
 
 テスト専用のコンテナで Chromium がユーザー名前空間の中にサンドボックスを作れるよう、[Moby の既定プロファイル](https://github.com/moby/profiles/blob/a0fa70805f742f7da15b367770d802ea2a86c68b/seccomp/default.json) に `clone`、`setns`、`unshare`、`chroot` の許可を追加しています（[ライセンス](../docker/LICENSE.moby)）。実行は一般ユーザーで、コンテナの全ケーパビリティを削除します。サンドボックスが起動できない場合は標準ブラウザの確認で止め、x64 の Linux または WSL2 環境を使ってください。
+
+## Windows と WSL の依存関係を確認する
+
+[ローカル依存関係の整理手順](../tools/local-cleanup/Porta-local-audit.md) に沿って、まず `tools/local-cleanup/Porta-Check-Local.cmd` で診断できます。診断はファイルを削除しません。

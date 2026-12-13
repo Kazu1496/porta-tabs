@@ -1,6 +1,18 @@
-# Porta Desktop 0.6.1
+# Porta
 
-Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。検索語か URL を入力してサイトを開き、左のグループからタブを切り替えます。通常のブラウジングに Chrome・Edge・Firefox のインストールは不要です。
+**独自 Chromium 版を中心に開発しています。** ひとつのブラウザで個人用と仕事用のログイン状態を分け、同じプロファイルの 1Password 拡張を使うための開発プレビューです。
+
+## 独自 Chromium 版を開く
+
+1. Windows 11 と WSLg で [Linux x64 版をビルド](tests/partitions/WSL.md) します。以前に固定 A/B 版を作成済みならそのまま使えます。
+2. [ソース一式](https://github.com/Kazu1496/porta-tabs/archive/refs/heads/main.zip) を展開して **Porta.cmd** を開きます。個人用と仕事用の 2 枚が開きます。起動時の Cookie 検査が完了してから、両方で同じサイトを開いてみてください。
+3. 各タブのホームで HTTPS の URL か検索語を入力します。検索には Google を使用します。Cookie の分離を確認できない場合は、入力を止めてブラウザを終了してください。検査対象は起動時の 2 枚の localhost 用 Cookie です。アドレスバーや他の画面での操作は制限しません。
+
+[新しい一時タブの検証](tests/partitions/README.md) には追加パッチのビルドが必要です。Windows と macOS のネイティブ向け独自版は未配布です。実機検証が済むまでテスト用アカウントでお試しください。
+
+## 配布中の Porta Desktop 0.6.1（Electron）
+
+Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。検索語か URL を入力してサイトを開き、左のグループからタブを切り替えます。以下はこの配布版の使い方です。
 
 ![独立タブとグループ](docs/tabs.png)
 

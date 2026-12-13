@@ -1,5 +1,6 @@
 **
 !package.json
+!Porta.cmd
 !package-lock.json
 !app/
 !app/**
