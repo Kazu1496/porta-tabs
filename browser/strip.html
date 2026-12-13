@@ -1,0 +1,28 @@
+<div id="strip" role="navigation" aria-label="サイドバー">
+  <div class="stripHeader">
+    <button id="home" title="ホーム"><img src="porta.svg" alt="">Porta <small>ホーム</small></button>
+    <button id="collapse" hidden aria-label="アイコン表示に切り替え" data-i="collapse"></button>
+  </div>
+  <button hidden id="showSearch" aria-label="タブを検索" data-i="search"></button>
+  <label class="quick"><span data-i="search"></span><input type="search" id="quick" placeholder="タブを検索" aria-label="タブを検索" autocomplete="off"></label>
+  <div id="tabs" aria-label="タブ一覧"></div>
+  <button id="pin" data-i="panel" hidden>サイドバーを固定</button>
+  <button id="newSite" data-i="save" disabled>サイトを追加</button>
+  <button id="plus" data-i="plus">新しい独立タブ</button>
+  <button id="preferences"><img src="key.svg" alt="">1Password 設定</button>
+  <button id="updates" data-i="reload">アップデート<small id="version">開発版</small></button>
+</div>
+<dialog id="info" aria-labelledby="heading">
+  <h2 id="heading"></h2>
+  <p id="message"></p>
+  <form method="dialog"><button class="primary">閉じる</button></form>
+</dialog>
+<dialog id="bookmark" aria-labelledby="saveTitle">
+  <h2 id="saveTitle">サイトを追加</h2>
+  <form id="saveSite" autocomplete="off">
+    <label>名前<input id="siteName" placeholder="例：開発用" maxlength="40" required></label>
+    <label>URL<input id="siteUrl" placeholder="https://example.com" maxlength="2048" required></label>
+    <p id="saveError" role="alert"></p>
+    <div><button type="button" id="cancel">キャンセル</button><button class="primary">保存</button></div>
+  </form>
+</dialog>

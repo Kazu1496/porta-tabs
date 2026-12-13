@@ -68,8 +68,11 @@ git apply --check "$PORTA/tests/partitions/chromium.patch"
 git apply "$PORTA/tests/partitions/chromium.patch"
 git apply --check "$PORTA/tests/partitions/independent-tabs.patch"
 git apply "$PORTA/tests/partitions/independent-tabs.patch"
+git apply --check "$PORTA/tests/partitions/porta-shell.patch"
+git apply "$PORTA/tests/partitions/porta-shell.patch"
 gn gen out/Porta --args='is_debug=false symbol_level=0'
 autoninja -C out/Porta chrome
+xvfb-run -a python3 -B "$PORTA/browser/frame_test.py" "$PWD/out/Porta/chrome"
 xvfb-run -a env PORTA_LIVE_TABS=1 python3 "$PORTA/tests/partitions/run.py" --isolated "$PWD/out/Porta/chrome"
 ```
 

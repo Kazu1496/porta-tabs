@@ -77,7 +77,11 @@ jobs:
       - run: python3 -B tools/local-cleanup/tests/test_check.py
       - name: Test home with shared and separate contexts in stock Chrome
         run: node browser/home.e2e.cjs "$(command -v google-chrome)"
-      - name: Apply and reverse both patches on pinned sources
+      - name: Exercise the Porta sidebar in pinned Chrome for Testing
+        run: |
+          browser=$(python3 -B -c 'import sys, pathlib, os; sys.path.insert(0, "tests/partitions"); from run import stock; print(stock(pathlib.Path(os.environ["RUNNER_TEMP"])))')
+          xvfb-run -a node browser/sidebar.e2e.cjs "$browser"
+      - name: Apply and reverse all three patches on pinned sources
         run: python3 -B tests/partitions/run.py --check-patch
 
   required:

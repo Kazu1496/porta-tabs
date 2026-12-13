@@ -1,7 +1,27 @@
 'use strict';
 
-const field = document.querySelector('input');
-const button = document.querySelector('button');
+const field = document.querySelector('#destination');
+const address = document.querySelector('#address');
+const button = document.querySelector('#entry button');
+const controls = [field, address, button, document.querySelector('#keep'), document.querySelector('#newSite')];
+const root = document.documentElement;
+if (/Electron\//.test(navigator.userAgent)) root.classList.add('electron', 'external');
+const drawer = document.querySelector('#drawer');
+function menu(open) {
+  root.classList.toggle('menu', open);
+  drawer.setAttribute('aria-expanded', String(open));
+}
+drawer.onclick = () => menu(true);
+document.addEventListener('keydown', event => { if (event.key === 'Escape') menu(false); });
+document.addEventListener('click', event => {
+  if (!event.target.closest('#strip,#drawer')) menu(false);
+});
+for (const [action, available] of [['back', navigation.canGoBack], ['forward', navigation.canGoForward]]) {
+  const control = document.getElementById(action);
+  control.disabled = !available;
+  control.onclick = () => history[action]();
+}
+document.querySelector('#reload').onclick = () => location.reload();
 const statusLine = document.querySelector('#status');
 const errorLine = document.querySelector('#error');
 const slot = document.documentElement.dataset.slot;
@@ -29,7 +49,7 @@ async function check() {
 }
 
 function lock() {
-  field.disabled = button.disabled = true;
+  for (const control of controls) control.disabled = true;
   delete statusLine.dataset.ready;
   statusLine.dataset.blocked = '';
   statusLine.textContent = blocked;
@@ -41,9 +61,9 @@ async function start() {
     while (Date.now() < deadline) {
       const state = await check();
       if (state === 'ready') {
-        field.disabled = button.disabled = false;
+        for (const control of controls) control.disabled = false;
         statusLine.dataset.ready = '';
-        statusLine.textContent = '✓  起動時の Cookie 分離を確認しました';
+        statusLine.textContent = 'このタブの Cookie はほかの保存タブと共有されません。';
         return;
       }
       if (state !== 'wait') break;
@@ -53,12 +73,11 @@ async function start() {
   lock();
 }
 
-document.querySelector('form').addEventListener('submit', async (event) => {
-  event.preventDefault();
+async function openSite(value) {
   if (field.disabled) return;
   let url;
   try {
-    url = destination(field.value);
+    url = destination(value);
   } catch (error) {
     errorLine.textContent = error.message;
     return;
@@ -67,6 +86,12 @@ document.querySelector('form').addEventListener('submit', async (event) => {
     if (await check() === 'ready') return location.assign(url);
   } catch {}
   lock();
-});
-field.addEventListener('input', () => { errorLine.textContent = ''; });
+}
+for (const input of [field, address]) {
+  input.form.addEventListener('submit', event => {
+    event.preventDefault();
+    openSite(input.value);
+  });
+  input.addEventListener('input', () => { errorLine.textContent = ''; });
+}
 start();

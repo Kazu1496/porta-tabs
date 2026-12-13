@@ -1,0 +1,294 @@
+'use strict';
+(() => {
+  const root = document.documentElement;
+  const panel = root.classList.contains('panel');
+  const native = !!globalThis.chrome?.runtime?.id;
+  if (native && !panel && location.origin !== config.origin) return;
+  const $ = (selector) => document.querySelector(selector);
+  const slots = { b: ['仕事', '仕事用'], a: ['プライベート', '個人用'] };
+  // Only the extension WebView created by BrowserView has a window parameter.
+  // It is not a tab. getCurrent() could resolve a different focused window.
+  const windowId = panel ? Number(new URLSearchParams(location.search).get('window')) : 0;
+  const shell = native && panel && Number.isSafeInteger(windowId) && windowId > 0;
+  let compact = false;
+  function setCompact(value) {
+    compact = value;
+    root.classList.toggle('compact', compact);
+    const label = compact ? 'タブ名を表示' : 'アイコン表示に切り替え';
+    $('#collapse').title = label;
+    $('#collapse').setAttribute('aria-label', label);
+    $('#showSearch').hidden = !compact;
+    if (compact) {
+      $('#quick').value = '';
+      folded.clear();
+    }
+    draw();
+    // Same-document signals carry no URL, account details or partition ID.
+    location.replace(compact ? '#rail' : '#wide');
+  }
+  const paths = {
+    collapse:'M3 4h18v16H3ZM10 4v16m6-11-3 3 3 3',
+    back: 'M20 12H4m7-7-7 7 7 7', forward: 'M4 12h16m-7-7 7 7-7 7',
+    reload: 'M20 10A8 8 0 1 0 20 15M20 4v6h-6', close: 'M6 6l12 12M6 18 18 6',
+    list: 'M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11',
+    save: 'M5 4q0-1 1-1h12q1 0 1 1v17l-7-5-7 5Z', down: 'M6 9l6 6 6-6',
+    plus: 'M5 12h14M12 5v14', search: 'M10.5 3a7.5 7.5 0 1 1-.01 0M16 16l5 5',
+    panel: 'M3 4h18v16H3ZM10 4v16', shield: 'M12 2l9 4v5q0 7-9 11-9-4-9-11V6ZM8 12l3 3 5-6',
+    passkey: 'M11 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM2 19v-1a6 6 0 0 1 10-4.5M18 13v7l-2 2-2-2 1-2-1-2 1-3a4 4 0 1 1 3 0Z',
+  };
+  function icon(name) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', paths[name]);
+    svg.append(path);
+    return svg;
+  }
+  function element(tag, cls, text = '') {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.textContent = text;
+    return node;
+  }
+  function explain(title, message) {
+    if (compact) setCompact(false);
+    $('#heading').textContent = title;
+    $('#message').textContent = message;
+    $('#info').showModal();
+  }
+  const from = root.dataset.slot;
+  const send = (action, slot) => chrome.runtime.sendMessage({action, from, slot}).catch(() => false);
+  let active = from;
+  let ids = {}, tabs = [], links = [];
+  const folded = new Set();
+  async function select(slot, url) {
+    if (panel) {
+      const id = ids[slot];
+      if (id && tabs.some(t => t.id === id)) {
+        try {
+          await chrome.tabs.update(id, url ? {active:true, url} : {active:true});
+          return;
+        } catch {}
+      }
+    } else if (slot === from) {
+      if (url) {
+        if (native && !root.classList.contains('framed')) send('panel');
+        $('#destination').value = url;
+        $('#entry').requestSubmit();
+      } else {
+        root.classList.remove('menu');
+        $('#drawer').setAttribute('aria-expanded', 'false');
+        $('#destination').focus();
+      }
+      return;
+    } else if (native && await send('select', slot)) return;
+    if (shell) return explain('タブの切り替え', '保存タブは起動時の確認後に使えます。閉じた場合は Porta を再起動してください。');
+    explain('タブの切り替え', '上部のタブ一覧で切り替えてください。閉じた保存タブは Porta の再起動で開きます。');
+  }
+  function group(title, rows) {
+    const q = $('#quick').value.trim().toLowerCase();
+    const matches = rows.filter(row => [title, row.label, row.url].join(' ').toLowerCase().includes(q));
+    if (!matches.length) return;
+    const toggle = element('button', 'fold');
+    toggle.disabled = compact;
+    toggle.append(icon('down'), element('h3', '', title), element('b', '', String(matches.length)));
+    toggle.setAttribute('aria-expanded', String(!folded.has(title)));
+    toggle.onclick = () => {
+      if (folded.has(title)) folded.delete(title); else folded.add(title);
+      draw();
+    };
+    $('#tabs').append(toggle);
+    if (folded.has(title)) return;
+    for (const item of matches) {
+      const line = element('div', 'site' + (item.active ? ' chosen' : '') + (item.link ? '' : ' opened'));
+      line.dataset.slot = item.slot || 'other';
+      const button = element('button', 'siteName');
+      button.title = item.label;
+      button.setAttribute('aria-label', item.label);
+      if (item.active) button.setAttribute('aria-current', 'page');
+      const mini = element('span', 'mini', Array.from(item.label)[0]);
+      if (panel && item.page?.startsWith('https://')) {
+        const img = new Image();
+        img.alt = '';
+        img.onload = () => mini.replaceChildren(img);
+        img.src = chrome.runtime.getURL('_favicon/') + '?size=32&pageUrl=' + encodeURIComponent(item.page);
+      }
+      button.append(mini, element('span', 'siteTitle', item.label));
+      button.onclick = item.click;
+      line.append(button);
+      if (item.remove) {
+        const close = element('button', 'dismiss');
+        close.setAttribute('aria-label', item.label + (item.link ? 'を削除' : 'を閉じる'));
+        close.append(icon('close'));
+        close.onclick = item.remove;
+        line.append(close);
+      }
+      $('#tabs').append(line);
+    }
+  }
+  function tabLabel(tab, label) {
+    if (!shell || !tab?.url?.startsWith('https://')) return label;
+    return new URL(tab.url).hostname.replace(/^www\./, '') + ' / ' + label;
+  }
+  function draw() {
+    $('#tabs').replaceChildren();
+    for (const [slot, [title, label]] of Object.entries(slots)) {
+      const tab = tabs.find(t => t.id === ids[slot]);
+      group(title, [{slot, label:tabLabel(tab, label), page:tab?.url, active:slot === active,
+        click:() => select(slot)}]);
+    }
+    if (panel) {
+      group('その他のタブ', tabs.filter(t => !Object.values(ids).includes(t.id)).map(t => ({
+        label:t.title || 'タブ', page:t.url, active:t.active, click:() => chrome.tabs.update(t.id, {active:true}),
+        remove:shell ? () => chrome.tabs.remove(t.id) : undefined,
+      })));
+    }
+    group('保存したサイト', links.map(link => ({
+      ...link, page:link.url, link:true, click:() => select(active, link.url),
+      remove:() => save(links.filter(other => other.url !== link.url)),
+    })));
+    if (!$('#tabs').children.length) $('#tabs').append(element('p','noMatch','該当するタブはありません'));
+  }
+  async function save(next) {
+    try {
+      if (native) await chrome.storage.local.set({links:next});
+      links = next;
+      draw();
+      return true;
+    } catch {
+      $('#saveError').textContent = '保存できませんでした。';
+      return false;
+    }
+  }
+  function add() {
+    if (compact) setCompact(false);
+    $('#saveError').textContent = '';
+    $('#siteName').value = '';
+    const current = panel ? tabs.find(t => t.active) : null;
+    $('#siteUrl').value = $('#address')?.value || $('#destination')?.value || '';
+    if (current?.url?.startsWith('https://')) $('#siteUrl').value = new URL(current.url).origin + '/';
+    $('#bookmark').showModal();
+    $('#siteName').focus();
+  }
+  let revision = 0;
+  async function refresh() {
+    const ticket = ++revision;
+    const saved = native ? (await chrome.storage.local.get({links:[]})).links : links;
+    if (panel) {
+      const id = shell ? windowId : (await chrome.windows.getCurrent()).id;
+      const state = await chrome.storage.session.get(null);
+      const current = await chrome.tabs.query({windowId:id});
+      if (revision !== ticket) return;
+      tabs = current;
+      ids = {a:state[id + ':a'], b:state[id + ':b']};
+      active = Object.keys(ids).find(slot => tabs.some(t => t.active && t.id === ids[slot]));
+      $('#newSite').disabled = !active;
+    }
+    if (revision !== ticket) return;
+    links = saved;
+    draw();
+    if (shell && !root.classList.contains('shell')) {
+      root.classList.add('shell');
+      $('#collapse').hidden = false;
+      setCompact(false);
+      await chrome.storage.session.set({[windowId + ':shell']:true});
+      for (const tab of tabs) {
+        chrome.tabs.sendMessage(tab.id, {visible:'shell'}).catch(() => {});
+      }
+    }
+  }
+  function init() {
+    if (root.dataset.strip) return;
+    root.dataset.strip = native ? 'extension' : 'web';
+    for (const el of document.querySelectorAll('[data-i]')) el.prepend(icon(el.dataset.i));
+    $('#quick').oninput = () => { folded.clear(); draw(); };
+    $('#home').onclick = () => {
+      $('#quick').value = '';
+      folded.clear();
+      draw();
+      if (panel && active) select(active, config.origin + '/' + active);
+      else if (panel) select('a');
+      else if (!panel) select(from);
+    };
+    $('#newSite').onclick = add;
+    $('#cancel').onclick = () => $('#bookmark').close();
+    $('#saveSite').onsubmit = async event => {
+      event.preventDefault();
+      const label = $('#siteName').value.trim();
+      const text = $('#siteUrl').value.trim();
+      let url;
+      try { url = new URL(text.includes(':') ? text : 'https://' + text); } catch {}
+      if (!label || !url || url.protocol !== 'https:' || url.username || url.password) {
+        $('#saveError').textContent = '名前と、認証情報を含まない HTTPS の URL を入力してください。';
+        return;
+      }
+      if (await save([...links.filter(link => link.url !== url.href), {label, url:url.href}])) $('#bookmark').close();
+    };
+    if (!native) $('#saveTitle').textContent = 'サイトを追加（このページのみ）';
+    $('#preferences').onclick = () => explain('1Password 設定',
+      'このプロファイルの 1Password 公式拡張を一度設定すると、保存タブで共通に使えます。Chromium の拡張機能メニューから 1Password を開いてください。');
+    $('#updates').onclick = () => explain('アップデート', 'Chromium 156.0.8078.80 開発版\nこの版の更新には新しいソースと差分ビルドが必要です。');
+    $('#plus').onclick = () => explain('新しい独立タブ', root.dataset.temporary === 'yes'
+      ? 'Ctrl + T または上部の ＋ で一時タブを開けます。閉じるとログイン状態は復元できません。'
+      : 'このビルドでは起動時の2枚だけが独立しています。新しい独立タブには、追加パッチを含む差分ビルドが必要です。');
+    if (shell) {
+      $('#collapse').onclick = () => setCompact(!compact);
+      $('#showSearch').onclick = () => { setCompact(false); $('#quick').focus(); };
+      for (const button of document.querySelectorAll('#strip > button')) {
+        if (button.textContent) {
+          button.title = button.textContent.trim();
+          button.setAttribute('aria-label', button.title);
+        }
+      }
+      if (root.dataset.temporary === 'yes') {
+        let sequence = 0;
+        $('#plus').onclick = () => location.replace('#new-' + ++sequence);
+      }
+    }
+    if (!panel) {
+      $('#keep').onclick = add;
+      $('#key').onclick = $('#preferences').onclick;
+      $('#passkeyButton').onclick = () => explain('パスキー設定', '1Password 拡張の設定でパスキーの保存・サインインを有効にし、サイトの「パスキーでログイン」から選択します。テスト用の保管庫で確認してください。');
+    }
+    if (native) {
+      chrome.storage.onChanged.addListener(refresh);
+      if (panel) {
+        for (const event of ['onActivated','onUpdated','onCreated','onRemoved','onAttached','onDetached'])
+          chrome.tabs[event].addListener(refresh);
+      } else {
+        $('#pin').hidden = false;
+        // Opening a native panel needs a user gesture. Request it before the
+        // asynchronous Cookie recheck, without delaying or changing navigation.
+        for (const form of [$('#entry'), $('#bar')]) {
+          form.addEventListener('submit', event => {
+            if (!root.classList.contains('framed') && event.isTrusted && form.querySelector('input').value.trim() &&
+                $('#status').hasAttribute('data-ready')) send('panel');
+          });
+        }
+        $('#pin').onclick = async () => {
+          if (!await send('panel')) explain('サイドバー', '拡張機能メニューから Porta をクリックしてください。');
+        };
+        const visible = show => {
+          if (show === 'shell') root.classList.add('framed');
+          root.classList.toggle('external', !!show || root.classList.contains('framed'));
+        };
+        chrome.runtime.onMessage.addListener(message => visible(message.visible));
+        send('status').then(visible);
+        const status = $('#status');
+        const observe = new MutationObserver(bind);
+        function bind() {
+          if (status.hasAttribute('data-ready')) {
+            observe.disconnect();
+            send('bind');
+          }
+        }
+        observe.observe(status, {attributes:true});
+        bind();
+      }
+    }
+    refresh();
+  }
+  if (native) init();
+  else setTimeout(init, 200);
+})();

@@ -16,7 +16,7 @@ async function scenario(browser, separate) {
     const lines = createInterface({ input: server.stdout });
     const [host] = await Promise.race([once(lines, 'line'), done.then(() => { throw Error('Home did not start'); })]);
     const origin = 'http://' + host;
-    const context = await browser.newContext({ viewport: { width: 1050, height: 735 } });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
     const a = await context.newPage();
     const b = separate ? await browser.newPage({ viewport: {width: 375, height: 710} }) : await a.context().newPage();
     for (const p of [a, b]) {
@@ -24,31 +24,57 @@ async function scenario(browser, separate) {
       await p.route(/^https:/, route => route.abort());
     }
     await a.goto(origin + '/a');
-    assert.ok(await a.locator('input').isDisabled());
+    assert.ok(await a.locator('#destination').isDisabled());
     await b.goto(origin + '/b');
     for (const p of [a, b]) {
       await p.locator(separate ? '#status[data-ready]' : '#status[data-blocked]').waitFor();
-      assert.equal(await p.locator('input').isEnabled(), separate);
-      assert.equal(await p.locator('button').isEnabled(), separate);
+      assert.equal(await p.locator('#destination').isEnabled(), separate);
+      assert.equal(await p.locator('#entry button').isEnabled(), separate);
+      for (const control of ['#address', '#newSite', '#keep'])
+        assert.equal(await p.locator(control).isEnabled(), separate);
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.equal(await p.evaluate(() => document.cookie), '');
     }
     if (separate) {
+      await a.locator('html[data-strip]').waitFor({state:'attached'});
+      await a.locator('#quick').fill('仕事');
+      assert.deepEqual(await a.locator('.siteTitle').allTextContents(), ['仕事用']);
+      await a.locator('#quick').fill('');
+      await a.locator('.fold').first().click();
+      assert.deepEqual(await a.locator('.siteTitle').allTextContents(), ['個人用']);
+      await a.locator('.fold').first().click();
+      await a.locator('#newSite').click();
+      await a.locator('#siteName').fill('資料');
+      await a.locator('#siteUrl').fill('javascript:alert(1)');
+      await a.locator('#saveSite .primary').click();
+      await a.locator('#saveError').waitFor();
+      await a.locator('#siteUrl').fill('example.org');
+      await a.locator('#saveSite .primary').click();
+      await a.locator('.siteTitle', {hasText:'資料'}).waitFor();
+      await a.locator('.dismiss').click();
+      await a.locator('#preferences').click();
+      await a.locator('#info .primary').click();
+      await b.locator('#drawer').click();
+      await b.locator('#quick').waitFor();
+      await b.keyboard.press('Escape');
+      await b.locator('#quick').waitFor({ state:'hidden' });
       if (process.env.PORTA_HOME_SCREENSHOT) await a.screenshot({path:process.env.PORTA_HOME_SCREENSHOT});
       await b.reload();
       await b.locator('#status[data-ready]').waitFor();
       for (const input of ['javascript:alert(0)', 'https://reader:dummy@example.com', 'file:///test', 'http://example.com']) {
-        await a.locator('input').fill(input);
-        await a.locator('button').click();
+        await a.locator('#destination').fill(input);
+        await a.locator('#entry button').click();
         await a.locator('#error').waitFor();
+        assert.match(await a.locator('#error').innerText(), /HTTPS/);
         assert.equal(a.url(), origin + '/a');
       }
       for (const [p, input, url] of [[a, 'example.org/path','https://example.org/path'],
                                     [b, 'タブ 分離','https://www.google.com/search?q='+encodeURIComponent('タブ 分離')]]) {
-        await p.locator('input').fill(input);
+        const selector = p === a ? '#address' : '#destination';
+        await p.locator(selector).fill(input);
         const [request] = await Promise.all([
           p.waitForRequest(req => req.isNavigationRequest()),
-          p.locator('input').press('Enter'),
+          p.locator(selector).press('Enter'),
         ]);
         assert.equal(request.url(), url);
         assert.equal(request.headers().referer, undefined);

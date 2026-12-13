@@ -27,5 +27,7 @@ PYTHON
 RUN python3 /tmp/deps.py --no-prompt --no-arm --no-chromeos-fonts \
     && rm -rf /var/lib/apt/lists/* /tmp/deps.py
 COPY --chown=ubuntu:ubuntu package*.json ./
+COPY --chown=ubuntu:ubuntu app/ app/
+COPY --chown=ubuntu:ubuntu browser/ browser/
 COPY --chown=ubuntu:ubuntu tests/ tests/
 USER ubuntu
