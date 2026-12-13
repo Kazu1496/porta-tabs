@@ -1,0 +1,268 @@
+"""Build the Chromium partition experiment on Linux or WSL2."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from run import HERE, VERSION, download
+
+DEPOT = "6f354aad03b5f78cb9377016f86bf928abbaa80c"
+REVISION = "fb096c0011f9d50f0a264a9376420cdea9c421e3"
+UPSTREAM = "https://chromium.googlesource.com/chromium/"
+NODE = "node-v24.22.3-linux-x64"
+NODE_SHA = "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb"
+GB = 10**9
+MARKER = ".porta-build"
+REPO = HERE.parents[1]
+
+
+def run(root, *args):
+    print("+", *args)
+    subprocess.run(args, cwd=root, check=True)
+
+
+def windows_free(distro):
+    # The virtual disk can report more free space than its Windows volume.
+    script = r"""
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    $volumes = @{}
+    Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' |
+      ForEach-Object {
+        $item = Get-ItemProperty $_.PSPath
+        if ($item.BasePath) {
+          $path = $item.BasePath.Replace('\\?\', '')
+          $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($path))
+          $volumes[$item.DistributionName] = $drive.AvailableFreeSpace
+        }
+      }
+    ConvertTo-Json -Compress $volumes
+    """
+    try:
+        data = subprocess.check_output(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            timeout=15, stderr=subprocess.DEVNULL)
+        return json.loads(data)[distro]
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        print("Windows の空き容量を取得できません。Ubuntu の保存ドライブも確認してください。")
+        return None
+
+
+def budget(free, host, used):
+    needed = max(10 * GB, 100 * GB - used)
+    available = free if host is None else min(free, host)
+    if available < needed:
+        raise RuntimeError(f"空き容量が不足しています。必要な空き {needed / GB:.1f} GB 以上")
+
+
+def preflight(work, action, requested_jobs=None):
+    if sys.platform != "linux" or platform.machine() != "x86_64" or os.getuid() == 0:
+        raise RuntimeError("Linux x86-64 の一般ユーザーで実行してください。")
+    if sys.version_info < (3, 10):
+        raise RuntimeError("Python 3.10 以上が必要です。Ubuntu 24.04 を推奨します。")
+    on_drive = len(work.parts) >= 3 and work.parts[1] == "mnt" and len(work.parts[2]) == 1
+    if on_drive or any(ch.isspace() for ch in str(work)):
+        raise RuntimeError("作業先には空白を含まない Linux ホーム配下のパスを指定してください。")
+    probe = next(p for p in (work, *work.parents) if p.exists())
+    distro = os.getenv("WSL_DISTRO_NAME")
+    if distro:
+        if "wsl2" not in platform.release().lower() or platform.freedesktop_os_release()["ID"] != "ubuntu":
+            raise RuntimeError("wsl -l -v で Ubuntu / VERSION 2 を確認してください。")
+        fs = subprocess.check_output(["stat", "-f", "-c", "%T", probe], text=True).strip()
+        if fs in ("9p", "drvfs", "v9fs"):
+            raise RuntimeError("Windows 側のファイルシステムではビルドできません。")
+    owned = work / MARKER
+    if work.exists() and any(work.iterdir()) and (
+            not owned.is_file() or owned.read_text() != REVISION):
+        raise RuntimeError(f"別の用途のフォルダーを保護するため停止します: {work}")
+    if action in ("test-only", "manual") and not (work / "src/out/Porta/chrome").is_file():
+        raise RuntimeError("検証版が見つかりません。先にビルドを完了してください。")
+    ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    jobs = requested_jobs or max(1, min(8, len(os.sched_getaffinity(0)) // 2, ram // (2 * 1024**3)))
+    print(f"Linux x64  {distro or ''}  RAM {ram / 1024**3:.1f} GiB  並列数 {jobs}\n保存先 {work}")
+    if action in ("test-only", "manual"):
+        return jobs
+    free = shutil.disk_usage(probe).free
+    host = windows_free(distro) if distro else None
+    print(f"Linux 空き {free / GB:.1f} GB")
+    if host is not None:
+        print(f"Windows 空き {host / GB:.1f} GB")
+    used = 0
+    if owned.exists() and min(free, host if host is not None else free) < 100 * GB:
+        used = int(subprocess.check_output(["du", "-s", "-B1", work]).split()[0])
+    budget(free, host, used)
+    if ram < 8 * GB:
+        raise RuntimeError("Ubuntu に 8 GB 以上のメモリを割り当ててください。")
+    return jobs
+
+
+def checkout(path, url, revision, ref):
+    if not (path / ".git").exists():
+        run(path.parent, "git", "init", "-q", path.name)
+    git = ["git", "-C", str(path)]
+    if "origin" not in subprocess.check_output([*git, "remote"], text=True).split():
+        run(path, *git, "remote", "add", "origin", url)
+    if subprocess.check_output([*git, "remote", "get-url", "origin"], text=True).strip() != url:
+        raise RuntimeError(f"Unexpected origin: {path}")
+    if subprocess.run([*git, "rev-parse", "--verify", "--quiet", "HEAD"],
+                      stdout=subprocess.DEVNULL).returncode:
+        run(path, *git, "fetch", "--depth=1", "origin", ref)
+        run(path, *git, "checkout", "--detach", revision)
+    check_revision(path, revision)
+
+
+def check_revision(path, revision):
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path, text=True).strip()
+    if head != revision:
+        raise RuntimeError(f"リビジョンが一致しません。変更せずに停止します: {path}")
+
+
+def apply_patch(src, patch):
+    cmd = ["git", "apply", "--reverse", "--check", patch]
+    if subprocess.run(cmd, cwd=src, stderr=subprocess.DEVNULL).returncode:
+        run(src, "git", "apply", "--check", patch)
+        run(src, "git", "apply", patch)
+    run(src, *cmd)
+
+
+def build(work, setup, jobs):
+    src = work / "src"
+    if setup:
+        run(work, "sudo", "apt-get", "update")
+        run(work, "sudo", "apt-get", "install", "ca-certificates", "curl", "git", "xz-utils",
+            "lsb-release", "xvfb", "xauth", "unzip", "python3")
+    checkout(work / "depot_tools", UPSTREAM + "tools/depot_tools.git", DEPOT, DEPOT)
+    os.environ["DEPOT_TOOLS_UPDATE"] = "0"
+    os.environ["PATH"] = str(work / "depot_tools") + ":" + os.environ["PATH"]
+    url = UPSTREAM + "src.git"
+    if not (work / "depot_tools/python3_bin_reldir.txt").exists():
+        # DEPOT_TOOLS_UPDATE=0 skips the bootstrap required by gn and autoninja.
+        run(work, "ensure_bootstrap")
+        run(work, work / "depot_tools/python-bin/python3", "--version")
+    if not (work / ".gclient").exists():
+        run(work, "gclient", "config", "--name", "src", "--unmanaged", url)
+    checkout(src, url, REVISION, "refs/tags/" + VERSION)
+    if setup:
+        run(src, "bash", "build/install-build-deps.sh", "--no-arm", "--no-chromeos-fonts")
+    synced = work / ".synced"
+    if not synced.exists():
+        run(work, "gclient", "sync", "--no-history", "--revision", "src@" + REVISION, "--nohooks")
+        check_revision(src, REVISION)
+        run(work, "gclient", "runhooks")
+        synced.touch()
+    apply_patch(src, HERE / "chromium.patch")
+    run(src, "gn", "gen", "out/Porta",
+        "--args=is_debug=false symbol_level=0 is_component_build=false use_thin_lto=false")
+    run(src, "autoninja", "-C", "out/Porta", "-j", str(jobs), "chrome")
+
+
+def prepare_tests(work):
+    # Keep Linux modules off the Windows checkout. npm ci replaces node_modules.
+    node, npm = shutil.which("node"), shutil.which("npm")
+    if not (node and npm and not node.startswith("/mnt/") and not npm.startswith("/mnt/") and
+            subprocess.check_output([node, "--version"], text=True).startswith("v24.")):
+        folder = work / NODE
+        if not (folder / ".installed").exists():
+            archive = work / (NODE + ".tar.xz")
+            download("https://nodejs.org/dist/v24.22.3/" + archive.name, archive, NODE_SHA)
+            run(work, "tar", "-xJf", archive)
+            (folder / ".installed").touch()
+        os.environ["PATH"] = str(folder / "bin") + ":" + os.environ["PATH"]
+    lab = work / "lab"
+    for sub, patterns in {
+        ".": ["package*.json"],
+        "tests/extension": ["run.py"],
+        "tests/partitions": ["run.py", "*.cjs", "*.js"],
+        "tests/passkey-lab": ["package*.json", "*.cjs", "*.js", "*.html", "*.css"],
+    }.items():
+        dest = lab / sub
+        dest.mkdir(parents=True, exist_ok=True)
+        for pattern in patterns:
+            for source in (REPO / sub).glob(pattern):
+                shutil.copyfile(source, dest / source.name)
+    for folder in (lab, lab / "tests/passkey-lab"):
+        run(folder, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+    return lab
+
+
+def execute(work, action, jobs):
+    work.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (work / MARKER).open("a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("別のビルドまたはテストが実行中です。") from None
+        if not lock.tell():
+            lock.write(REVISION)
+            lock.flush()
+        if action in ("setup", "build"):
+            original_path = os.environ["PATH"]
+            build(work, action == "setup", jobs)
+            os.environ["PATH"] = original_path
+        binary = work / "src/out/Porta/chrome"
+        if not os.access(binary, os.X_OK):
+            raise RuntimeError(f"起動できません: {binary}")
+        if action == "manual" and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+            raise RuntimeError("画面がありません。WSLg の設定を確認してください。")
+        lab = prepare_tests(work)
+        if action == "manual":
+            run(lab, "node", "tests/partitions/manual.cjs", binary, work / "manual-profile")
+        else:
+            run(lab, "xvfb-run", "-a", sys.executable, "tests/partitions/run.py", "--isolated", binary)
+            print("PASS isolated E2E — Cookie 分離・仮想 WebAuthn 完了。実際の 1Password はメニュー 5 で確認してください。")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    for mode in ("menu", "preflight", "setup", "test-only", "manual"):
+        modes.add_argument("--" + mode, dest="action", action="store_const", const=mode)
+    parser.add_argument("--jobs", type=int)
+    args = parser.parse_args()
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("--jobs must be positive")
+    action = args.action or "build"
+    if action == "menu":
+        print(f"""
+Porta   Chromium {VERSION} / Linux 検証版
+  1   空き容量とメモリを確認
+  2   初回セットアップ (Ubuntu に sudo で依存パッケージを導入) → ビルド → 自動テスト
+  3   ビルドを再開 → 自動テスト
+  4   自動テストのみ
+  5   1Password パスキーを手動確認 (WSLg・テスト用保管庫)
+  0   終了
+""")
+        choice = input("番号を入力してください > ").strip()
+        if choice in ("", "0"):
+            return
+        action = {"1": "preflight", "2": "setup", "3": "build", "4": "test-only",
+                  "5": "manual"}.get(choice)
+        if not action:
+            parser.error("0 ～ 5 を選んでください。")
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        work = Path(tempfile.mkdtemp(prefix="porta-build.", dir=os.environ["RUNNER_TEMP"]))
+    else:
+        work = Path.home() / "porta-chromium" / VERSION
+    work = work.resolve()
+    jobs = preflight(work, action, args.jobs)
+    if action == "preflight":
+        print("Linux の容量とメモリの確認が完了しました。初回はメニュー 2 で開始できます。")
+        return
+    if os.getenv("WSL_DISTRO_NAME"):
+        # Keep Windows tools and directories out of the Linux build.
+        os.environ["PATH"] = ":".join(p for p in os.environ["PATH"].split(":") if p and not p.startswith("/mnt/"))
+    execute(work, action, jobs)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(f"停止しました: {error}")
+    except KeyboardInterrupt:
+        sys.exit("中断しました。セットアップ終了後はメニュー 3 で再開できます。")
