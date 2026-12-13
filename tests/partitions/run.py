@@ -1,0 +1,86 @@
+"""Stock Chrome for Testing control or strict acceptance test of a local build."""
+import argparse
+import base64
+import hashlib
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+VERSION = "156.0.8078.80"
+SOURCES = {
+    "navigator/browser_navigator.cc": "97e34edc3add4fa7fdebee8250ff6148c86b2db14af83202109a1fe48e4ee166",
+    "navigator/browser_navigator_params.h": "4b8c40a70ecc29d49eb2c0018a5ce05967eab2d610f7118c4c421030679b35b9",
+    "startup/startup_browser_creator_impl.cc": "c91a60167e21e1cc78d724306d724e586bb872f24adb8efb7a9655b1791c4c3d",
+}
+TARGETS = {
+    ("win32", "amd64"): ("win64", "16edb57d6107bf1c48a7c149b8d78b155fe614410093796dd72441fd6640540f", "chrome.exe"),
+    ("darwin", "arm64"): ("mac-arm64", "8bc590d1b1acac042a000234c768f31830f25a3983a83ed5e067114c87c4cad1",
+                          "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"),
+    ("linux", "x86_64"): ("linux64", "b711c720f774be355197f32edf37e0651418ba036d92446ee2da19ac017540a7", "chrome"),
+}
+
+
+def download(url, path, digest, encoded=False):
+    subprocess.run(["curl", "--proto", "=https", "--retry", "2", "--max-time", "180",
+                    "-fsSL", url, "-o", path], check=True)
+    if encoded:
+        path.write_bytes(base64.b64decode(path.read_bytes()))
+    with path.open("rb") as src:
+        if hashlib.file_digest(src, "sha256").hexdigest() != digest:
+            raise RuntimeError(f"Unexpected download: {path.name}")
+
+
+def check_patch(root):
+    origin = f"https://chromium.googlesource.com/chromium/src/+/refs/tags/{VERSION}/"
+    for name, digest in SOURCES.items():
+        path = "chrome/browser/ui/" + name
+        dest = root / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        download(origin + path + "?format=TEXT", dest, digest, encoded=True)
+    patch = HERE / "chromium.patch"
+    subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
+    subprocess.run(["git", "apply", patch], cwd=root, check=True)
+    subprocess.run(["git", "apply", "--reverse", "--check", patch], cwd=root, check=True)
+    print(f"PASS patch applies to {VERSION} (source check only)", flush=True)
+
+
+def stock(root):
+    target, digest, executable = TARGETS[(sys.platform, platform.machine().lower())]
+    url = f"https://storage.googleapis.com/chrome-for-testing-public/{VERSION}/{target}/chrome-{target}.zip"
+    archive = root / "browser.zip"
+    download(url, archive, digest)
+    if sys.platform == "win32":
+        with zipfile.ZipFile(archive) as package:
+            package.extractall(root)
+        # Python 3.13 restricts temporary folders on Windows. Only the unpacked
+        # browser needs AppContainer read/execute access, never its profile.
+        subprocess.run(["icacls", root / f"chrome-{target}", "/grant",
+                        "*S-1-15-2-1:(OI)(CI)RX", "*S-1-15-2-2:(OI)(CI)RX"],
+                       check=True)
+    else:
+        subprocess.run(["unzip", "-q", archive, "-d", root], check=True)
+    return root / f"chrome-{target}" / executable
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument("--check-patch", action="store_true")
+    modes.add_argument("--stock", action="store_true")
+    modes.add_argument("--isolated", type=Path, metavar="PATCHED_CHROMIUM")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="porta-chromium-") as tmp:
+        root = Path(tmp).resolve()
+        if args.check_patch:
+            check_patch(root)
+        else:
+            binary = stock(root) if args.stock else args.isolated.resolve(strict=True)
+            sys.path.insert(0, str(HERE.parent / "extension"))
+            from run import unpack
+            unpack(root)
+            subprocess.run(["node", HERE / "check.cjs", "stock" if args.stock else "isolated",
+                            binary, root / "unpacked"], timeout=180, check=True)

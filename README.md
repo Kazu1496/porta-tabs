@@ -76,7 +76,7 @@ Porta は WebAuthn のアカウント選択に対応し、パスキーの秘密�
 
 ### 公式拡張を使う場合
 
-[Electron の内蔵タブでの検証結果](tests/extension/README.md) · [Chromium ベースの独自ブラウザへの移行検証](tests/chromium/README.md)
+[Electron の内蔵タブでの検証結果](tests/extension/README.md) · [CEF の独立タブ](tests/chromium/README.md) · [Chromium 標準タブの保存領域を分ける実験](tests/partitions/README.md)
 
 パスワードの自動保存と Mac での 1Password パスキーには、次のオプションを使ってください。
 
