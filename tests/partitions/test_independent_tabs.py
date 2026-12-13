@@ -3,6 +3,7 @@ import contextlib
 import ctypes
 import io
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -340,11 +341,41 @@ class IndependentTabsInputSafetyTest(OfflineCase):
         profile = self.root / "porta-tabs-fixture" / "profile"
         args = ["/fake/chrome", "--user-data-dir=" + str(profile), "--remote-debugging-port=0",
                 "--ozone-platform=x11", "--porta-independent-tabs"]
-        with patch.object(os, "getppid", return_value=300), patch.object(tab_key, "process", return_value=(args, 300)) as process:
-            tab_key.browser_process(400, str(profile))
-            for invalid_args, parent in [(args, 301), *[(args[:i] + args[i + 1:], 300) for i in range(1, len(args))]]:
-                with self.subTest(args=invalid_args, parent=parent):
-                    process.return_value = invalid_args, parent
+        with patch.object(os, "getppid", return_value=300), patch.object(tab_key, "process") as process:
+            for invalid_args, parent in [(args, 301), *[(args[:i] + args[i + 1:], 300) for i in range(1, len(args))],
+                                         (args + ["--user-data-dir=/other"], 300), (args + ["--type=renderer"], 300),
+                                         (args + ["--ozone-platform=wayland"], 300), (args + ["--"], 300)]:
+                os.environ["PORTA_TEST_BROWSER_ARGV"] = json.dumps(invalid_args)
+                for observed in (invalid_args, [" ".join(invalid_args)]):
+                    with self.subTest(args=observed, parent=parent):
+                        process.return_value = observed, parent
+                        with self.assertRaises(RuntimeError):
+                            tab_key.browser_process(400, str(profile))
+        self.library.assert_not_called()
+
+    def test_linux_chromium_process_title_matches_complete_harness_launch(self):
+        profile = self.root / "porta-tabs-toIA8P" / "profile"
+        args = ["/fake/chrome", "--user-data-dir=" + str(profile), "--remote-debugging-port=0",
+                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
+                "--ozone-platform=x11", "--porta-independent-tabs", "http://localhost:1234/a"]
+        title = " ".join(args)
+        os.environ["PORTA_TEST_BROWSER_ARGV"] = json.dumps(args)
+        with patch.object(os, "getppid", return_value=300), patch.object(tab_key, "process") as process:
+            for observed in (args, [title]):
+                with self.subTest(fields=len(observed)):
+                    process.return_value = observed, 300
+                    tab_key.browser_process(400, str(profile))
+            for observed in ([], [title[:-1]], [title + " --unknown"], [title.replace("chrome", "other")],
+                             [title.replace("profile", "foreign")], title.split(" "), [title, "--extra"]):
+                with self.subTest(observed=observed):
+                    process.return_value = observed, 300
+                    with self.assertRaisesRegex(RuntimeError, "launch record mismatch"):
+                        tab_key.browser_process(400, str(profile))
+            process.return_value = [title], 300
+            # An option embedded in a different argument cannot satisfy the guard.
+            combined = args[:3] + [" ".join(args[3:6])] + args[6:]
+            for record in ("null", "[]", "[1]", json.dumps([title]), json.dumps(combined)):
+                with self.subTest(record=record), patch.dict(os.environ, PORTA_TEST_BROWSER_ARGV=record):
                     with self.assertRaises(RuntimeError):
                         tab_key.browser_process(400, str(profile))
         self.library.assert_not_called()

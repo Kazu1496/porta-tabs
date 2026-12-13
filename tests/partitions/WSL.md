@@ -53,6 +53,14 @@ if ($LASTEXITCODE -eq 0) {
 
 **Porta-Test-WSL.cmd** は、既存バイナリの常設表示テストだけを一時プロファイルで実行します。更新・再ビルド・ログインは不要です。`PASS Porta native frame` が出れば、通常幅とアイコン幅の切り替え、タブ移動、新規タブを確認できています。失敗した場合は `[Porta frame]` を含む行を確認してください。更新後は `waiting-extension`（拡張の準備待ち）、`host-attached`（パネルを接続）、`step-binding`（保存タブとの対応を確認）、`step-layout`（表示幅を確認）などが出ます。通常の起動ではこの診断を行いません。
 
+### ビルド後にテストだけやり直す場合
+
+`PASS Porta native frame` の後に `Refusing live tab key` で停止した場合は、Porta を終了し、修正版を新しいフォルダーに展開して **Porta-Retest-WSL.cmd** を開きます。Ubuntu-24.04 の porta ユーザーがビルドした既存の Chromium を使います。テスト用の依存パッケージとスクリプトを更新し、常設表示、Ctrl+T、Cookie 分離、仮想 WebAuthn、公式拡張の起動を再検査します。すべて成功すると Porta が開きます。実際の保管庫での認証は自動化していません。
+
+Ctrl+T の送信先は専用の Xvfb 内でテストが直接起動したブラウザに限定します。Linux で起動引数が一つのプロセス名にまとめられる場合も、起動時の引数全体と照合します。再度停止した場合は `Refusing live tab key:` の行を確認してください。
+
+### 手動での差分ビルド
+
 手動の場合はソース一式を新しいフォルダーに展開し、`Porta-Build.cmd` と `compose.yaml` が見える場所で PowerShell を開いてください。以前の検証ブラウザを終了します。次のコマンドは、同じ Ubuntu ユーザーのホームに前回の実行ファイルが見つかったときだけメニューを開きます。
 
 ```powershell

@@ -6,6 +6,7 @@ The caller must be the Node test harness that directly spawned --browser-pid.
 
 import argparse
 import ctypes as C
+import json
 import os
 from pathlib import Path
 import re
@@ -58,14 +59,37 @@ def private_display():
 
 
 def browser_process(pid, profile):
-    args, parent = process(pid)
+    observed, parent = process(pid)
+    if parent != os.getppid():
+        raise RuntimeError('Browser is not a direct child of this test harness')
     expected = Path(profile)
-    if (parent != os.getppid() or not expected.is_absolute() or expected.name != 'profile'
-            or not expected.parent.name.startswith('porta-tabs-')
-            or '--user-data-dir=' + str(expected) not in args
-            or '--remote-debugging-port=0' not in args or '--ozone-platform=x11' not in args
-            or '--porta-independent-tabs' not in args):
-        raise RuntimeError('Target must be the harness child browser with a disposable profile')
+    if (not expected.is_absolute() or expected.name != 'profile'
+            or not expected.parent.name.startswith('porta-tabs-') or '..' in expected.parts):
+        raise RuntimeError('Expected a disposable test profile')
+
+    # Linux Chromium may replace NUL-delimited argv with a single process
+    # title. Never split that title on spaces (e.g. host-resolver-rules).
+    # Check the full title against the direct parent's actual spawn arguments.
+    args = json.loads(os.environ.get('PORTA_TEST_BROWSER_ARGV', 'null'))
+    if (not isinstance(args, list) or not args
+            or not all(isinstance(a, str) and a and '\0' not in a for a in args)
+            or not Path(args[0]).is_absolute()):
+        raise RuntimeError('Missing or invalid browser launch record')
+    if observed != args and observed != [' '.join(args)]:
+        raise RuntimeError(f'Browser launch record mismatch (proc fields={len(observed)}, expected={len(args)})')
+
+    required = {
+        '--user-data-dir': str(expected),
+        '--remote-debugging-port': '0',
+        '--ozone-platform': 'x11',
+        '--porta-independent-tabs': None,
+    }
+    if '--' in args or any(a.partition('=')[0] == '--type' for a in args):
+        raise RuntimeError('Unexpected child process or switch terminator')
+    for name, value in required.items():
+        matches = [a for a in args[1:] if a.partition('=')[0] == name]
+        if matches != [name if value is None else name + '=' + value]:
+            raise RuntimeError('Missing, conflicting or invalid browser switch ' + name)
 
 
 def send_ctrl_t(display_name, pid):

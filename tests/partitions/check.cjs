@@ -168,6 +168,7 @@ async function checkLiveTabs(browser, proc, profile, tabs, expected, origin, bas
     const [tab] = await Promise.all([
       plain.context().waitForEvent('page', { timeout: 10000 }),
       promisify(execFile)(python, [tabKey, '--browser-pid', String(proc.pid), '--profile', profile], {
+        env: { ...process.env, PORTA_TEST_BROWSER_ARGV: JSON.stringify(proc.spawnargs) },
         timeout: 10000,
       }),
     ]);
@@ -249,7 +250,7 @@ async function run(root, control, restart) {
   fs.rmSync(active, { force: true });
   const dirs = core ? control : [control, resolve(official)].join(',');
   const proc = spawn(
-    resolve(binary),
+    liveTabs ? fs.realpathSync(binary) : resolve(binary),
     [
       '--user-data-dir=' + profile,
       '--remote-debugging-port=0',
