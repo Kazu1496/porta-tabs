@@ -60,6 +60,14 @@ def budget(free, host, used):
         raise RuntimeError(f"空き容量が不足しています。必要な空き {needed / GB:.1f} GB 以上")
 
 
+def available_ram(limit_file=Path("/sys/fs/cgroup/memory.max")):
+    physical = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    try:
+        return min(physical, int(limit_file.read_text()))
+    except (OSError, ValueError):  # cgroup v1, or an unlimited cgroup ("max")
+        return physical
+
+
 def preflight(work, action, requested_jobs=None):
     if sys.platform != "linux" or platform.machine() != "x86_64" or os.getuid() == 0:
         raise RuntimeError("Linux x86-64 の一般ユーザーで実行してください。")
@@ -82,7 +90,7 @@ def preflight(work, action, requested_jobs=None):
         raise RuntimeError(f"別の用途のフォルダーを保護するため停止します: {work}")
     if action in ("test-only", "manual", "core-only") and not (work / "src/out/Porta/chrome").is_file():
         raise RuntimeError("検証版が見つかりません。先にビルドを完了してください。")
-    ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    ram = available_ram()
     jobs = requested_jobs or max(1, min(8, len(os.sched_getaffinity(0)) // 2, ram // (2 * 1024**3)))
     print(f"Linux x64  {distro or ''}  RAM {ram / 1024**3:.1f} GiB  並列数 {jobs}\n保存先 {work}")
     if action in ("test-only", "manual", "core-only"):
@@ -97,7 +105,7 @@ def preflight(work, action, requested_jobs=None):
         used = int(subprocess.check_output(["du", "-s", "-B1", work]).split()[0])
     budget(free, host, used)
     if ram < 8 * GB:
-        raise RuntimeError("Ubuntu に 8 GB 以上のメモリを割り当ててください。")
+        raise RuntimeError("ビルド環境に 8 GB 以上のメモリを割り当ててください。")
     return jobs
 
 
@@ -200,13 +208,16 @@ def execute(work, action, jobs):
         if not lock.tell():
             lock.write(REVISION)
             lock.flush()
-        if action in ("setup", "build"):
+        if action in ("setup", "build", "compile-only"):
             original_path = os.environ["PATH"]
             build(work, action == "setup", jobs)
             os.environ["PATH"] = original_path
         binary = work / "src/out/Porta/chrome"
         if not os.access(binary, os.X_OK):
             raise RuntimeError(f"起動できません: {binary}")
+        if action == "compile-only":
+            print(f"ビルド完了: {binary} (テスト未実施)")
+            return
         if action == "manual" and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
             raise RuntimeError("画面がありません。WSLg の設定を確認してください。")
         lab = prepare_tests(work)
@@ -225,7 +236,7 @@ def execute(work, action, jobs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    for mode in ("menu", "preflight", "setup", "test-only", "manual", "core-only"):
+    for mode in ("menu", "preflight", "setup", "compile-only", "test-only", "manual", "core-only", "stock-control"):
         modes.add_argument("--" + mode, dest="action", action="store_const", const=mode)
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args()
@@ -250,6 +261,13 @@ Porta   Chromium {VERSION} / Linux 検証版
                   "5": "manual", "6": "core-only"}.get(choice)
         if not action:
             parser.error("0 ～ 6 を選んでください。")
+    if action == "stock-control":
+        # Exercise the container's browser sandbox before a long compilation.
+        # This control must never reuse the isolated build's profile or files.
+        with tempfile.TemporaryDirectory(prefix="porta-stock-") as tmp:
+            lab = prepare_tests(Path(tmp))
+            run(lab, "xvfb-run", "-a", sys.executable, "tests/partitions/run.py", "--stock", "--core-only")
+        return
     if os.getenv("GITHUB_ACTIONS") == "true":
         work = Path(tempfile.mkdtemp(prefix="porta-build.", dir=os.environ["RUNNER_TEMP"]))
     else:

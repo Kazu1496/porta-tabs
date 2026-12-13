@@ -1,0 +1,45 @@
+x-chromium: &chromium
+  platform: linux/amd64
+  init: true
+  build:
+    context: .
+    dockerfile: docker/chromium.Dockerfile
+    target: builder
+  volumes:
+    - chromium:/home/ubuntu/porta-chromium
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  unit:
+    build:
+      context: .
+      target: unit
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+  preflight:
+    <<: *chromium
+    build:
+      context: .
+      dockerfile: docker/chromium.Dockerfile
+      target: preflight
+
+  build:
+    <<: *chromium
+    profiles: [chromium]
+    command: ["--compile-only"]
+    stop_grace_period: 1m
+
+  test:
+    <<: *chromium
+    profiles: [chromium]
+    command: ["--test-only"]
+    shm_size: 2gb
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./docker/chromium-seccomp.json
+
+volumes:
+  chromium:

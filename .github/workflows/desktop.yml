@@ -62,7 +62,7 @@ jobs:
     needs: [unit, e2e]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 10
     steps:
       - name: Require every platform to pass both suites
         env:
@@ -80,6 +80,10 @@ jobs:
           bash -n tests/partitions/build-linux.sh
           node --check tests/partitions/manual.cjs
           python3 -B -m unittest discover -s tests/partitions -b -v
+      - name: Check Docker Compose and run container unit tests
+        run: |
+          docker compose --profile chromium config --quiet
+          docker compose run --rm --build unit
 
   desktop:
     needs: required
