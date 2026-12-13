@@ -49,6 +49,7 @@ def prepare(profile, host, temporary):
     }
     files = {name: path.read_bytes() for name, path in ASSETS.items()}
     files['config.js'] = ('const config = ' + json.dumps({'origin': origin}) + ';').encode()
+    files['sessions.js'] = (ROOT / 'sessions.js').read_bytes()
     files['worker.js'] = (ROOT / 'worker.js').read_bytes()
     files['panel.html'] = template('panel.html', temporary).encode()
     files['manifest.json'] = json.dumps(manifest).encode()

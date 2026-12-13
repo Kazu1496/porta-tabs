@@ -103,6 +103,48 @@ async function run() {
     await panel.waitForURL(/#new-1$/);
     await panel.locator('#plus').click();
     await panel.waitForURL(/#new-2$/);
+    // Stock Chromium supplies the real tab list and events. Only the
+    // partition metadata is simulated here; frame_test.py checks the fork.
+    const [personal, work] = await panel.evaluate(async () => {
+      const state = await chrome.storage.session.get(null);
+      const {id} = await chrome.windows.getCurrent();
+      return [state[id + ':a'], state[id + ':b']];
+    });
+    await panel.addInitScript(({personal,work}) => {
+      const query = chrome.tabs.query.bind(chrome.tabs);
+      chrome.tabs.query = async args => (await query(args)).map(tab => ({...tab,
+        sessionId:tab.id === work ? 'porta:work' : tab.id === personal || tab.url?.endsWith('/home.js')
+          ? 'porta:personal' : 'porta:other'}));
+    }, {personal,work});
+    await panel.reload();
+    const child = await context.newPage();
+    await child.goto(origin + '/home.js');
+    await showPanel();
+    const group = panel.getByRole('group', {name:'個人用'});
+    await group.locator('.site').nth(1).waitFor();
+    assert.equal(await panel.locator('.addTab').count(), 2);
+    assert.equal(await panel.getByRole('group', {name:'通常タブ'}).locator('.addTab').count(), 0);
+    await group.getByRole('combobox').selectOption('b');
+    await panel.waitForFunction(() => {
+      const personal = document.querySelector('[aria-label="個人用"][role="group"]');
+      return personal?.previousElementSibling?.getAttribute('aria-label') === '仕事用' ||
+        personal?.nextElementSibling?.getAttribute('aria-label') === '仕事用';
+    });
+    assert.equal(await group.locator('.site').count(), 2);
+    await group.locator('.addTab').click();
+    await panel.waitForURL(new RegExp('#child-' + personal + '-1$'));
+    await group.locator('.siteName').nth(1).click();
+    await child.waitForFunction(() => document.visibilityState === 'visible');
+    await showPanel();
+    await group.locator('.dismiss').first().click();
+    await panel.waitForFunction(id => !document.querySelector('[data-tab-id="' + id + '"]'), personal);
+    assert.equal(await group.locator('.site').count(), 1);
+    await group.locator('.addTab').click();
+    assert.match(panel.url(), /#child-\d+-2$/);
+    assert.ok(!panel.url().includes('#child-' + personal + '-'));
+    await panel.getByRole('button', {name:'新しい一時セッションを作成'}).click();
+    await panel.waitForURL(/#new-3$/);
+    console.log('PASS session grouping, closing source tab and scoped signals (simulated metadata)');
     console.log('PASS extension frame signals, compact layout and tab routing (no native frame)');
     console.log('PASS packaged sidebar, shared saved links, native panel opening and A/B switching (fixture readiness)');
   } finally {
