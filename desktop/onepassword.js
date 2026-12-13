@@ -45,35 +45,37 @@ function displayName(text) {
     .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ')
     .slice(0, 100);
 }
-// Native, parented confirmation. No item contents or identifiers go to the shell renderer.
-async function choose(win, host, items, passkey = false) {
-  const { dialog } = require('electron');
-  for (let i = 0; i < items.length; i = (i + 1) % items.length) {
-    const item = items[i];
-    const buttons = [passkey ? 'サインイン' : '入力する'];
-    if (items.length > 1) buttons.push('次の候補');
-    buttons.push('キャンセル');
-    const n = buttons.length - 1;
-    const { response } = await dialog.showMessageBox(win, {
-      type: 'question',
-      title: passkey ? 'パスキー' : '1Password',
-      message: host + (passkey ? ' にサインインしますか？' : ' に入力しますか？'),
-      detail:
-        (passkey ? displayName(item.name || item.displayName) : displayName(item.title)) +
-        '  (' +
-        (i + 1) +
-        ' / ' +
-        items.length +
-        ')',
-      buttons,
-      defaultId: n,
-      cancelId: n,
-      noLink: true,
-    });
-    if (response === 0) return item;
-    if (response === n) return null;
-  }
-  return null;
+// Restrict the isolated picker to presentation metadata and an array index.
+async function choose(win, host, items, passkey = false, context = {}) {
+  const { present } = require('./chooser');
+  const kind = passkey ? 'passkey' : context.confirmUser ? 'verify' : 'login';
+  const rows = items.map((item, i) => {
+    const title = displayName(passkey ? item.name || item.displayName : item.title);
+    const duplicate = !passkey && items.some((other, n) => n !== i && other.title === item.title);
+    const subtitle = passkey
+      ? item.name && item.displayName
+        ? displayName(item.displayName)
+        : ''
+      : duplicate
+        ? '候補 ' + (i + 1) + ' · 選択後にユーザー名を確認'
+        : context.confirmUser
+          ? displayName(context.confirmUser)
+          : '';
+    return { title, subtitle };
+  });
+  const index = await present(
+    win,
+    {
+      kind,
+      host,
+      rows,
+      context: passkey
+        ? 'このサイトで利用できるパスキー'
+        : displayName(context.vault || '1Password'),
+    },
+    { source: context.source },
+  );
+  return index === null ? null : items[index];
 }
 async function sdkCall(fn) {
   try {
@@ -183,7 +185,10 @@ class Autofill {
         (row) => row.state === 'active' && matches(row, origin, vault),
       );
       if (!choices.length) throw Error(host + ' に一致するログインが選択した保管庫にありません。');
-      const selected = await this.select(tabs.win, host, choices);
+      const selected = await this.select(tabs.win, host, choices, false, {
+        source: wc,
+        vault: options.label,
+      });
       if (!selected) return;
       verify();
       const item = await sdkCall(() => client.items.get(vault, selected.id));
@@ -192,7 +197,14 @@ class Autofill {
         throw Error('ログイン項目が変わりました。もう一度選び直してください。');
       if (choices.filter((c) => c.title === item.title).length > 1) {
         const user = fields(item, { username: true }).username;
-        if (!(await this.select(tabs.win, host, [{ title: user }]))) return;
+        if (
+          !(await this.select(tabs.win, host, [{ title: user }], false, {
+            source: wc,
+            vault: options.label,
+            confirmUser: item.title,
+          }))
+        )
+          return;
         verify();
       }
       const result = await exchange(port1, fields(item, need));
@@ -226,7 +238,7 @@ function bindPasskeys(tabs, t, select = choose) {
         !(url.hostname === rp || url.hostname.endsWith('.' + rp))
       )
         return;
-      const selected = await select(tabs.win, url.host, details.accounts, true);
+      const selected = await select(tabs.win, url.host, details.accounts, true, { source: t.wc });
       if (active() && details.accounts.includes(selected)) id = selected.credentialId;
     } catch {
       /* Dismissed or closed. */

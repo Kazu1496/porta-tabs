@@ -1,4 +1,4 @@
-# Porta Desktop 0.5
+# Porta Desktop 0.6
 
 Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。検索語か URL を入力してサイトを開き、左のグループからタブを切り替えます。通常のブラウジングに Chrome・Edge・Firefox のインストールは不要です。
 
@@ -42,16 +42,29 @@ Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。検
 1. [1Password デスクトップアプリ](https://1password.com/downloads/)でサインインし、「設定」→「開発者」で SDK の他のアプリとの連携（Integrate with other apps）をオンにします。
 2. Porta 左下の「1Password 設定」で「内蔵タブで自動入力を使う」をオンにし、1Password 左上のアカウント名を入力します。マスターパスワードや Secret Key は入力しません。
 3. 「接続して保管庫を選ぶ」を押して 1Password 側で承認し、使用する保管庫を選んで「保存」します。設定は全タブ共通です。
-4. サイトのログイン画面で上部の「1Password」を押し、接続先と項目名を確認して「入力する」を選びます。「次の候補」で別のアカウントに切り替えられます。ユーザー名とパスワードが別画面にある場合は、それぞれの画面で押します。ログインの送信は手動です。
+4. サイトのログイン画面で上部の「1Password」を押し、接続先と項目名を確認して「入力する」を選びます。複数の候補があるときは一覧から選択します。同名の項目は続けてユーザー名を確認します。5 件以上なら候補を検索できます。ユーザー名とパスワードが別画面にある場合は、それぞれの画面で押します。ログインの送信は手動です。
 
 Porta は[公式 SDK のデスクトップ認証](https://www.1password.dev/sdks)を使用します。SDK の承認はアカウントに対するものです。Porta は保管庫一覧と選択した保管庫の項目概要を取得し、入力を承認した項目の内容を一時的にメモリで扱います。アプリの設定にはアカウント名、保管庫名、保管庫 ID を保存します。パスワードを設定ファイルやクリップボードには保存しません。入力後の内容はサイトから読めるため、必ず接続先を確認してください。無効にするにはチェックを外して保存してください。
 
 対象は 1Password のログイン項目に登録した HTTPS のホスト名とポートが完全に一致し、自動入力が許可されたページです。サブドメインは別の接続先です。トップページとログイン先が異なる場合は、正規のログイン先を確認して項目の URL に追加してください。iframe、非表示の欄、新規パスワード欄、送信先が別のオリジンのフォームには入力しません。独自のフォームでは認識できないことがあります。
 
+![テスト用のログイン候補](docs/chooser.png)
+
 ### パスキー
 
 - **Windows** — 最新の Windows 11 と MSIX 版 1Password が必要です。[1Password の公式手順](https://support.1password.com/save-use-passkeys-windows/)に従い、「自動入力」でパスキー候補をオンにし、Windows の「設定」→「アカウント」→「パスキー」→「詳細オプション」で 1Password を有効にします。Porta 内のサイトでパスキーを登録または使用し、Windows の確認画面で 1Password を選びます。保管庫の SDK 設定とは独立した OS の機能です。
 - **Mac** — 今の配布版では内蔵タブから 1Password のパスキーは使えません。[Electron のプラットフォームパスキー](https://www.electronjs.org/docs/latest/api/app#appconfigurewebauthnoptions-macos)には Apple の署名とプロビジョニング、各サイトでのアプリの関連付けが必要です。
+
+#### Windows Hello しか表示されない場合
+
+1. 内蔵タブ右上の「パスキー設定」を開きます。Windows の WebAuthn API が提供する認証器の一覧から 1Password の検出状況を確認します。サイトのパスキー一覧や秘密鍵は取得しません。「検出」はそのサイトで使えるパスキーがあることまでは示しません。
+2. 未検出なら「Windows の設定を開く」→「詳細オプション」で 1Password をオンにしてから「再確認」を押します。ロック中なら「1Password を開く」でロックを解除します。古い Windows や組織の制限がある PC では、自動確認や設定変更ができない場合があります。
+3. サイトに戻り、パスキーでのログインをやり直します。Windows が別の方法を提示した場合は、表示される選択肢から 1Password を選びます。1Password を選択した後の Windows Hello は本人確認の場合があります。
+4. Windows Hello にだけ保存されているパスキーは自動で 1Password には移りません。別のログイン方法でサイトに入り、セキュリティ設定から新しいパスキーを追加して保存先に 1Password を選びます。新しいパスキーが使えるまで既存の方法を残してください。
+
+![テスト用のプロバイダー表示](docs/passkeys.png)
+
+Porta の内蔵タブは Windows の認証画面の優先順を変更できません。[Windows のパスキー管理](https://support.microsoft.com/en-us/accounts-billing/security/manage-your-saved-passkeys)でサービスを設定してください。
 
 Porta は WebAuthn のアカウント選択に対応し、パスキーの秘密鍵を受け取りません。自動テストではテスト用保管庫と仮想認証器を使用します。実際の 1Password や Windows のプロバイダーとの接続は未検証です。
 
@@ -78,4 +91,4 @@ Node.js 24 で `npm ci` → `npm test` → `npm run smoke` → `npx electron tes
 `npm run package` でホスト OS に対応するアプリを out/ に生成します。GitHub Actions は Windows と macOS で起動を確認します。GitHub と AWS のアイコンは [Simple Icons 11.15.0](https://github.com/simple-icons/simple-icons/tree/11.15.0) を使用しました。各商標は各権利者に帰属します。
 
 
-配布する際は package.json とロックファイルのバージョンを更新し、main に「Release v0.5.0」のようにバージョンと一致する件名でコミットします。両 OS で配布物を展開し、更新処理による差し替えと再起動のテストが成功すると GitHub Releases に配布用 ZIP を登録します。
+配布する際は package.json とロックファイルのバージョンを更新し、main に「Release v0.6.0」のようにバージョンと一致する件名でコミットします。両 OS で配布物を展開し、更新処理による差し替えと再起動のテストが成功すると GitHub Releases に配布用 ZIP を登録します。

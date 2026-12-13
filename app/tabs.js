@@ -169,7 +169,7 @@ async function showSettings() {
   const platform = await request('platform');
   $('#passkeyGuide').textContent =
     platform === 'win32'
-      ? '最新の Windows 11 と MSIX 版 1Password が必要です。1Password の「自動入力」でパスキーの候補をオンにし、Windows の「アカウント」→「パスキー」→「詳細オプション」で 1Password を有効にします。サイトでパスキーを選び、Windows の画面で保存・認証してください。'
+      ? 'Windows の設定で 1Password を有効にすると、対応サイトでパスキーの保存先やサインイン方法に選べます。パスワードの自動入力とは別の設定です。'
       : 'この Mac 配布版では内蔵タブから 1Password のパスキーを利用できません。必要な場合は下の公式拡張を設定してください。';
   $('#passkeySettings').hidden = platform !== 'win32';
   const config = snapshot.shared.autofill;
@@ -252,7 +252,12 @@ if (desktop) {
       key.classList.remove('connecting');
     }
   };
-  $('#passkeySettings').onclick = () => run('passkeySettings');
+  request('platform')
+    .then((platform) => {
+      $('#passkeyButton').hidden = platform !== 'win32';
+    })
+    .catch(fail);
+  $('#passkeyButton').onclick = $('#passkeySettings').onclick = () => run('passkeySettings');
   $('#useFill').onchange = () => {
     $('#fillConfig').hidden = !$('#useFill').checked;
     if ($('#useFill').checked) {

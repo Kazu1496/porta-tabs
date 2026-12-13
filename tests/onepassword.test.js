@@ -81,3 +81,24 @@ test('native passkey chooser is restricted to the current session, main frame an
   wc.emit('destroyed');
   assert.equal(wc.session.listenerCount('select-webauthn-account'), 0);
 });
+
+test('passkey diagnostics accept only known provider states, never raw helper output', async () => {
+  const { passkeyStatus } = require('../desktop/passkey-status');
+  for (const result of ['detected', 'locked', 'missing', 'unsupported', 'unknown']) {
+    assert.equal(
+      await passkeyStatus('fixture', async (file, args) => {
+        assert.equal(require('node:path').basename(file), 'PasskeyStatus.exe');
+        assert.deepEqual(args, []);
+        return { stdout: result + '\r\n' };
+      }),
+      result,
+    );
+  }
+  assert.equal(await passkeyStatus('fixture', async () => ({ stdout: 'other data' })), 'unknown');
+  assert.equal(
+    await passkeyStatus('fixture', async () => {
+      throw Error('no access');
+    }),
+    'unknown',
+  );
+});

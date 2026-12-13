@@ -2,6 +2,8 @@ const { app, BrowserWindow, ipcMain, Menu, dialog, shell } = require('electron')
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { companion, detect } = require('./profiles');
+const { present } = require('./chooser');
+const { passkeyStatus } = require('./passkey-status');
 const { Autofill } = require('./onepassword');
 const { Updater } = require('./updater');
 const { Store } = require('./store');
@@ -69,7 +71,19 @@ async function boot(opts = {}) {
       if (msg.op === 'fill') return { result: await autofill.fill(msg.id) };
       if (msg.op === 'platform') return { result: process.platform };
       if (msg.op === 'passkeySettings' && process.platform === 'win32') {
-        await shell.openExternal('ms-settings:savedpasskeys');
+        const wc = tabs.items.get(tabs.current)?.wc;
+        const url = wc?.getURL();
+        const host = url?.startsWith('https://') ? new URL(url).host : '';
+        await present(
+          win,
+          { kind: 'provider', host },
+          {
+            source: wc,
+            check: () => passkeyStatus(),
+            settings: () => shell.openExternal('ms-settings:savedpasskeys'),
+            unlock: launchPassword,
+          },
+        );
         return { result: true };
       }
       if (msg.op === 'update') return { result: await updater.execute(msg.id, msg.data) };

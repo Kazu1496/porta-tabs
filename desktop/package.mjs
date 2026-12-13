@@ -17,7 +17,7 @@ const result = await packager({
   ignore: [
     /^\/(?!app(?:\/|$)|desktop(?:\/|$)|package\.json$|node_modules(?:\/|$))/,
     /^\/node_modules\/(?!@1password(?:\/|$))/,
-    /^\/desktop\/(assets|PortaUpdate\.cs|package\.mjs)/,
+    /^\/desktop\/(assets|(?:PortaUpdate|PasskeyStatus)\.cs|package\.mjs)/,
     /^\/app\/(manifest\.json|background\.js)$/,
   ],
 });
@@ -31,16 +31,20 @@ if (platform === 'win32') {
     'v4.0.30319',
     'csc.exe',
   );
-  execFileSync(
-    compiler,
-    [
-      '/nologo',
-      '/target:winexe',
-      '/optimize+',
-      '/out:' + resolve(result[0], 'resources', 'PortaUpdate.exe'),
-      resolve('desktop/PortaUpdate.cs'),
-    ],
-    { stdio: 'inherit' },
-  );
+  for (const [name, target] of [
+    ['PortaUpdate', 'winexe'],
+    ['PasskeyStatus', 'exe'],
+  ])
+    execFileSync(
+      compiler,
+      [
+        '/nologo',
+        '/target:' + target,
+        '/optimize+',
+        '/out:' + resolve(result[0], 'resources', name + '.exe'),
+        resolve('desktop/' + name + '.cs'),
+      ],
+      { stdio: 'inherit' },
+    );
 }
 console.log(result);

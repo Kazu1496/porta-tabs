@@ -53,6 +53,17 @@
           <span data-i="save"></span>保存
         </button>
         <button id="key" title="1Password"><img src="icons/key.svg" alt="" />1Password</button>
+        <button
+          id="passkeyButton"
+          hidden
+          title="1Password のパスキー設定を確認"
+          aria-label="1Password のパスキー設定を確認"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="8" cy="6" r="3.2" />
+            <path d="M2 19v-1a6 6 0 0 1 10-4.5M18 13v7l-2 2-2-2 1-2-1-2 1-3a4 4 0 1 1 3 0Z" /></svg
+          >パスキー設定
+        </button>
         <button id="outside" hidden title="共通ブラウザでサイトのトップを開く">
           外部で開く <span data-i="arrow"></span>
         </button>
@@ -212,7 +223,7 @@
       <hr />
       <h3>パスキー</h3>
       <p id="passkeyGuide"></p>
-      <button id="passkeySettings" hidden>Windows のパスキー設定を開く</button>
+      <button id="passkeySettings" hidden>1Password の検出状況を確認</button>
       <hr />
       <details id="externalOptions">
         <summary>公式拡張と自動保存を使う場合</summary>
