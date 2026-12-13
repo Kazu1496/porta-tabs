@@ -8,9 +8,9 @@ const listResults = ['detected', 'locked', 'missing', 'unsupported', 'unknown', 
 const combinations = [
   ['enabled', ['enabled', 'locked', 'enabled', 'enabled', 'enabled', 'enabled']],
   ['disabled', ['conflict', 'conflict', 'disabled', 'disabled', 'disabled', 'disabled']],
-  ['unsupported', ['detected', 'locked', 'missing', 'unavailable', 'unknown', 'unknown']],
-  ['unknown', ['detected', 'locked', 'missing', 'unknown', 'unknown', 'unknown']],
-  ['80070005', ['detected', 'locked', 'missing', 'unknown', 'unknown', 'unknown']],
+  ['unsupported', ['detected', 'locked', 'unknown', 'unavailable', 'unknown', 'unknown']],
+  ['unknown', ['detected', 'locked', 'unknown', 'unknown', 'unknown', 'unknown']],
+  ['80070005', ['detected', 'locked', 'unknown', 'unknown', 'unknown', 'unknown']],
 ];
 for (const [plugin, results] of combinations) {
   listResults.forEach((list, index) => {
@@ -19,7 +19,6 @@ for (const [plugin, results] of combinations) {
       const expected = {
         conflict: { status: 'unknown', code: 'PK-CONFLICT' },
         unavailable: { status: 'unsupported', code: 'PK-API' },
-        missing: { status, code: 'P-' + plugin + ' / L-' + list },
         unknown: { status, code: 'P-' + plugin + ' / L-' + list },
       }[status] || { status };
       assert.deepEqual(parseStatus(plugin + ' ' + list + '\r\n'), expected);

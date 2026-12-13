@@ -24,10 +24,6 @@ const states = {
     '1Password を開いてロックを解除し、この画面で「再確認」を押してください。',
   ],
   disabled: ['1Password はオフです', 'Windows のパスキー設定で 1Password がオフになっています。'],
-  missing: [
-    'Windows の一覧に 1Password がありません',
-    '設定がオンでも、一覧に表示されないことがあります。',
-  ],
   unsupported: [
     '自動確認に未対応の環境です',
     'Windows の設定がオンなら、再設定は不要です。サイトでそのままパスキーを試せます。',
@@ -41,22 +37,21 @@ const states = {
     'Porta の配布ファイルや実行権限を確認してください。Windows の設定をやり直す必要はありません。',
   ],
   unknown: [
-    '有効かどうかを取得できませんでした',
-    '設定がオフとは限りません。すでにオンなら、サイトに戻ってパスキーでのログインを試してください。',
+    'Porta では有効状態を確認できません',
+    '設定がオフとは限りません。Windows で 1Password がオンなら、再設定は不要です。',
   ],
 };
 function status(id, code) {
-  const ready = id === 'enabled' || id === 'detected';
-  const setup = id === 'disabled' || id === 'missing';
-  const steps = setup
-    ? [
-        '最新の Windows 11 と MSIX 版 1Password を使い、1Password の「自動入力」でパスキーの候補をオンにします。',
-        'Windows の「パスキー」→「詳細オプション」で 1Password をオンにして、ここで「再確認」を押します。',
-      ]
-    : [
-        '1Password で対象のサイトのログイン項目を開き、パスキーが保存されているか確認します。',
-        'サイトで「パスキーでサインイン」を選びます。1Password を選んだ後の Windows Hello は本人確認の場合があります。',
-      ];
+  const steps =
+    id === 'disabled'
+      ? [
+          '最新の Windows 11 と MSIX 版 1Password を使い、1Password の「自動入力」でパスキーの候補をオンにします。',
+          'Windows の「パスキー」→「詳細オプション」で 1Password をオンにして、ここで「再確認」を押します。',
+        ]
+      : [
+          '1Password に対象アカウントのパスキーがあることを確認し、サイトの最初のログイン画面を開きます。',
+          'パスワードを入力する前に「パスキーでサインイン」を選び、Windows の候補から 1Password を選びます。',
+        ];
   $('providers').dataset.state = id;
   [$('state').textContent, $('help').textContent] = states[id];
   $('diagnostic').hidden = !code;
@@ -64,13 +59,15 @@ function status(id, code) {
   $('stepOne').textContent = steps[0];
   $('stepTwo').textContent = steps[1];
   $('error').textContent = '';
-  $('verb').textContent = ready
-    ? '閉じる'
-    : id === 'locked'
-      ? '1Password を開く'
-      : 'Windows の設定を開く';
+  const action = id === 'disabled' ? 'settings' : id === 'locked' ? 'unlock' : 'cancel';
+  $('settings').hidden = !['unknown', 'unsupported', 'timeout', 'helper'].includes(id);
+  $('verb').textContent = {
+    cancel: '閉じる',
+    unlock: '1Password を開く',
+    settings: 'Windows の設定を開く',
+  }[action];
   $('cancel').disabled = $('confirm').disabled = id === 'checking';
-  $('confirm').onclick = () => send(ready ? 'cancel' : id === 'locked' ? 'unlock' : 'settings');
+  $('confirm').onclick = () => send(action);
 }
 function list(model) {
   const { rows, kind } = model;
@@ -150,6 +147,7 @@ window.picker.onState((model) => {
   if (model.kind === 'provider') {
     $('headline').textContent = '1Password でパスキーを使う';
     $('providers').hidden = false;
+    $('settings').onclick = () => send('settings');
     $('cancel').textContent = '再確認';
     $('cancel').onclick = () => send('check');
     status('checking');

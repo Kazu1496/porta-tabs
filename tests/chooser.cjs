@@ -1,4 +1,5 @@
 const { app, BrowserWindow } = require('electron');
+const { parseStatus } = require('../desktop/passkey-status');
 const { present } = require('../desktop/chooser');
 const { Autofill } = require('../desktop/onepassword');
 const { once } = require('node:events');
@@ -64,23 +65,44 @@ async function test() {
   assert.equal(await js('document.querySelectorAll(".row:not([hidden])").length'), 2);
   await parent.loadURL('about:blank#new');
   assert.equal(await result, null);
-  let status = 'missing',
+  let status = 'disabled',
     opened = 0;
-  result = present(
-    parent,
-    { kind: 'provider', host },
-    {
-      check: async () => ({
-        status,
-        code: status === 'unknown' ? 'P-80070005 / L-80070005' : undefined,
-      }),
-      settings: async () => opened++,
-      unlock: async () => (opened += 10),
-    },
-  );
+  const provider = (check) =>
+    present(
+      parent,
+      { kind: 'provider', host },
+      {
+        check,
+        settings: async () => opened++,
+        unlock: async () => (opened += 10),
+      },
+    );
+  // Regression: the OS can offer 1Password despite an inconclusive diagnostic.
+  result = provider(async () => parseStatus('unsupported missing\r\n'));
   await open();
-  await wait(() => js('document.querySelector("#providers").dataset.state==="missing"'));
+  await wait(() => js('document.querySelector("#providers").dataset.state==="unknown"'));
+  assert.ok(
+    await js(
+      'document.querySelector("#diagnostic").textContent.includes("P-unsupported / L-missing")',
+    ),
+  );
+  assert.ok(await js('document.querySelector("#help").textContent.includes("再設定は不要")'));
+  assert.ok(
+    await js('document.querySelector("#stepTwo").textContent.includes("パスワードを入力する前")'),
+  );
+  assert.ok(await js('document.querySelector("#verb").textContent==="閉じる"'));
+  assert.ok(await js('!document.querySelector("#settings").hidden'));
   await shot('provider');
+  await js('document.querySelector("#confirm").click()');
+  assert.equal(await result, null);
+  assert.equal(opened, 0);
+  result = provider(async () => ({
+    status,
+    code: status === 'unknown' ? 'P-80070005 / L-80070005' : undefined,
+  }));
+  await open();
+  await wait(() => js('document.querySelector("#providers").dataset.state==="disabled"'));
+  assert.ok(await js('document.querySelector("#settings").hidden'));
   await js('document.querySelector("#confirm").click()');
   await wait(() => opened === 1);
   status = 'locked';
@@ -97,6 +119,8 @@ async function test() {
   assert.ok(await js('document.querySelector("#diagnostic").textContent.includes("P-80070005")'));
   assert.ok(await js('document.querySelector("#help").textContent.includes("オフとは限りません")'));
   await shot('unknown');
+  await js('document.querySelector("#settings").click()');
+  await wait(() => opened === 12);
   status = 'disabled';
   await js('document.querySelector("#cancel").click()');
   await wait(() => js('document.querySelector("#providers").dataset.state==="disabled"'));

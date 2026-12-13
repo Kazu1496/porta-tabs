@@ -21,7 +21,8 @@ function parseStatus(raw) {
   if (list === 'unsupported' && plugin === 'unsupported')
     return { status: 'unsupported', code: 'PK-API' };
   const code = 'P-' + plugin + ' / L-' + list;
-  if (list === 'missing') return { status: 'missing', code };
+  // A provider can be offered by Windows even if it isn't listed for this
+  // process. Keep the raw list result in the diagnostic, not a setup verdict.
   return { status: 'unknown', code };
 }
 
