@@ -1,8 +1,6 @@
 name: Chromium source patch and stock control
 on:
   workflow_dispatch:
-  push:
-    branches: [research/fixed-tab-partitions]
 permissions:
   contents: read
 jobs:

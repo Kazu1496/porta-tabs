@@ -1,0 +1,58 @@
+# Chromium の標準タブでサイトの保存先だけを分ける実験
+
+**検証中です。** 同じウィンドウの 3 タブを拡張から認識でき、検証用拡張の設定が共有されることを標準版で確認しました。サイトのデータを分ける [Chromium 用パッチ](chromium.patch) はソースへの適用まで確認しました。変更版のビルドと実行、1Password の実アカウントでの動作は未確認です。Porta 製品の動作に変更はありません。
+
+[前回の CEF 実験](../chromium/README.md) はプロファイルを分けたため、拡張の設定まで分かれました。今回は Chromium 156.0.8078.80 の標準タブ、プロファイル、拡張機能をそのまま使い、サイトに割り当てる `StoragePartition` を変える設計です。
+
+## 比較テスト
+
+一つのローカルサイトに A、B、通常の 3 タブを開きます。A に a、続いて B に b を保存します。表の各セルは A、B、通常タブの順で、空は値がない状態です。
+
+| 確認時点 | 標準版の実測 | パッチ版の合格条件 |
+| --- | --- | --- |
+| 初回起動 | 空・空・空 | 空・空・空 |
+| A に保存後 | a・a・a | a・空・空 |
+| B に保存後 | b・b・b | a・b・空 |
+| ブラウザ再起動後 | b・b・b | a・b・空 |
+
+- サーバーに送られる HttpOnly Cookie、localStorage、IndexedDB、Cache Storage、Service Worker の登録を個別に検査します。A と B を完全に同じ URL に移動した後と、別サイトを経由して戻った後も検査します。HTTP ディスクキャッシュは検査対象外です。
+- 検証用の Manifest V3 拡張で、各タブから同じウィンドウの 3 タブが列挙できること、A の `chrome.storage.local` への書き込みが B と通常タブにも見え、再起動後にも残ることを確認します。
+- 1Password 8.12.48.25 は同じ拡張 ID で有効になり、公式ワーカーを一つ検出しました。設定共有の検査に使うのは検証用拡張です。公式拡張は [検証済みの配布物](../extension/README.md) を展開して読み込んでいます。通常のストア導入、デスクトップ版との接続、保管庫のロック解除、保存・入力、パスキーの選択は別途確認が必要です。
+
+[Windows x64 と macOS arm64 のログ](https://github.com/Kazu1496/porta-tabs/actions/runs/49061304959) で `PASS stock` は標準版の共有動作を確認したことを示します。Linux x64 では標準版を分離の合格条件でも実行し、A の値が B の全 5 項目に現れた時点で失敗することを確認しました。
+
+## 変更点と制約
+
+`--porta-lab-port` がある場合に限り、起動処理で指定ポートの `http://localhost` の 2 ページに別の永続領域を割り当てます。専用の起動パラメーターをブラウザ側から渡し、[SiteInstance::CreateForFixedStoragePartition](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/content/public/browser/site_instance.h#252) を使って通常のタブを作成します。`/plain` は標準領域のままです。移動先のページから領域を選ぶ仕組みは追加していません。
+
+Chromium の [ナビゲーション処理](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/content/browser/renderer_host/navigation_request.cc#4700) と [別の SiteInstance を作る処理](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/content/browser/renderer_host/render_frame_host_manager.cc#4096) に固定領域を維持する実装があります。実際の保存、再起動、拡張との組み合わせは変更版での実測が必要です。
+
+このパッチは固定した二つのテスト用スロットだけを扱います。一般サイトで使う前に、Porta 側で管理する永続 ID の割り当て、タブ追加・複製・復元・削除、ポップアップと OAuth の継承範囲、拡張の権限、署名と更新の検証が必要です。
+
+## 再実行
+
+個人のアカウントや 1Password を設定していない使い捨て環境で実行してください。Node.js 24、Python 3.13、Git、curl、画面、macOS と Linux では unzip が必要です。テストは一時プロファイルを使い、外部通信を制限します。取得するソース、ブラウザ、拡張は SHA-256 を照合します。
+
+```sh
+npm ci --ignore-scripts
+python tests/partitions/run.py --check-patch
+python tests/partitions/run.py --stock
+```
+
+GitHub Actions の **Chromium source patch and stock control** は上記を手動実行します。ソース 3 ファイルへのパッチ適用と標準版での比較が対象です。製品の必須 CI からは独立しています。
+
+### 変更版の検証
+
+Chromium の [公式ビルド手順](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/get_the_code.md) に従い、専用のソースツリーをタグ `156.0.8078.80` とその依存関係に同期します。[Linux のビルド要件](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/linux/build_instructions.md#system-requirements) は空き 100 GB 以上で、今回の検証環境の空き容量は約 25 GB です。
+
+以下は Linux での例です。環境変数 `PORTA` にこのリポジトリの絶対パスを指定し、Chromium の src で実行します。
+
+```sh
+git apply --check "$PORTA/tests/partitions/chromium.patch"
+git apply "$PORTA/tests/partitions/chromium.patch"
+gn gen out/Porta --args='is_debug=false symbol_level=0'
+autoninja -C out/Porta chrome
+python3 "$PORTA/tests/partitions/run.py" --isolated "$PWD/out/Porta/chrome"
+```
+
+Windows では chrome.exe、Mac では Chromium.app 内の実行ファイルを指定します。分離テストは指定された実行ファイルだけを使い、標準版に自動で切り替わることはありません。パッチに含まれる上流のソース断片には [Chromium のライセンス](LICENSE.chromium) が適用されます。
