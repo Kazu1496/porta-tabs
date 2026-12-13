@@ -1,8 +1,6 @@
 name: 1Password compatibility observations
 on:
   workflow_dispatch:
-  push:
-    branches: [research/onepassword-extension]
 permissions:
   contents: read
 jobs:
