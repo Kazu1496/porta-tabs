@@ -168,7 +168,7 @@ async function observe(root, dir, restart) {
         break;
       await sleep(150);
     }
-    const browser = await chromium.connectOverCDP(endpoint, { timeout: 10000 });
+    const browser = await chromium.connectOverCDP(endpoint, { timeout: 10000, noDefaults: true });
     const pages = () => browser.contexts().flatMap((c) => c.pages());
     const pick = (name) => pages().find((p) => p.url() === origin + '/' + name);
     for (let i = 0; i < 120 && !(pick('sidebar') && pick('a') && pick('b')); i++) await sleep(100);
@@ -177,10 +177,11 @@ async function observe(root, dir, restart) {
       b = pick('b');
     assert.ok(ui && a && b, 'Expected sidebar and two tabs');
     console.log('Engine', browser.version(), 'restart', restart);
-    const select = async (id, selected, other) => {
+    const select = async (id) => {
       await ui.locator('#' + id).click({ timeout: 5000 });
-      await selected.waitForFunction(() => !document.hidden, null, { timeout: 6000 });
-      await other.waitForFunction(() => document.hidden, null, { timeout: 6000 });
+      await ui.waitForFunction((expected) => document.body.dataset.drawn === expected, id, {
+        timeout: 6000,
+      });
     };
     const state = (p) =>
       p.evaluate(async () => [
@@ -191,36 +192,50 @@ async function observe(root, dir, restart) {
       await p.locator('#signin').click({ timeout: 5000 });
       await p.waitForFunction((v) => localStorage.getItem('sample') === v, id, { timeout: 5000 });
     };
-    await select('a', a, b);
+    await select('a');
     if (!restart) {
       assert.deepEqual(await state(a), ['', null]);
       await login(a, 'a');
     }
     assert.deepEqual(await state(a), ['a', 'a']);
-    await select('b', b, a);
+    await select('b');
     if (!restart) {
       assert.deepEqual(await state(b), ['', null]);
       await login(b, 'b');
     }
     assert.deepEqual(await state(b), ['b', 'b']);
-    await select('a', a, b);
+    await select('a');
     assert.deepEqual(await state(a), ['a', 'a']);
     console.log('PASS sidebar switching, HttpOnly cookie and localStorage isolation');
-    if (!restart) console.log('Virtual WebAuthn:', await virtualPasskey(a));
-    await sleep(1500);
-    const scope = (p) =>
-      p.evaluate(() => JSON.parse(document.documentElement.dataset.scope || 'null'));
-    const targets = await fetch(endpoint + '/json/list').then((r) => r.json());
-    console.log(
-      'EXTENSIONS',
-      JSON.stringify({
-        a: await scope(a),
-        b: await scope(b),
-        workers: targets.filter(
-          (t) => t.type === 'service_worker' && t.url.endsWith('/background/background.js'),
-        ).length,
-      }),
-    );
+    if (!restart) {
+      assert.equal(await virtualPasskey(a), true);
+      console.log('PASS virtual WebAuthn creation and assertion');
+    }
+    const scope = async (p) => {
+      await p.waitForFunction(() => document.documentElement.dataset.scope, null, {
+        timeout: 12000,
+        polling: 100,
+      });
+      return p.evaluate(() => JSON.parse(document.documentElement.dataset.scope));
+    };
+    const result = { a: await scope(a), b: await scope(b) };
+    // There are only two unpacked extensions in the temporary profile.
+    // The control worker is scope.js and the pinned 1Password worker is background/background.js.
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const targets = await fetch(endpoint + '/json/list').then((r) => r.json());
+      result.workers = targets.filter(
+        (t) =>
+          t.type === 'service_worker' &&
+          t.url.startsWith('chrome-extension://') &&
+          t.url.endsWith('/background/background.js'),
+      ).length;
+      if (result.workers >= 2) break;
+      await sleep(150);
+    }
+    console.log('EXTENSIONS', JSON.stringify(result));
+    assert.deepEqual(result.a, { previous: restart ? 'a' : 'empty', installed: true });
+    assert.deepEqual(result.b, { previous: restart ? 'b' : 'empty', installed: true });
+    assert.ok(result.workers >= 2, 'Missing 1Password service workers');
     await ui
       .locator('#finish')
       .click({ timeout: 5000, noWaitAfter: true })
@@ -239,7 +254,7 @@ async function observe(root, dir, restart) {
     console.error(
       stderr
         .split('\n')
-        .filter((l) => /FATAL|ERROR|Check failed/.test(l))
+        .filter((l) => /FATAL|ERROR|Check failed/.test(l) && !l.includes('dbus'))
         .slice(-8)
         .map((l) => l.slice(0, 200)),
     );
@@ -251,7 +266,7 @@ async function observe(root, dir, restart) {
   }
 }
 (async () => {
-  const root = fs.mkdtempSync(join(tmpdir(), 'porta-cef-'));
+  const root = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'porta-cef-')));
   try {
     site.listen(0, '127.0.0.1');
     await once(site, 'listening');

@@ -6,6 +6,7 @@
 
 #include "include/cef_command_line.h"
 #include "include/cef_request_context.h"
+#include "include/cef_request_context_handler.h"
 #include "include/views/cef_box_layout.h"
 #include "include/views/cef_fill_layout.h"
 #include "include/views/cef_panel_delegate.h"
@@ -38,7 +39,9 @@ class LabWindow : public CefWindowDelegate,
                   public CefLifeSpanHandler,
                   public CefRequestHandler {
  public:
-  explicit LabWindow(const std::string& base) : base_(base) {}
+  LabWindow(const std::string& base, CefRefPtr<CefRequestContext> ui,
+            CefRefPtr<CefRequestContext> work)
+      : base_(base), ui_(ui), work_(work) {}
   CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
@@ -53,21 +56,14 @@ class LabWindow : public CefWindowDelegate,
     CefBoxLayoutSettings row;
     row.horizontal = true;
     auto layout = window->SetToBoxLayout(row);
-    auto command = CefCommandLine::GetGlobalCommandLine();
-    CefRequestContextSettings isolated;
-    CefString(&isolated.cache_path) =
-        command->GetSwitchValue("porta-root").ToString() + "/Work";
     auto first = CefRequestContext::GetGlobalContext();
-    auto second = CefRequestContext::CreateContext(isolated, nullptr);
-    // The sidebar is not part of either site's profile.
-    auto ui = CefRequestContext::CreateContext(CefRequestContextSettings(), nullptr);
-    window->AddChildView(Page(kSidebar, "sidebar", ui));
+    window->AddChildView(Page(kSidebar, "sidebar", ui_));
     auto stack = CefPanel::CreatePanel(nullptr);
     stack->SetToFillLayout();
     window->AddChildView(stack);
     layout->SetFlexForView(stack, 1);
     stack->AddChildView(Page(kFirst, "a", first));
-    stack->AddChildView(Page(kSecond, "b", second));
+    stack->AddChildView(Page(kSecond, "b", work_));
     Select(window, kFirst);
     window->Show();
   }
@@ -79,9 +75,19 @@ class LabWindow : public CefWindowDelegate,
       return;
     auto window = view->GetWindow();
     if (!window) return;
-    if (title == "select-a") Select(window, kFirst);
-    if (title == "select-b") Select(window, kSecond);
-    if (title == "finish") window->Close();
+    if (title == "finish") {
+      window->Close();
+      return;
+    }
+    if (title != "select-a" && title != "select-b") return;
+    Select(window, title == "select-a" ? kFirst : kSecond);
+    // Observe native visibility; DevTools can keep a hidden page active.
+    const bool a = window->GetViewForID(kFirst)->IsDrawn();
+    const bool b = window->GetViewForID(kSecond)->IsDrawn();
+    browser->GetMainFrame()->ExecuteJavaScript(
+        a == b ? "document.body.dataset.drawn='invalid'" :
+        a ? "document.body.dataset.drawn='a'" : "document.body.dataset.drawn='b'",
+        base_ + "sidebar", 1);
   }
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
                       CefRefPtr<CefRequest> request, bool, bool) override {
@@ -115,8 +121,40 @@ class LabWindow : public CefWindowDelegate,
     window->Layout();
   }
   const std::string base_;
+  CefRefPtr<CefRequestContext> ui_, work_;
   int live_ = 0;
   IMPLEMENT_REFCOUNTING(LabWindow);
+};
+// Creating a new persistent profile is asynchronous. Views must only be
+// attached after their backing profiles have finished initializing.
+class Profiles : public CefRequestContextHandler {
+ public:
+  explicit Profiles(const std::string& base) : base_(base) {}
+  void Start() {
+    const auto root = CefCommandLine::GetGlobalCommandLine()->GetSwitchValue("porta-root").ToString();
+#if defined(OS_WIN)
+    const auto prefix = root + "\\";
+#else
+    const auto prefix = root + "/";
+#endif
+    CefRequestContextSettings settings;
+    CefString(&settings.cache_path) = prefix + "Sidebar";
+    ui_ = CefRequestContext::CreateContext(settings, this);
+    CefString(&settings.cache_path) = prefix + "Work";
+    work_ = CefRequestContext::CreateContext(settings, this);
+  }
+  void OnRequestContextInitialized(CefRefPtr<CefRequestContext>) override {
+    if (++count_ == 2) {
+      CefWindow::CreateTopLevelWindow(new LabWindow(base_, ui_, work_));
+      ui_ = nullptr;
+      work_ = nullptr;
+    }
+  }
+ private:
+  const std::string base_;
+  int count_ = 0;
+  CefRefPtr<CefRequestContext> ui_, work_;
+  IMPLEMENT_REFCOUNTING(Profiles);
 };
 }  // namespace
 
@@ -128,6 +166,7 @@ void SimpleApp::OnContextInitialized() {
     CefQuitMessageLoop();
     return;
   }
-  CefWindow::CreateTopLevelWindow(new LabWindow("http://localhost:" + port + "/"));
+  CefRefPtr<Profiles> profiles = new Profiles("http://localhost:" + port + "/");
+  profiles->Start();
 }
 CefRefPtr<CefClient> SimpleApp::GetDefaultClient() { return nullptr; }
