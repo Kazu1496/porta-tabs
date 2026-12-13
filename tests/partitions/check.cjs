@@ -60,7 +60,7 @@ function extension(root) {
       manifest_version: 3,
       permissions: ['storage', 'tabs', 'management'],
       background: { service_worker: 'probe.js' },
-      content_scripts: [{ matches: ['http://localhost/*'], js: ['marker.js'] }],
+      content_scripts: [{ matches: ['http://localhost/*'], js: ['marker.js'], run_at: 'document_end' }],
     }),
   );
   fs.copyFileSync(join(__dirname, 'probe.js'), join(dir, 'probe.js'));
@@ -204,9 +204,22 @@ async function run(root, control, restart) {
     const tabs = pages();
     assert.ok(tabs.every(Boolean), 'Expected three startup tabs');
     const [a, b, plain] = tabs;
+    const expected = isolated ? ['a', 'b', null] : ['b', 'b', 'b'];
     const info = [];
-    for (const tab of tabs) {
+    for (const [i, tab] of tabs.entries()) {
       await tab.bringToFront();
+      await tab.waitForLoadState('domcontentloaded', { timeout: 10000 });
+      // Read the first document before any retry. A storage mismatch must
+      // fail immediately even if the content script hasn't attached yet.
+      await verify(tab, 'startup ' + labels[i], restart ? expected[i] : null);
+      try {
+        await tab.waitForSelector('body[data-ready]', { state: 'attached', timeout: 4000 });
+      } catch (error) {
+        if (error.name !== 'TimeoutError') throw error;
+        console.log('Control not attached on startup, reloading once:', labels[i]);
+        await tab.reload({ waitUntil: 'domcontentloaded', timeout: 10000 });
+        assert.equal(tab.url(), origin + '/' + labels[i]);
+      }
       info.push(await inspect(tab, tab === a && !restart ? 'write' : 'read'));
     }
     const ids = info.map((t) => t.id).sort((a, b) => a - b);
@@ -239,7 +252,6 @@ async function run(root, control, restart) {
       await verify(plain, 'default after A', isolated ? null : 'a');
       await b.evaluate(() => window.saveMarker('b'));
     }
-    const expected = isolated ? ['a', 'b', null] : ['b', 'b', 'b'];
     for (const [i, tab] of tabs.entries()) await verify(tab, labels[i], expected[i]);
     // A user can navigate both tabs to the exact same URL. A destination
     // must never switch the calling tab to the partition of its peer.
