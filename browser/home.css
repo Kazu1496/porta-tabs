@@ -91,7 +91,7 @@ dialog button { padding: 10px 14px }
 .shell dialog { padding: 15px }
 .shell dialog button { padding: 9px 11px; font-size: 13px }
 
-.shell .sessionHeading {
+.panel .sessionHeading {
   display: flex; align-items: center; justify-content: space-between;
   min-height: 32px; padding-left: 10px; font-size: 12px; color: #e3e4fb;
 }
@@ -105,7 +105,7 @@ dialog button { padding: 10px 14px }
 .compact .sessionHeading { justify-content: center; padding: 0 }
 .compact .sessionHeading strong { display: none }
 .compact .sessionHeading:not(:has(button)) { min-height: 1px }
-.shell .sessionHeading strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.panel .sessionHeading strong { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .shell .moveSession {
   width: 25px; height: 28px; padding: 0; margin-right: 5px; cursor: pointer;
   color-scheme: dark; background: #373953; color: #d5d3ff; border: none; border-radius: 6px;

@@ -64,12 +64,18 @@
   let sequence = 0;
   let ids = {}, tabs = [], links = [];
   const folded = new Set();
+  function setSelection(slot) {
+    active = slot;
+    $('#home').disabled = !slot;
+    $('#newSite').disabled = !slot;
+  }
   async function select(slot, url) {
     if (panel) {
+      if (!slot) return explain('保存したサイト', '起動時の確認後に個人用か仕事用のタブを選んでください。');
       const id = ids[slot];
-      if (id && tabs.some(t => t.id === id)) {
+      if (id && tabs.some(t => t.id === id && (!url || t.active))) {
         try {
-          await chrome.tabs.update(id, url ? {active:true, url} : {active:true});
+          await chrome.tabs.update(id, url ? {url} : {active:true});
           return;
         } catch {}
       }
@@ -92,6 +98,7 @@
   function sessionHeading(session) {
     const heading = element('div', 'sessionHeading');
     heading.append(element('strong', '', session.label));
+    if (!shell) return heading;
     if (!compact && session.known) {
       const move = element('select', 'moveSession');
       move.title = session.label + 'のセクションを移動';
@@ -130,7 +137,7 @@
     const items = rows.flatMap(row => row.tabs ? row.tabs.map(tab => ({
       session:row, slot:row.slot, tabId:tab.id, label:tab.title || 'タブ', page:tab.url, active:tab.active,
       click:() => tabs.includes(tab) && chrome.tabs.update(tab.id, {active:true}),
-      remove:() => tabs.includes(tab) && chrome.tabs.remove(tab.id),
+      remove:shell ? () => tabs.includes(tab) && chrome.tabs.remove(tab.id) : undefined,
     })) : [row]);
     const matches = items.filter(row =>
       [title, row.session?.label, row.label, row.url, row.page].join(' ').toLowerCase().includes(q));
@@ -242,30 +249,27 @@
       const current = await chrome.tabs.query({windowId:id});
       if (revision !== ticket) return;
       tabs = current;
+      const selected = tabs.find(t => t.active);
       ids = {a:state[id + ':a'], b:state[id + ':b']};
       const sessionBuild = current.some(t => t.sessionId?.startsWith('porta:'));
-      if (shell && (sessions || sessionBuild)) {
+      if (sessions || sessionBuild) {
         sessions = PortaSessions.group(current, id, state);
         ids = {};
-        for (const row of sessions) {
-          if (row.slot && state[id + ':' + row.slot]) {
-            ids[row.slot] = (row.tabs.find(t => t.active) || row.tabs[0]).id;
-          }
+        const slot = sessions.find(row => row.tabs.includes(selected))?.slot;
+        if (slot && state[id + ':' + slot]) ids[slot] = selected.id;
+        const plus = $('#plus');
+        plus.lastChild.textContent = '新しいセッション';
+        if (shell) {
+          plus.title = '新しい一時セッションを作成';
+          plus.setAttribute('aria-label', plus.title);
+        } else {
+          plus.onclick = () => explain('新しいセッション',
+            '別のログイン状態で開くには、常設サイドバーの「新しいセッション」を押してください。' +
+            'Ctrl+T は選択中のセッションでログイン状態を共有します。通常タブでは新しい一時セッションを開きます。');
         }
-        const plus = $('#plus');
-        plus.lastChild.textContent = '新しいセッション';
-        plus.title = '新しい一時セッションを作成';
-        plus.setAttribute('aria-label', plus.title);
-      } else if (!shell && sessionBuild) {
-        const plus = $('#plus');
-        plus.lastChild.textContent = '新しいセッション';
-        plus.onclick = () => explain('新しいセッション',
-          '別のログイン状態で開くには、常設サイドバーの「新しいセッション」を押してください。' +
-          'Ctrl+T は選択中のセッションでログイン状態を共有します。通常タブでは新しい一時セッションを開きます。');
       }
       $('#plus').disabled = false;
-      active = Object.keys(ids).find(slot => tabs.some(t => t.active && t.id === ids[slot]));
-      $('#newSite').disabled = !active;
+      setSelection(selected?.id && Object.keys(ids).find(slot => ids[slot] === selected.id));
     }
     if (revision !== ticket) return;
     links = saved;
@@ -290,7 +294,6 @@
       folded.clear();
       draw();
       if (panel && active) select(active, config.origin + '/' + active);
-      else if (panel) select('a');
       else if (!panel) select(from);
     };
     $('#newSite').onclick = add;
@@ -312,7 +315,9 @@
       'このプロファイルの 1Password 公式拡張を一度設定すると、保存タブで共通に使えます。Chromium の拡張機能メニューから 1Password を開いてください。');
     $('#updates').onclick = () => explain('アップデート', 'Chromium 156.0.8078.80 開発版\nこの版の更新には新しいソースと差分ビルドが必要です。');
     $('#plus').onclick = () => explain('新しい独立タブ', root.dataset.temporary === 'yes'
-      ? 'Ctrl + T または上部の ＋ で一時タブを開けます。閉じるとログイン状態は復元できません。'
+      ? 'セッション対応版の Ctrl+T は選択中のセッションでログイン状態を共有します。' +
+        '別のログイン状態で開くには、常設サイドバーの「新しいセッション」を押してください。' +
+        (panel ? '旧版の Ctrl + T は一時タブを開きます。' : '')
       : 'このビルドでは起動時の2枚だけが独立しています。新しい独立タブには、追加パッチを含む差分ビルドが必要です。');
     if (shell) {
       $('#collapse').onclick = () => setCompact(!compact);
@@ -340,7 +345,12 @@
       chrome.storage.onChanged.addListener(refresh);
       if (panel) {
         $('#plus').disabled = true;
-        chrome.tabs.onDetached.addListener(tabId => {
+        setSelection();
+        function selectionChanged() {
+          setSelection();
+          return refresh();
+        }
+        function forgetTab(tabId) {
           if (tabs.some(tab => tab.id === tabId)) {
             tabs = tabs.filter(tab => tab.id !== tabId);
             if (sessions) {
@@ -349,10 +359,14 @@
             }
             draw();
           }
-          refresh();
-        });
-        for (const event of ['onActivated','onUpdated','onCreated','onRemoved','onAttached','onMoved','onReplaced'])
-          chrome.tabs[event].addListener(refresh);
+          return selectionChanged();
+        }
+        chrome.tabs.onDetached.addListener(forgetTab);
+        chrome.tabs.onRemoved.addListener(forgetTab);
+        chrome.tabs.onReplaced.addListener((added, removed) => forgetTab(removed));
+        for (const event of ['onActivated','onCreated','onAttached'])
+          chrome.tabs[event].addListener(selectionChanged);
+        for (const event of ['onUpdated','onMoved']) chrome.tabs[event].addListener(refresh);
       } else {
         $('#pin').hidden = false;
         // Opening a native panel needs a user gesture. Request it before the

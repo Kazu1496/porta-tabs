@@ -73,6 +73,9 @@ async function start() {
   lock();
 }
 
+let navigationRevision = 0;
+document.addEventListener('visibilitychange', () => { navigationRevision++; });
+
 async function openSite(value) {
   if (field.disabled) return;
   let url;
@@ -82,8 +85,12 @@ async function openSite(value) {
     errorLine.textContent = error.message;
     return;
   }
+  const revision = ++navigationRevision;
   try {
-    if (await check() === 'ready') return location.assign(url);
+    if (await check() === 'ready') {
+      if (revision === navigationRevision && !document.hidden) location.assign(url);
+      return;
+    }
   } catch {}
   lock();
 }

@@ -4,11 +4,16 @@ importScripts('config.js');
 const slots = ['a', 'b'];
 const key = (windowId, slot) => windowId + ':' + slot;
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+const pendingSwitch = new Map();
+chrome.tabs.onActivated.addListener(({windowId}) => pendingSwitch.delete(windowId));
+chrome.tabs.onDetached.addListener((id, {oldWindowId}) => pendingSwitch.delete(oldWindowId));
+chrome.tabs.onRemoved.addListener((id, {windowId}) => pendingSwitch.delete(windowId));
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const tab = sender.tab;
   if (!tab || sender.frameId !== 0 || !slots.includes(message.from) ||
       sender.url !== config.origin + '/' + message.from) return;
   const myKey = key(tab.windowId, message.from);
+  if (message.action === 'select') pendingSwitch.set(tab.windowId, message);
   async function receive() {
     if (message.action === 'panel') {
       await chrome.sidePanel.open({windowId: tab.windowId});
@@ -26,13 +31,18 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (state[myKey] !== tab.id || !slots.includes(message.slot)) return false;
     if (message.action === 'select') {
       const target = state[key(tab.windowId, message.slot)];
-      if (!target || (await chrome.tabs.get(target)).windowId !== tab.windowId) return false;
+      if (!target) return false;
+      const tabs = await chrome.tabs.query({windowId:tab.windowId});
+      if (pendingSwitch.get(tab.windowId) !== message ||
+          !tabs.some(t => t.active && t.id === tab.id) || !tabs.some(t => t.id === target)) return false;
       await chrome.tabs.update(target, {active: true});
       return true;
     }
     return false;
   }
-  receive().then(respond, () => respond(false));
+  receive().then(respond, () => respond(false)).finally(() => {
+    if (pendingSwitch.get(tab.windowId) === message) pendingSwitch.delete(tab.windowId);
+  });
   return true;
 });
 
