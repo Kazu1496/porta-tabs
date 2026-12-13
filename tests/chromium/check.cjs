@@ -11,6 +11,7 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { chromium } = require('playwright-core');
 
 const [binary, unpacked] = process.argv.slice(2);
+const compare = process.argv.includes('--compare');
 const files = {
   '/sidebar': [join(__dirname, 'sidebar.html'), 'text/html'],
   '/style.css': [join(__dirname, '../../app/style.css'), 'text/css'],
@@ -87,7 +88,7 @@ function control(root) {
       name: 'Porta extension scope',
       version: '1.0',
       manifest_version: 3,
-      permissions: ['storage', 'management', ...(testNative ? ['nativeMessaging'] : [])],
+      permissions: ['storage', 'management', 'tabs', ...(testNative ? ['nativeMessaging'] : [])],
       content_scripts: [{ matches: ['http://localhost/*'], js: ['marker.js'] }],
       background: { service_worker: 'scope.js' },
     }),
@@ -102,7 +103,14 @@ function control(root) {
      const installed=(await chrome.management.getAll()).some(x=>x.enabled && x.version==='8.12.48.25' && x.name.includes('1Password'));
      const native = ${testNative} ?
        (await chrome.runtime.sendNativeMessage('org.porta.lab',{tab:id})).received : null;
-     reply({previous, installed, native});
+     const tab = sender.tab.id;
+     const api = {
+       byId: (await chrome.tabs.get(tab)).id === tab,
+       listed: (await chrome.tabs.query({})).some(t => t.id === tab),
+       windows: (await chrome.windows.getAll()).length,
+       current: await chrome.windows.getCurrent().then(() => true, () => false)
+     };
+     reply({previous, installed, native, api});
    })().catch(()=>reply({error:true}));
    return true;
  });`,
@@ -170,6 +178,7 @@ async function observe(root, dir, restart) {
   const port = await freePort();
   const origin = 'http://localhost:' + site.address().port;
   const args = [
+    ...(compare ? ['--porta-compare'] : []),
     '--porta-root=' + profile,
     '--porta-port=' + site.address().port,
     '--remote-debugging-port=' + port,
@@ -264,6 +273,11 @@ async function observe(root, dir, restart) {
       await sleep(150);
     }
     console.log('EXTENSIONS', JSON.stringify(result));
+    // Report the API differences independently of the storage checks.
+    for (const item of [result.a, result.b]) {
+      assert.equal(item.api?.byId, true);
+      delete item.api;
+    }
     assert.deepEqual(result.a, {
       previous: restart ? 'a' : 'empty',
       installed: true,

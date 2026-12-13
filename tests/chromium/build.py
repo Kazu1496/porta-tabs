@@ -5,6 +5,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -33,8 +34,14 @@ def build(root):
         if hashlib.file_digest(src, "sha256").hexdigest() != digest:
             raise RuntimeError("Unexpected CEF archive")
     source = root / "cef"
-    source.mkdir()
-    run("tar", "-xf", archive, "-C", source, "--strip-components=1")
+    if sys.platform == "win32":
+        # The Windows runner's tar stalls on this XZ archive.
+        with tarfile.open(archive, "r:xz") as package:
+            package.extractall(root, filter="data")
+        (root / f"{CEF}_{target}").rename(source)
+    else:
+        source.mkdir()
+        run("tar", "-xf", archive, "-C", source, "--strip-components=1")
     # Retain the upstream platform entry points, app bundle and sandbox setup.
     sample = source / "tests/cefsimple"
     shutil.copyfile(HERE / "porta.cc", sample / "simple_app.cc")
@@ -73,3 +80,5 @@ if __name__ == "__main__":
         from run import unpack
         unpack(root)
         run("node", HERE / "check.cjs", binary, root / "unpacked")
+        if "--compare" in sys.argv:
+            run("node", HERE / "check.cjs", binary, root / "unpacked", "--compare")

@@ -21,15 +21,16 @@ constexpr int kSecond = 102;
 
 class ViewStyle : public CefBrowserViewDelegate {
  public:
-  explicit ViewStyle(int width) : width_(width) {}
+  ViewStyle(int width, bool chrome) : width_(width), chrome_(chrome) {}
   cef_runtime_style_t GetBrowserRuntimeStyle() override {
-    return CEF_RUNTIME_STYLE_ALLOY;
+    return chrome_ ? CEF_RUNTIME_STYLE_CHROME : CEF_RUNTIME_STYLE_ALLOY;
   }
   CefSize GetPreferredSize(CefRefPtr<CefView>) override {
     return CefSize(width_, 680);
   }
  private:
   const int width_;
+  const bool chrome_;
   IMPLEMENT_REFCOUNTING(ViewStyle);
 };
 
@@ -46,7 +47,7 @@ class LabWindow : public CefWindowDelegate,
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
   CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
   cef_runtime_style_t GetWindowRuntimeStyle() override {
-    return CEF_RUNTIME_STYLE_ALLOY;
+    return compare_ ? CEF_RUNTIME_STYLE_CHROME : CEF_RUNTIME_STYLE_ALLOY;
   }
   CefSize GetPreferredSize(CefRefPtr<CefView>) override {
     return CefSize(1080, 680);
@@ -57,12 +58,14 @@ class LabWindow : public CefWindowDelegate,
     row.horizontal = true;
     auto layout = window->SetToBoxLayout(row);
     auto first = CefRequestContext::GetGlobalContext();
-    window->AddChildView(Page(kSidebar, "sidebar", ui_));
     auto stack = CefPanel::CreatePanel(nullptr);
     stack->SetToFillLayout();
     window->AddChildView(stack);
     layout->SetFlexForView(stack, 1);
+    // In the optional comparison, the only Chrome view must be attached
+    // before the window inherits a theme profile from an Alloy view.
     stack->AddChildView(Page(kFirst, "a", first));
+    window->AddChildViewAt(Page(kSidebar, "sidebar", ui_), 0);
     stack->AddChildView(Page(kSecond, "b", work_));
     Select(window, kFirst);
     window->Show();
@@ -109,7 +112,7 @@ class LabWindow : public CefWindowDelegate,
                                 CefRefPtr<CefRequestContext> context) {
     auto page = CefBrowserView::CreateBrowserView(
         this, base_ + path, CefBrowserSettings(), nullptr, context,
-        new ViewStyle(id == kSidebar ? 224 : 856));
+        new ViewStyle(id == kSidebar ? 224 : 856, compare_ && id == kFirst));
     page->SetID(id);
     return page;
   }
@@ -122,6 +125,8 @@ class LabWindow : public CefWindowDelegate,
   }
   const std::string base_;
   CefRefPtr<CefRequestContext> ui_, work_;
+  const bool compare_ =
+      CefCommandLine::GetGlobalCommandLine()->HasSwitch("porta-compare");
   int live_ = 0;
   IMPLEMENT_REFCOUNTING(LabWindow);
 };
