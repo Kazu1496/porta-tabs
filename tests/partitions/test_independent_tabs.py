@@ -206,6 +206,15 @@ class IndependentTabsPatchTest(OfflineCase):
                     expected.insert(0, call(self.root, probes.HERE / "porta-frame-upgrade.patch"))
                 self.assertEqual(apply.call_args_list, expected)
 
+    def test_preview_session_frames_stop_before_touching_sources(self):
+        for digest in builder.PREVIEW_SESSION_FRAMES:
+            with self.subTest(digest=digest), patch.object(builder, "source_hash", return_value=digest), \
+                    patch.object(builder, "apply_patch") as apply:
+                with self.assertRaisesRegex(RuntimeError, "旧試作版の session-tabs.patch"):
+                    builder.apply_patches(self.root)
+                apply.assert_not_called()
+                self.execute_command.assert_not_called()
+
     def test_source_integrity_failure_stops_before_patch(self):
         with patch.object(probes, "download", side_effect=RuntimeError("checksum mismatch")), \
                 patch("subprocess.run") as execute:

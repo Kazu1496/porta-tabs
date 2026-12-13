@@ -15,10 +15,9 @@ diff --git a/chrome/browser/extensions/extension_tab_util.cc b/chrome/browser/ex
 +#include "content/public/browser/storage_partition.h"
  #include "content/public/browser/web_contents.h"
  #include "extensions/browser/extension_function.h"
-@@ -365,4 +368,16 @@
+@@ -365,4 +368,15 @@
    api::tabs::Tab tab_object;
    tab_object.id = GetTabIdForExtensions(*contents);
-+  // Only the opted-in shell extension needs live session membership.
 +  const auto* command = base::CommandLine::ForCurrentProcess();
 +  if (extension && command->HasSwitch("porta-independent-tabs") &&
 +      command->HasSwitch("porta-lab-port") &&
@@ -184,7 +183,13 @@ diff --git a/chrome/browser/ui/navigator/browser_navigator_params.h b/chrome/bro
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -501,13 +501,12 @@
+@@ -44,4 +44,5 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/stringprintf.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -501,13 +502,15 @@
      const auto& config = contents->GetPrimaryMainFrame()
                               ->GetStoragePartition()->GetConfig();
 -    if (config.partition_domain() == "portalab") {
@@ -203,10 +208,13 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
 +    if (id == "porta:work") {
 +      return u"仕事用";
 +    }
-+    return id.starts_with("porta:temporary:") ? u"一時セッション" : u"通常";
++    if (id.starts_with("porta:temporary:")) {
++      return u"一時セッション · " + base::ASCIIToUTF16(id.substr(id.size() - 6));
++    }
++    return u"通常";
    }
 
-@@ -589,4 +588,16 @@
+@@ -589,4 +592,16 @@
        compact_ = url.ref() == "rail";
        SetReady(true);
 +    } else if (ready_ && url.ref().starts_with("child-")) {

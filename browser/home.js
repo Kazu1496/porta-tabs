@@ -67,7 +67,7 @@ async function start() {
         statusLine.dataset.ready = '';
         // Signal readiness to the native panel only after both cookie checks.
         document.title = root.dataset.title;
-        statusLine.textContent = 'このタブの Cookie はほかの保存タブと共有されません。';
+        statusLine.textContent = '個人用と仕事用の Cookie の分離を確認しました。同じセッションのタブはログイン状態を共有します。';
         return;
       }
       if (state !== 'wait') break;

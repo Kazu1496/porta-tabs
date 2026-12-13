@@ -18,6 +18,13 @@ test('same site tabs follow session membership, including inactive tabs', () => 
   assert.ok(rows.every(row => row.known));
 });
 
+test('temporary session labels identify siblings on the same site', () => {
+  const other = 'porta:temporary:01234567-89ab-4cde-8012-345678abcdef';
+  const rows = group([tab(1, temporary), tab(2, other), tab(3, temporary)], 1);
+  assert.deepEqual(ids(rows), [[1,3], [2]]);
+  assert.deepEqual(rows.map(row => row.label), ['一時セッション · 9abcde', '一時セッション · abcdef']);
+});
+
 test('unverified and ordinary tabs never offer shared tab creation', () => {
   const rows = group([undefined, 'personal', 'porta:other', 'porta:other', 'porta:temporary:',
     'porta:temporary:123', 'porta:private'].map((s,i) => tab(i + 1, s)), 1);

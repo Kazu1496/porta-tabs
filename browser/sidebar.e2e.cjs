@@ -194,6 +194,7 @@ async function run() {
       await page.goto(origin + '/' + slot);
       await page.locator('html[data-strip="extension"] #pin').waitFor();
       await page.locator('#status[data-ready]').waitFor();
+      assert.match(await page.locator('#status').textContent(), /個人用と仕事用.*分離.*同じセッション.*共有/);
     }
     await a.bringToFront();
     if (process.env.PORTA_HOME_SCREENSHOT) await a.screenshot({path:process.env.PORTA_HOME_SCREENSHOT});
@@ -213,6 +214,9 @@ async function run() {
     const panel = await context.newPage();
     await panel.goto('chrome-extension://' + extension + '/panel.html');
     await panel.locator('.siteTitle', {hasText:'資料'}).waitFor();
+    await panel.locator('#plus').click();
+    assert.match(await panel.locator('#message').textContent(), /Ctrl .*一時タブ/);
+    await panel.locator('#info .primary').click();
     await panel.locator('.site[data-slot="a"] button').click();
     await a.waitForFunction(() => document.visibilityState === 'visible');
     assert.equal(b.url(), origin + '/home.css');
@@ -285,17 +289,32 @@ async function run() {
     assert.deepEqual(attempts, {requests:1, disabled:true});
     await setup.getByRole('alert').waitFor();
     assert.ok(await store.isEnabled());
-    const previous = await panel.evaluate(async () => (await chrome.tabs.query({})).map(tab => tab.id));
+    // Record the first HTTPS request before the offline error page can clear it.
+    await panel.evaluate(() => {
+      const opened = new Map();
+      const created = tab => opened.set(tab.id, {id:tab.id, windowId:tab.windowId,
+        url:tab.pendingUrl || tab.url});
+      const updated = (id, change, tab) => {
+        const record = opened.get(id);
+        if (record && !record.url?.startsWith('https:')) record.url = tab.pendingUrl || change.url || tab.url;
+      };
+      chrome.tabs.onCreated.addListener(created);
+      chrome.tabs.onUpdated.addListener(updated);
+      window.storeTabs = () => [...opened.values()];
+      window.stopTracking = () => {
+        chrome.tabs.onCreated.removeListener(created);
+        chrome.tabs.onUpdated.removeListener(updated);
+      };
+    });
     await store.click();
-    // The offline error page can clear the requested URL before a second tabs query.
-    const requested = await panel.waitForFunction(async ids => {
-      const tabs = (await chrome.tabs.query({})).filter(tab => !ids.includes(tab.id));
-      return tabs.some(tab => (tab.pendingUrl || tab.url)?.startsWith('https:')) && tabs;
-    }, previous);
-    const added = await requested.jsonValue();
+    await panel.waitForFunction(() => window.storeTabs().some(tab => tab.url?.startsWith('https:')));
+    const added = await panel.evaluate(() => {
+      window.stopTracking();
+      return window.storeTabs();
+    });
     assert.equal(added.length, 1);
     assert.equal(added[0].windowId, windowId);
-    assert.equal(added[0].pendingUrl || added[0].url,
+    assert.equal(added[0].url,
       'https://chromewebstore.google.com/detail/aeblfdkhhhdcdjpifhhbdiojplfjncoa');
     assert.equal(a.url(), origin + '/a');
     assert.equal(b.url(), origin + '/home.css');
@@ -324,7 +343,11 @@ async function run() {
         sessionId:tab.id === work ? 'porta:work' : tab.id === personal || tab.url?.endsWith('/home.js')
           ? 'porta:personal' : 'porta:other'}));
     }, {personal,work});
-    await panel.reload();
+    await panel.goto('chrome-extension://' + extension + '/panel.html');
+    await panel.getByRole('button', {name:'新しいセッション'}).click();
+    assert.match(await panel.locator('#message').textContent(), /常設サイドバー.*新しいセッション.*Ctrl\+T.*選択中.*共有/);
+    await panel.goto('chrome-extension://' + extension + '/panel.html?window=' + windowId);
+    await panel.waitForURL(/#wide$/);
     const child = await context.newPage();
     await child.goto(origin + '/home.js');
     await showPanel();

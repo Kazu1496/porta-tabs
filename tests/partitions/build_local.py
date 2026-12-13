@@ -149,7 +149,11 @@ def apply_shell(src):
 
 # The session patch overlaps two earlier patches. Accept only the exact
 # completed files on repeat builds, and preserve an installed newer frame.
-SESSION_FRAME = "a931d9760ce4510ff263904f05cbd3b4b8a68619a0caf8430b45262b16c2c7eb"
+SESSION_FRAME = "674e6679578330d3ee89490f5d0beea7fc4c34c7425a0d60cf54828558943fb7"
+PREVIEW_SESSION_FRAMES = {
+    "f4772e9fb8d38069e9b84f44e2654930e9d4f856d1fa3439202c598a894b0909",
+    "a931d9760ce4510ff263904f05cbd3b4b8a68619a0caf8430b45262b16c2c7eb",
+}
 SESSION_STRIP = "c8413cc6980dba7995b5bcd2416d4cbd62cd2a8ce0197704a2abd81e66da1c10"
 
 
@@ -158,10 +162,12 @@ def source_hash(path):
 
 
 def apply_patches(src):
+    frame = source_hash(src / FRAME)
+    if frame in PREVIEW_SESSION_FRAMES:
+        raise RuntimeError("旧試作版の session-tabs.patch が残っています。旧版のパッチを取り消してから再実行してください。")
     apply_patch(src, HERE / "chromium.patch")
     if source_hash(src / "chrome/browser/ui/browser_tabstrip.cc") != SESSION_STRIP:
         apply_patch(src, HERE / "independent-tabs.patch")
-    frame = source_hash(src / FRAME)
     if frame == SESSION_FRAME:
         run(src, "git", "apply", "--reverse", "--check", "--exclude=" + FRAME.as_posix(),
             HERE / "porta-shell.patch")
