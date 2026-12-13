@@ -53,7 +53,7 @@ python tests/partitions/run.py --stock
 
 最初に公式拡張を読み込まずに保存領域・ポップアップ・検証用拡張・仮想パスキー・再起動を検査します。次に Web Store の配布物を検証し、別の一時プロファイルで公式拡張を含めた同じ検査とワーカーの起動確認を行います。配布物の変更や取得失敗は全体の失敗として扱います。`--stock` または `--isolated 実行ファイル` に `--core-only` を追加すると最初の段階だけ再実行できます。
 
-GitHub Actions の **Chromium source patch and stock control** は上記を手動実行します。ソース 4 ファイルへのパッチ適用と標準版での比較が対象です。製品の必須 CI からは独立しています。
+GitHub Actions の **Chromium source patch and stock control** は上記を手動実行します。固定版ソースへのパッチ適用と標準版での比較が対象です。製品の必須 CI からは独立しています。
 
 ### 変更版の検証
 
@@ -70,13 +70,15 @@ git apply --check "$PORTA/tests/partitions/independent-tabs.patch"
 git apply "$PORTA/tests/partitions/independent-tabs.patch"
 git apply --check "$PORTA/tests/partitions/porta-shell.patch"
 git apply "$PORTA/tests/partitions/porta-shell.patch"
+git apply --check "$PORTA/tests/partitions/session-tabs.patch"
+git apply "$PORTA/tests/partitions/session-tabs.patch"
 gn gen out/Porta --args='is_debug=false symbol_level=0'
 autoninja -C out/Porta chrome
-xvfb-run -a python3 -B "$PORTA/browser/frame_test.py" "$PWD/out/Porta/chrome"
+xvfb-run -a env PORTA_LIVE_TABS=1 python3 -B "$PORTA/browser/frame_test.py" "$PWD/out/Porta/chrome"
 xvfb-run -a env PORTA_LIVE_TABS=1 python3 "$PORTA/tests/partitions/run.py" --isolated "$PWD/out/Porta/chrome"
 ```
 
-Xvfb を使わない場合は先頭の `xvfb-run -a env PORTA_LIVE_TABS=1` を外します。その場合、Ctrl+T で追加するタブの試験は省略されます。Windows では chrome.exe、Mac では Chromium.app 内の実行ファイルを指定します。分離テストは指定された実行ファイルだけを使い、標準版に自動で切り替わることはありません。パッチに含まれる上流のソース断片には [Chromium のライセンス](LICENSE.chromium) が適用されます。
+[常設版のセッション](WSL.md#同じセッションでタブを追加する)の検査には Xvfb が必要です。Xvfb を使わない場合は `frame_test.py` を省き、`run.py` の先頭の `xvfb-run -a env PORTA_LIVE_TABS=1` を外します。その場合、Ctrl+T で追加するタブの試験は省略されます。Windows では chrome.exe、Mac では Chromium.app 内の実行ファイルを指定します。分離テストは指定された実行ファイルだけを使い、標準版に自動で切り替わることはありません。パッチに含まれる上流のソース断片には [Chromium のライセンス](LICENSE.chromium) が適用されます。
 
 ### GitHub Actions でビルドする場合
 
