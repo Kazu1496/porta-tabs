@@ -1,0 +1,25 @@
+name: Chromium build capacity
+on:
+  workflow_dispatch:
+  push:
+    branches: [research/browser-build]
+permissions:
+  contents: read
+jobs:
+  capacity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Inspect storage and CPU
+        run: |
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP" /mnt
+          lsblk -d -o NAME,SIZE,TYPE
+          nproc
+          free -h
+          python3 - <<'PY'
+          import shutil
+          free = shutil.disk_usage(".").free
+          print(f"Free space {free / 10**9:.1f} GB")
+          if free < 100_000_000_000:
+              print("::warning::Insufficient space for a full Chromium checkout and build")
+          PY
