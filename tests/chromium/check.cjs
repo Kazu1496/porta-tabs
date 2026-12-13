@@ -135,44 +135,7 @@ async function freePort() {
   await new Promise((resolve) => s.close(resolve));
   return port;
 }
-async function virtualPasskey(page) {
-  const debug = await page.context().newCDPSession(page);
-  try {
-    await debug.send('WebAuthn.enable');
-    await debug.send('WebAuthn.addVirtualAuthenticator', {
-      options: {
-        protocol: 'ctap2',
-        transport: 'internal',
-        hasResidentKey: true,
-        hasUserVerification: true,
-        isUserVerified: true,
-        automaticPresenceSimulation: true,
-      },
-    });
-    return await page.evaluate(async () => {
-      const bytes = () => crypto.getRandomValues(new Uint8Array(32));
-      const created = await navigator.credentials.create({
-        publicKey: {
-          challenge: bytes(),
-          rp: { name: 'Test' },
-          user: { id: bytes(), name: 'Test', displayName: 'Test' },
-          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
-          timeout: 8000,
-        },
-      });
-      const auth = await navigator.credentials.get({
-        publicKey: {
-          challenge: bytes(),
-          timeout: 8000,
-          allowCredentials: [{ type: 'public-key', id: created.rawId }],
-        },
-      });
-      return created.id === auth.id;
-    });
-  } finally {
-    await debug.detach();
-  }
-}
+const { virtualPasskey } = require('../passkey-lab/virtual.cjs');
 async function observe(root, dir, restart) {
   const profile = join(root, 'profile');
   const port = await freePort();
@@ -248,8 +211,12 @@ async function observe(root, dir, restart) {
     assert.deepEqual(await state(a), ['a', 'a']);
     console.log('PASS sidebar switching, HttpOnly cookie and localStorage isolation');
     if (!restart) {
-      assert.equal(await virtualPasskey(a), true);
-      console.log('PASS virtual WebAuthn creation and assertion');
+      await virtualPasskey(a);
+      await select('b');
+      await virtualPasskey(b);
+      assert.deepEqual(await state(b), ['b', 'b']);
+      await select('a');
+      assert.deepEqual(await state(a), ['a', 'a']);
     }
     const scope = async (p) => {
       await p.waitForFunction(() => document.documentElement.dataset.scope, null, {

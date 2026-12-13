@@ -36,4 +36,5 @@ jobs:
         with:
           python-version: '3.13'
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix tests/passkey-lab --ignore-scripts --no-audit --no-fund
       - run: python tests/partitions/run.py --stock
