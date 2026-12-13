@@ -256,6 +256,14 @@ async function observe(root, dir, restart) {
       native: testNative ? 'b' : null,
     });
     assert.ok(result.workers >= 2, 'Missing 1Password service workers');
+    // Chrome-style views can open a separate first-run extension window.
+    // Close only extension pages belonging to this fresh lab instance.
+    for (const page of pages()) {
+      if (![ui, a, b].includes(page) && page.url().startsWith('chrome-extension://')) {
+        console.log('Closing extra extension page before browser shutdown');
+        await page.close();
+      }
+    }
     await ui
       .locator('#finish')
       .click({ timeout: 5000, noWaitAfter: true })
