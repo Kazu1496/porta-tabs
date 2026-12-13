@@ -1,8 +1,6 @@
 name: Local passkey test kit
 on:
   workflow_dispatch:
-  push:
-    branches: [research/browser-build]
 permissions:
   contents: read
 jobs:

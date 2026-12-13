@@ -29,6 +29,8 @@ jobs:
           node-version: 24
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run test:unit
+      - run: npm ci --prefix tests/passkey-lab --ignore-scripts --no-audit --no-fund
+      - run: npm test --prefix tests/passkey-lab
 
   e2e:
     name: E2E (${{ matrix.name }})

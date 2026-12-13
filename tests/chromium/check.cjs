@@ -256,13 +256,24 @@ async function observe(root, dir, restart) {
       native: testNative ? 'b' : null,
     });
     assert.ok(result.workers >= 2, 'Missing 1Password service workers');
-    // Chrome-style views can open a separate first-run extension window.
-    // Close only extension pages belonging to this fresh lab instance.
-    for (const page of pages()) {
-      if (![ui, a, b].includes(page) && page.url().startsWith('chrome-extension://')) {
-        console.log('Closing extra extension page before browser shutdown');
-        await page.close();
-      }
+    // Chromium may open a separate 1Password welcome window outside
+    // Playwright's page list. Only close that page in this disposable browser.
+    const targets = await fetch(endpoint + '/json/list').then((r) => r.json());
+    for (const { type, url, id } of targets) {
+      if (type !== 'page' || !url.startsWith('chrome-extension://')) continue;
+      const page = new URL(url);
+      if (page.pathname !== '/app/app.html' || !page.hash.startsWith('#/page/wel')) continue;
+      if (
+        !targets.some(
+          (t) =>
+            t.type === 'service_worker' &&
+            t.url === 'chrome-extension://' + page.host + '/background/background.js',
+        )
+      )
+        continue;
+      const closed = await fetch(endpoint + '/json/close/' + encodeURIComponent(id));
+      assert.ok(closed.ok, 'Closing the extension welcome page failed');
+      console.log('Closed separate 1Password welcome window');
     }
     await ui
       .locator('#finish')
