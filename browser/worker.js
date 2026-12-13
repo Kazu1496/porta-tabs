@@ -3,7 +3,7 @@
 importScripts('config.js');
 const slots = ['a', 'b'];
 const key = (windowId, slot) => windowId + ':' + slot;
-chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: !config.homeTitles });
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const tab = sender.tab;
   if (!tab || sender.frameId !== 0 || !slots.includes(message.from) ||

@@ -13,11 +13,17 @@ ASSETS = {
     'porta.svg': APP / 'icons/porta.svg',
     'key.svg': APP / 'icons/key.svg',
 }
+SLOTS = {"a": "個人用", "b": "仕事用"}
 
 
-def template(name, temporary):
+def template(name, temporary, *, shell=False):
     html = (ROOT / name).read_text(encoding='utf-8')
-    strip = (ROOT / 'strip.html').read_text(encoding='utf-8')
+    if name == 'home.html':
+        legacy = '' if shell else (ROOT / 'legacy.html').read_text(encoding='utf-8')
+        html = (html.replace('@legacy@', legacy)
+                .replace('@frame@', ' external framed' if shell else '')
+                .replace('@initial-title@', 'Porta' if shell else '@label@ — Porta'))
+    strip = (ROOT / 'strip.html').read_text(encoding='utf-8') if '@strip@' in html else ''
     return html.replace('@strip@', strip).replace('@temporary@', 'yes' if temporary else 'no')
 
 
@@ -27,7 +33,7 @@ def extension_id(folder):
     return digest.translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
 
 
-def prepare(profile, host, temporary):
+def prepare(profile, host, temporary, *, shell=False):
     # Keep a stable path for the extension ID and saved bookmarks. The build
     # lock in build_local.py excludes simultaneous launches of this profile.
     folder = profile.parent / 'porta-sidebar'
@@ -47,8 +53,15 @@ def prepare(profile, host, temporary):
             'js': ['config.js', 'strip.js'], 'run_at': 'document_end',
         }],
     }
+    config = {'origin': origin}
+    if shell:
+        # BrowserView already hosts panel.html. No second action panel or
+        # injected home controls, even on a reused profile with a new port.
+        manifest['version'] = '1.1'
+        del manifest['content_scripts'], manifest['action']
+        config['homeTitles'] = {slot: label + ' — Porta' for slot, label in SLOTS.items()}
     files = {name: path.read_bytes() for name, path in ASSETS.items()}
-    files['config.js'] = ('const config = ' + json.dumps({'origin': origin}) + ';').encode()
+    files['config.js'] = ('const config = ' + json.dumps(config) + ';').encode()
     files['worker.js'] = (ROOT / 'worker.js').read_bytes()
     files['panel.html'] = template('panel.html', temporary).encode()
     files['manifest.json'] = json.dumps(manifest).encode()

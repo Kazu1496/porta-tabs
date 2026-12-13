@@ -11,7 +11,7 @@ import threading
 import sidebar
 
 ROOT = Path(__file__).resolve().parent
-SLOTS = {"a": "個人用", "b": "仕事用"}
+SLOTS = sidebar.SLOTS
 
 
 class Probe:
@@ -91,10 +91,10 @@ class Home(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serve(temporary=False):
+def serve(temporary=False, *, shell=False):
     with ThreadingHTTPServer(("127.0.0.1", 0), Home) as server:
         server.host = f"localhost:{server.server_port}"
-        server.template = sidebar.template("home.html", temporary)
+        server.template = sidebar.template("home.html", temporary, shell=shell)
         types = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}
         assets = {**sidebar.ASSETS, "home.js": ROOT / "home.js"}
         server.assets = {"/" + name: (path.read_bytes(), types[path.suffix]) for name, path in assets.items()}
@@ -115,9 +115,9 @@ def launch(binary, profile):
             raise RuntimeError("Porta の固定タブ対応ビルドが必要です。")
         shell = image.find(b"porta-shell-extension") != -1
         temporary = image.find(b"porta-independent-tabs") != -1
-    with serve(temporary) as host:
+    with serve(temporary, shell=shell) as host:
         print("個人用・仕事用の両方で Cookie 分離を確認してから、テスト用アカウントでお試しください。", flush=True)
-        folder = sidebar.prepare(profile, host, temporary)
+        folder = sidebar.prepare(profile, host, temporary, shell=shell)
         if shell:
             print("Porta の常設サイドバーを起動します。", flush=True)
         else:

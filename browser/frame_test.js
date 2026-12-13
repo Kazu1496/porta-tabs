@@ -40,6 +40,8 @@
       return state[windowId + ':a'] && state[windowId + ':b'] &&
         state[windowId + ':shell'] && document.querySelector('#collapse:not([hidden])');
     });
+    await until('saved-tabs', () =>
+      [...document.querySelectorAll('.site.opened')].map(row => row.dataset.slot).sort().join(',') === 'a,b');
     await until('layout', () => innerWidth === 252);
     click('[data-slot="b"] .siteName');
     await until('work', async () => (await active())?.url === config.origin + '/b');

@@ -3,25 +3,27 @@
 const field = document.querySelector('#destination');
 const address = document.querySelector('#address');
 const button = document.querySelector('#entry button');
-const controls = [field, address, button, document.querySelector('#keep'), document.querySelector('#newSite')];
+const controls = [field, address, button, document.querySelector('#keep'), document.querySelector('#newSite')].filter(Boolean);
 const root = document.documentElement;
 if (/Electron\//.test(navigator.userAgent)) root.classList.add('electron', 'external');
-const drawer = document.querySelector('#drawer');
-function menu(open) {
-  root.classList.toggle('menu', open);
-  drawer.setAttribute('aria-expanded', String(open));
+if (address) {
+  const drawer = document.querySelector('#drawer');
+  function menu(open) {
+    root.classList.toggle('menu', open);
+    drawer.setAttribute('aria-expanded', String(open));
+  }
+  drawer.onclick = () => menu(true);
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') menu(false); });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('#strip,#drawer')) menu(false);
+  });
+  for (const [action, available] of [['back', navigation.canGoBack], ['forward', navigation.canGoForward]]) {
+    const control = document.getElementById(action);
+    control.disabled = !available;
+    control.onclick = () => history[action]();
+  }
+  document.querySelector('#reload').onclick = () => location.reload();
 }
-drawer.onclick = () => menu(true);
-document.addEventListener('keydown', event => { if (event.key === 'Escape') menu(false); });
-document.addEventListener('click', event => {
-  if (!event.target.closest('#strip,#drawer')) menu(false);
-});
-for (const [action, available] of [['back', navigation.canGoBack], ['forward', navigation.canGoForward]]) {
-  const control = document.getElementById(action);
-  control.disabled = !available;
-  control.onclick = () => history[action]();
-}
-document.querySelector('#reload').onclick = () => location.reload();
 const statusLine = document.querySelector('#status');
 const errorLine = document.querySelector('#error');
 const slot = document.documentElement.dataset.slot;
@@ -63,6 +65,8 @@ async function start() {
       if (state === 'ready') {
         for (const control of controls) control.disabled = false;
         statusLine.dataset.ready = '';
+        // Signal readiness to the native panel only after both cookie checks.
+        document.title = root.dataset.title;
         statusLine.textContent = 'このタブの Cookie はほかの保存タブと共有されません。';
         return;
       }
@@ -87,7 +91,7 @@ async function openSite(value) {
   } catch {}
   lock();
 }
-for (const input of [field, address]) {
+for (const input of [field, address].filter(Boolean)) {
   input.form.addEventListener('submit', event => {
     event.preventDefault();
     openSite(input.value);

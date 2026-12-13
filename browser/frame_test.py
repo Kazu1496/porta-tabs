@@ -67,9 +67,9 @@ def check(binary):
                         result.put('cookies-ready')
 
     with tempfile.TemporaryDirectory() as tmp, patch.object(workspace, 'Home', TestHome), \
-            workspace.serve(True) as host:
+            workspace.serve(True, shell=True) as host:
         profile = Path(tmp) / 'profile'
-        folder = sidebar.prepare(profile, host, True)
+        folder = sidebar.prepare(profile, host, True, shell=True)
         # Only the disposable extension gets this driver. No CDP or real vault.
         panel = folder / 'panel.html'
         panel.write_bytes(panel.read_bytes().replace(

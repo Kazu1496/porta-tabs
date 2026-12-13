@@ -6,29 +6,97 @@ const {once} = require('node:events');
 const {createInterface} = require('node:readline');
 const {chromium} = require('playwright-core');
 
+// The native panel lives outside the tab strip. Open its document in a
+// separate window here so exactly the two startup tabs are in its query.
+async function checkShell(context, extension, host, reverse) {
+  const origin = 'http://' + host;
+  let ready = false;
+  await context.route(origin + '/check/*', route =>
+    route.fulfill({body:ready ? 'ready' : 'wait', contentType:'text/plain'}));
+  const a = context.pages()[0], b = await context.newPage();
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+  assert.equal(new URL(worker.url()).host, extension);
+  const windowId = await worker.evaluate(async () => (await chrome.windows.getLastFocused()).id);
+  const startPanel = async () => {
+    const [panel] = await Promise.all([
+      context.waitForEvent('page'),
+      worker.evaluate(id => chrome.windows.create({url:chrome.runtime.getURL('panel.html?window=' + id)}), windowId),
+    ]);
+    await panel.waitForURL(/#wide$/);
+    return panel;
+  };
+  const earlyPanel = reverse ? await startPanel() : null;
+  const pages = [['a', a], ['b', b]];
+  for (const [slot, page] of reverse ? pages.reverse() : pages) {
+    await page.goto(origin + '/' + slot);
+    assert.equal(await page.locator('#strip,#controls,#address,#drawer').count(), 0);
+    assert.equal(await page.locator('#destination').isDisabled(), true);
+    assert.equal(await page.locator('#blank').evaluate(el => getComputedStyle(el).marginLeft), '0px');
+  }
+  const panel = earlyPanel || await startPanel();
+  assert.equal(await panel.locator('.opened[data-slot="a"],.opened[data-slot="b"]').count(), 0);
+  ready = true;
+  const checkRows = async () => {
+    await panel.waitForFunction(() =>
+      [...document.querySelectorAll('.site.opened')].map(row => row.dataset.slot).sort().join(',') === 'a,b');
+    assert.equal(await panel.locator('#strip').count(), 1);
+    assert.equal(await panel.getByText('その他のタブ').count(), 0);
+    await panel.locator('.siteTitle', {hasText:'資料'}).waitFor();
+  };
+  for (const [,page] of pages) await page.locator('#status[data-ready]').waitFor();
+  await checkRows();
+  await a.reload();
+  await a.locator('#status[data-ready]').waitFor();
+  assert.equal(await a.locator('#strip,#controls').count(), 0);
+  await b.goto(origin + '/home.css');
+  for (const [slot,page] of pages) {
+    await panel.locator('.site[data-slot="' + slot + '"] .siteName').click();
+    await panel.locator('.site.chosen[data-slot="' + slot + '"]').waitFor();
+    assert.equal(await worker.evaluate(async id =>
+      (await chrome.tabs.query({windowId:id,active:true}))[0].url, windowId), page.url());
+  }
+  await checkRows();
+  // A real new tab with the same URL must not replace the saved one.
+  const [duplicate] = await Promise.all([
+    context.waitForEvent('page'),
+    worker.evaluate(options => chrome.tabs.create(options), {windowId, url:origin + '/a'}),
+  ]);
+  await duplicate.locator('#status[data-ready]').waitFor();
+  await panel.locator('.opened[data-slot="other"]').waitFor();
+  assert.equal(await panel.locator('.opened[data-slot="a"]').count(), 1);
+  await duplicate.close();
+  await checkRows();
+  console.log('PASS reused profile, one sidebar, one toolbar owner, two saved tabs, reload and routing', reverse ? 'panel first' : 'homes first');
+}
+
 async function run() {
   const fixture = spawn('python3', ['-B', '-c', [
     'from workspace import serve, sidebar, Path',
     'import tempfile',
-    'with serve(True) as host, tempfile.TemporaryDirectory() as root:',
+    'with tempfile.TemporaryDirectory() as root:',
     ' profile = Path(root) / "profile"',
-    ' folder = sidebar.prepare(profile, host, True)',
-    ' print(host, profile, folder, sidebar.extension_id(folder), sep="\\t", flush=True)',
-    ' input()',
+    ' for shell in (False, True, True):',
+    '  with serve(True, shell=shell) as host:',
+    '   folder = sidebar.prepare(profile, host, True, shell=shell)',
+    '   print(host, profile, folder, sidebar.extension_id(folder), sep="\\t", flush=True)',
+    '   if input() != "next": break',
   ].join('\n')], {cwd:__dirname, stdio:['pipe','pipe','inherit']});
   const exited = once(fixture, 'exit');
   let context;
   try {
-    const [line] = await Promise.race([once(createInterface({input:fixture.stdout}), 'line'),
+    const lines = createInterface({input:fixture.stdout});
+    const readLaunch = () => Promise.race([once(lines, 'line'),
       exited.then(() => { throw Error('Fixture failed'); })]);
+    const [line] = await readLaunch();
     const [host, profile, folder, expectedId] = line.split('\t');
     const origin = 'http://' + host;
-    context = await chromium.launchPersistentContext(profile, {
+    const launch = () => chromium.launchPersistentContext(profile, {
       executablePath:process.argv[2], headless:false, chromiumSandbox:true,
       ignoreDefaultArgs:['--disable-extensions'],
       args:['--load-extension=' + folder, '--disable-extensions-except=' + folder,
         '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost', '--proxy-server=http://127.0.0.1:1'],
     });
+    context = await launch();
     context.setDefaultTimeout(9000);
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
     const extension = new URL(worker.url()).host;
@@ -105,6 +173,17 @@ async function run() {
     await panel.waitForURL(/#new-2$/);
     console.log('PASS extension frame signals, compact layout and tab routing (no native frame)');
     console.log('PASS packaged sidebar, shared saved links, native panel opening and A/B switching (fixture readiness)');
+    for (const reverse of [false, true]) {
+      await context.close();
+      const next = readLaunch();
+      fixture.stdin.write('next\n');
+      const [newLine] = await next;
+      const [nextHost, ...paths] = newLine.split('\t');
+      assert.deepEqual(paths, [profile, folder, expectedId]);
+      context = await launch();
+      context.setDefaultTimeout(12000);
+      await checkShell(context, extension, nextHost, reverse);
+    }
   } finally {
     await context?.close();
     fixture.stdin.end('\n');

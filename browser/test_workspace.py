@@ -55,6 +55,24 @@ class HomeTest(unittest.TestCase):
                     else:
                         self.assertIsNone(response.getheader('Set-Cookie'))
 
+    def test_frame_owns_all_navigation_before_scripts_start(self):
+        for shell in (True, False):
+            with self.subTest(shell=shell), serve(True, shell=shell) as host:
+                for slot in ('a', 'b'):
+                    client = http.client.HTTPConnection(host, timeout=3)
+                    try:
+                        client.request('GET', '/' + slot)
+                        html = client.getresponse().read().decode()
+                    finally:
+                        client.close()
+                    for marker in ('id="strip"', 'id="controls"', 'src="/strip.js"', 'id="address"'):
+                        self.assertEqual(html.count(marker), int(not shell), marker)
+                    self.assertEqual(html.count('id="destination"'), 1)
+                    self.assertEqual('class="desktop external framed"' in html, shell)
+                    self.assertEqual('<title>Porta</title>' in html, shell)
+                    for marker in ('@legacy@', '@strip@', '@frame@', '@initial-title@'):
+                        self.assertNotIn(marker, html)
+
     @patch('workspace.subprocess.run')
     @patch('workspace.serve')
     def test_old_and_incremental_build(self, server, run):
@@ -97,6 +115,7 @@ class HomeTest(unittest.TestCase):
     @patch('workspace.subprocess.run')
     @patch('workspace.serve')
     def test_shell_is_opt_in_and_only_sent_to_a_supporting_build(self, server, run):
+        import json
         from sidebar import extension_id
         server.return_value.__enter__.return_value = 'localhost:12345'
         with tempfile.TemporaryDirectory() as tmp:
@@ -106,6 +125,12 @@ class HomeTest(unittest.TestCase):
                     binary.write_bytes(b'porta-lab-port porta-independent-tabs' +
                                        (b' porta-shell-extension' if supported else b''))
                     launch(binary, Path(tmp) / 'tabs-profile')
+                    server.assert_called_with(True, shell=supported)
+                    folder = Path(tmp) / 'porta-sidebar'
+                    manifest = json.loads((folder / 'manifest.json').read_text())
+                    self.assertEqual('content_scripts' in manifest, not supported)
+                    self.assertEqual('action' in manifest, not supported)
+                    self.assertEqual('homeTitles' in (folder / 'config.js').read_text(), supported)
                     args = run.call_args.args[0]
                     switches = [s for s in args[1:] if s.startswith('--porta-shell-extension=')]
                     expected = '--porta-shell-extension=' + extension_id(Path(tmp) / 'porta-sidebar')

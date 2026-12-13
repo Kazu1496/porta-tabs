@@ -6,10 +6,10 @@ const { once } = require('node:events');
 const { createInterface } = require('node:readline');
 const { chromium } = require('playwright-core');
 
-async function scenario(browser, separate) {
+async function scenario(browser, separate, shell = false) {
   const server = spawn('python3', ['-B', '-c',
     'from workspace import serve\nwith serve(' + (separate ? 'True' : 'False') +
-    ') as host:\n print(host, flush=True)\n input()'],
+    ', shell=' + (shell ? 'True' : 'False') + ') as host:\n print(host, flush=True)\n input()'],
     { cwd: __dirname, stdio: ['pipe', 'pipe', 'inherit'] });
   const done = once(server, 'exit');
   try {
@@ -30,12 +30,17 @@ async function scenario(browser, separate) {
       await p.locator(separate ? '#status[data-ready]' : '#status[data-blocked]').waitFor();
       assert.equal(await p.locator('#destination').isEnabled(), separate);
       assert.equal(await p.locator('#entry button').isEnabled(), separate);
-      for (const control of ['#address', '#newSite', '#keep'])
-        assert.equal(await p.locator(control).isEnabled(), separate);
+      if (shell) {
+        assert.equal(await p.locator('#strip,#controls,#address,#drawer').count(), 0);
+        assert.equal(await p.title(), separate ? (p === a ? '個人用' : '仕事用') + ' — Porta' : 'Porta');
+      } else {
+        for (const control of ['#address', '#newSite', '#keep'])
+          assert.equal(await p.locator(control).isEnabled(), separate);
+      }
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.equal(await p.evaluate(() => document.cookie), '');
     }
-    if (separate) {
+    if (separate && !shell) {
       await a.locator('html[data-strip]').waitFor({state:'attached'});
       await a.locator('#quick').fill('仕事');
       assert.deepEqual(await a.locator('.siteTitle').allTextContents(), ['仕事用']);
@@ -80,7 +85,19 @@ async function scenario(browser, separate) {
         assert.equal(request.headers().referer, undefined);
       }
     }
-    console.log('PASS home', separate ? 'separate contexts, reload, address and search' : 'shared context blocked');
+    if (shell && separate) {
+      await a.reload();
+      await a.locator('#status[data-ready]').waitFor();
+      assert.equal(await a.locator('#strip,#controls').count(), 0);
+      await a.locator('#destination').fill('example.org/path');
+      const [request] = await Promise.all([
+        a.waitForRequest(req => req.isNavigationRequest()),
+        a.locator('#entry button').click(),
+      ]);
+      assert.equal(request.url(), 'https://example.org/path');
+      assert.equal(request.headers().referer, undefined);
+    }
+    console.log('PASS home', shell ? 'native template' : 'legacy template', separate ? 'separate contexts, reload, address and search' : 'shared context blocked');
     await a.context().close();
     if (separate) await b.context().close();
   } finally {
@@ -92,7 +109,8 @@ async function scenario(browser, separate) {
 (async () => {
   const browser = await chromium.launch({ executablePath: process.argv[2], chromiumSandbox: true, args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--proxy-server=http://127.0.0.1:1'] });
   try {
-    for (const separate of [false, true]) await scenario(browser, separate);
+    for (const shell of [false, true])
+      for (const separate of [false, true]) await scenario(browser, separate, shell);
   } finally {
     await browser.close();
   }

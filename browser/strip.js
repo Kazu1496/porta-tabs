@@ -3,6 +3,7 @@
   const root = document.documentElement;
   const panel = root.classList.contains('panel');
   const native = !!globalThis.chrome?.runtime?.id;
+  if (!panel && root.classList.contains('framed')) return;
   if (native && !panel && location.origin !== config.origin) return;
   const $ = (selector) => document.querySelector(selector);
   const slots = { b: ['仕事', '仕事用'], a: ['プライベート', '個人用'] };
@@ -134,6 +135,7 @@
   function draw() {
     $('#tabs').replaceChildren();
     for (const [slot, [title, label]] of Object.entries(slots)) {
+      if (shell && config.homeTitles && !ids[slot]) continue;
       const tab = tabs.find(t => t.id === ids[slot]);
       group(title, [{slot, label:tabLabel(tab, label), page:tab?.url, active:slot === active,
         click:() => select(slot)}]);
@@ -182,6 +184,24 @@
       if (revision !== ticket) return;
       tabs = current;
       ids = {a:state[id + ':a'], b:state[id + ':b']};
+      if (shell && config.homeTitles) {
+        // Bind each slot once in this window. Only the exact current launch
+        // URL with the ready title qualifies. Never infer a slot from order,
+        // a site title, a duplicate URL or a tab that replaced a closed one.
+        const bindings = {};
+        for (const slot of Object.keys(slots)) {
+          if (ids[slot]) continue;
+          const candidates = tabs.filter(t => t.url === config.origin + '/' + slot);
+          if (candidates.length !== 1 || candidates[0].title !== config.homeTitles[slot] ||
+              Object.values(ids).includes(candidates[0].id)) continue;
+          ids[slot] = candidates[0].id;
+          bindings[id + ':' + slot] = ids[slot];
+        }
+        if (Object.keys(bindings).length) {
+          await chrome.storage.session.set(bindings);
+          if (revision !== ticket) return;
+        }
+      }
       active = Object.keys(ids).find(slot => tabs.some(t => t.active && t.id === ids[slot]));
       $('#newSite').disabled = !active;
     }
@@ -193,8 +213,10 @@
       $('#collapse').hidden = false;
       setCompact(false);
       await chrome.storage.session.set({[windowId + ':shell']:true});
-      for (const tab of tabs) {
-        chrome.tabs.sendMessage(tab.id, {visible:'shell'}).catch(() => {});
+      if (!config.homeTitles) {
+        for (const tab of tabs) {
+          chrome.tabs.sendMessage(tab.id, {visible:'shell'}).catch(() => {});
+        }
       }
     }
   }
