@@ -937,6 +937,12 @@ dialog small,
 #controls #closePopup:hover {
   background: #e3dfff;
 }
+@media (max-width: 1100px) {
+  #controls:has(#closePopup:not([hidden])) :is(#key, #passkeyButton) {
+    font-size: 0;
+    gap: 0;
+  }
+}
 #bar {
   min-width: 0;
   height: 36px;
