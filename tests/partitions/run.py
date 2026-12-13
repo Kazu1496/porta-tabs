@@ -56,6 +56,11 @@ def stock(root):
     if sys.platform == "win32":
         with zipfile.ZipFile(archive) as package:
             package.extractall(root)
+        # Python 3.13 restricts temporary folders on Windows. Only the unpacked
+        # browser needs AppContainer read/execute access, never its profile.
+        subprocess.run(["icacls", root / f"chrome-{target}", "/grant",
+                        "*S-1-15-2-1:(OI)(CI)RX", "*S-1-15-2-2:(OI)(CI)RX"],
+                       check=True)
     else:
         subprocess.run(["unzip", "-q", archive, "-d", root], check=True)
     return root / f"chrome-{target}" / executable

@@ -176,7 +176,18 @@ async function run(root, control, restart) {
     }
     const expected = isolated ? ['a', 'b', null] : ['b', 'b', 'b'];
     for (const [i, tab] of tabs.entries()) await verify(tab, labels[i], expected[i]);
-    await a.goto('http://127.0.0.1:' + port + '/hop');
+    // A user can navigate both tabs to the exact same URL. A destination
+    // must never switch the calling tab to the partition of its peer.
+    await a.bringToFront();
+    await a.goto(b.url());
+    assert.equal(a.url(), b.url());
+    await verify(a, 'A at B URL', expected[0]);
+    await verify(b, 'B at B URL', expected[1]);
+    const sameURL = await inspect(a);
+    assert.equal(sameURL.id, info[0].id);
+    assert.deepEqual(sameURL.ids, ids);
+    const hop = await a.goto('http://127.0.0.1:' + port + '/hop');
+    assert.equal(hop.status(), 200);
     await a.goto(origin + '/a');
     await verify(a, 'cross-site return', expected[0]);
     assert.equal((await inspect(a)).previous, 'shared');
@@ -185,7 +196,7 @@ async function run(root, control, restart) {
       mode,
       'site markers (A,B,default)',
       JSON.stringify(expected),
-      'and cross-site return',
+      'including identical URLs and cross-site return',
     );
     const cdp = await browser.newBrowserCDPSession();
     await cdp.send('Browser.close').catch(() => {});
