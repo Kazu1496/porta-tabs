@@ -110,13 +110,35 @@ async function run() {
     assert.equal(await setup.getByRole('textbox').count(), 0);
     assert.ok(await setup.evaluate(el => el.scrollWidth <= el.clientWidth));
     if (process.env.PORTA_FRAME_PREVIEW) await panel.screenshot({path:process.env.PORTA_FRAME_PREVIEW + '-onepassword.png'});
+    const store = setup.getByRole('button', {name:'公式ストアを開く'});
+    const attempts = await store.evaluate(button => {
+      const create = chrome.tabs.create;
+      const pending = Promise.withResolvers();
+      let requests = 0;
+      chrome.tabs.create = () => {
+        requests++;
+        return pending.promise;
+      };
+      try {
+        button.click();
+        button.click();
+        return {requests, disabled:button.disabled};
+      } finally {
+        chrome.tabs.create = create;
+        pending.reject(new Error('Tab creation failed'));
+      }
+    });
+    assert.deepEqual(attempts, {requests:1, disabled:true});
+    await setup.getByRole('alert').waitFor();
+    assert.ok(await store.isEnabled());
     const previous = await panel.evaluate(async () => (await chrome.tabs.query({})).map(tab => tab.id));
-    await setup.getByRole('button', {name:'公式ストアを開く'}).click();
-    // The offline browser shows an error page. The tabs API retains the requested store URL.
-    await panel.waitForFunction(async ids => (await chrome.tabs.query({})).some(tab =>
-      !ids.includes(tab.id) && (tab.pendingUrl || tab.url)?.startsWith('https:')), previous);
-    const added = await panel.evaluate(async ids =>
-      (await chrome.tabs.query({})).filter(tab => !ids.includes(tab.id)), previous);
+    await store.click();
+    // The offline error page can clear the requested URL before a second tabs query.
+    const requested = await panel.waitForFunction(async ids => {
+      const tabs = (await chrome.tabs.query({})).filter(tab => !ids.includes(tab.id));
+      return tabs.some(tab => (tab.pendingUrl || tab.url)?.startsWith('https:')) && tabs;
+    }, previous);
+    const added = await requested.jsonValue();
     assert.equal(added.length, 1);
     assert.equal(added[0].windowId, windowId);
     assert.equal(added[0].pendingUrl || added[0].url,
@@ -126,6 +148,9 @@ async function run() {
     await panel.evaluate(id => chrome.tabs.remove(id), added[0].id);
     await showPanel();
     await setup.waitFor({state:'hidden'});
+    await panel.getByRole('button', {name:'1Password 設定'}).click();
+    assert.ok(await store.isEnabled());
+    await setup.getByRole('button', {name:'閉じる'}).click();
     await panel.locator('.siteTitle', {hasText:'資料'}).waitFor();
     console.log('PASS 1Password setup and official store URL in a new tab (offline)');
     await panel.locator('#plus').click();

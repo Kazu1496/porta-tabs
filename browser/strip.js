@@ -231,8 +231,11 @@
       $('#storeError').hidden = true;
       $('#onePassword').showModal();
     };
-    $('#passwordStore').onclick = async () => {
+    const store = $('#passwordStore');
+    store.onclick = async () => {
       const url = 'https://chromewebstore.google.com/detail/aeblfdkhhhdcdjpifhhbdiojplfjncoa';
+      store.disabled = true;
+      $('#storeError').hidden = true;
       try {
         if (panel) {
           const id = shell ? windowId : (await chrome.windows.getCurrent()).id;
@@ -243,6 +246,8 @@
         $('#onePassword').close();
       } catch {
         $('#storeError').hidden = false;
+      } finally {
+        store.disabled = false;
       }
     };
     $('#updates').onclick = () => explain('アップデート', 'Chromium 156.0.8078.80 開発版\nこの版の更新には新しいソースと差分ビルドが必要です。');
