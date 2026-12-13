@@ -68,6 +68,15 @@ class FrameTest(unittest.TestCase):
                     client.close()
             self.assertEqual(events.get(timeout=1), 'step-panel')
             self.assertEqual(events.get(timeout=1), 'fail-incomplete-cookie-test')
+            # Completing the new test must not bypass the original startup gate.
+            with patch.object(frame_test.session_test.SessionProbe, 'handle', return_value=False):
+                client = http.client.HTTPConnection(host, timeout=3)
+                try:
+                    client.request('GET', '/' + prefix + 'pass')
+                    self.assertEqual(client.getresponse().status, 200)
+                finally:
+                    client.close()
+                self.assertEqual(events.get(timeout=1), 'fail-isolation')
             self.assertTrue(events.empty())
 
         with patch.object(frame_test.subprocess, 'Popen') as start, \
