@@ -2,6 +2,7 @@
 import argparse
 import base64
 import hashlib
+import posixpath
 from pathlib import Path
 import platform
 import runpy
@@ -48,7 +49,7 @@ def download(url, path, digest, encoded=False):
 def check_patch(root):
     origin = f"https://chromium.googlesource.com/chromium/src/+/refs/tags/{VERSION}/"
     for name, digest in SOURCES.items():
-        path = (Path("chrome/browser/ui") / name).as_posix()
+        path = posixpath.normpath("chrome/browser/ui/" + name)
         dest = root / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         download(origin + path + "?format=TEXT", dest, digest, encoded=True)
@@ -64,6 +65,24 @@ def check_patch(root):
         if hashlib.sha256((root / "chrome/browser/ui" / name).read_bytes()).hexdigest() != digest:
             raise RuntimeError(f"Patch reversal did not restore {name}")
     print(f"PASS all four patches apply and reverse on {VERSION} (source check only)", flush=True)
+
+
+def check_session_upgrade(root):
+    from build_local import apply_patches
+
+    def snapshot():
+        return {name: (root / "chrome/browser/ui" / name).read_bytes() for name in SOURCES}
+
+    apply_patches(root)
+    expected = snapshot()
+    subprocess.run(["git", "apply", "--reverse", HERE / "session-tabs.patch"], cwd=root, check=True)
+    apply_patches(root)
+    if snapshot() != expected:
+        raise RuntimeError("Session upgrade differs from clean install")
+    apply_patches(root)
+    if snapshot() != expected:
+        raise RuntimeError("Session patch reapplication changed the source")
+    print("PASS session upgrade and reapplication (source check only)", flush=True)
 
 
 def stock(root):
@@ -120,6 +139,8 @@ if __name__ == "__main__":
         root = Path(tmp).resolve()
         if args.check_patch:
             check_patch(root)
+            if sys.platform == "linux":
+                check_session_upgrade(root)
         elif args.kit:
             subprocess.run(["node", HERE.parent / "passkey-lab/ui-test.cjs", stock(root)],
                            timeout=90, check=True)
