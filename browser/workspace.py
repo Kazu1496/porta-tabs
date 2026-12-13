@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import mmap
+import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -122,12 +123,21 @@ def launch(binary, profile):
             print("Porta の常設サイドバーを起動します。", flush=True)
         else:
             print("旧ビルドのためホームとサイドパネルを使います。常設表示には差分ビルドが必要です。", flush=True)
+        wslg = (os.getenv("WSL_DISTRO_NAME") and os.getenv("DISPLAY") in (":0", ":0.0")
+                and Path("/mnt/wslg/.X11-unix/X0").is_socket())
+        env = None
+        if wslg:
+            size = os.getenv("PORTA_CURSOR_SIZE", "18")
+            if not (len(size) <= 3 and size.isascii() and size.isdecimal() and 1 <= int(size) <= 128):
+                size = "18"
+            env = {**os.environ, "XCURSOR_SIZE": size}
         subprocess.run([binary, "--load-extension=" + str(folder), "--user-data-dir=" + str(profile), "--no-first-run",
                         "--no-default-browser-check", "--disable-background-mode",
+                        *(["--ozone-platform=x11"] if wslg else []),
                         "--porta-lab-port=" + host.split(":")[1],
                         *(["--porta-shell-extension=" + sidebar.extension_id(folder)] if shell else []),
                         *(["--porta-independent-tabs"] if temporary else []),
-                        *(f"http://{host}/{slot}" for slot in SLOTS)], check=True)
+                        *(f"http://{host}/{slot}" for slot in SLOTS)], check=True, env=env)
 
 
 if __name__ == "__main__":
