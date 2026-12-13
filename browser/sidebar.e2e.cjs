@@ -286,6 +286,61 @@ async function run() {
     await panel.waitForURL(/#new-1$/);
     await panel.locator('#plus').click();
     await panel.waitForURL(/#new-2$/);
+    // Stock Chromium supplies the real tab list and events. Only the
+    // partition metadata is simulated here; frame_test.py checks the fork.
+    const [personal, work] = await panel.evaluate(async () => {
+      const state = await chrome.storage.session.get(null);
+      const {id} = await chrome.windows.getCurrent();
+      return [state[id + ':a'], state[id + ':b']];
+    });
+    await panel.addInitScript(({personal,work}) => {
+      const query = chrome.tabs.query.bind(chrome.tabs);
+      chrome.tabs.query = async args => (await query(args)).map(tab => ({...tab,
+        sessionId:tab.id === work ? 'porta:work' : tab.id === personal || tab.url?.endsWith('/home.js')
+          ? 'porta:personal' : 'porta:other'}));
+    }, {personal,work});
+    await panel.reload();
+    const child = await context.newPage();
+    await child.goto(origin + '/home.js');
+    await showPanel();
+    const group = panel.getByRole('group', {name:'個人用'});
+    await group.locator('.site').nth(1).waitFor();
+    assert.equal(await panel.locator('.addTab').count(), 2);
+    assert.equal(await panel.getByRole('group', {name:'通常タブ'}).locator('.addTab').count(), 0);
+    const inSection = id => panel.locator('.tabGroup[data-section="' + id + '"]')
+      .getByRole('group', {name:'個人用'});
+    await inSection('private').locator('.sessionHeading .organizeAction').click();
+    await panel.locator('#destinations').getByRole('button', {name:'仕事', exact:true}).click();
+    await inSection('work').locator('.site').nth(1).waitFor();
+    assert.equal(await inSection('work').locator('.site .organizeAction').count(), 0);
+    assert.ok(await panel.locator('.sessionHeading').evaluateAll(rows =>
+      rows.every(row => row.scrollWidth <= row.clientWidth)));
+    if (process.env.PORTA_FRAME_PREVIEW) await panel.screenshot({path:process.env.PORTA_FRAME_PREVIEW + '-sessions.png'});
+    await group.locator('.sessionHeading strong').dragTo(panel.locator('[data-section="private"] .fold'));
+    await inSection('private').locator('.site').nth(1).waitFor();
+    await panel.locator('#collapse').click();
+    await panel.setViewportSize({width:74,height:830});
+    assert.equal(await panel.locator('.sessionHeading .organizeAction:visible').count(), 0);
+    assert.equal(await panel.locator('.sessionHeading .addTab:visible').count(), 2);
+    assert.ok(await panel.evaluate(() => document.querySelector('#strip').scrollWidth <= innerWidth));
+    if (process.env.PORTA_FRAME_PREVIEW) await panel.screenshot({path:process.env.PORTA_FRAME_PREVIEW + '-session-rail.png'});
+    await panel.locator('#collapse').click();
+    await panel.setViewportSize({width:252,height:830});
+    assert.equal(await group.locator('.site').count(), 2);
+    await group.locator('.addTab').click();
+    await panel.waitForURL(new RegExp('#child-' + personal + '-1$'));
+    await group.locator('.siteName').nth(1).click();
+    await child.waitForFunction(() => document.visibilityState === 'visible');
+    await showPanel();
+    await group.locator('.dismiss').first().click();
+    await panel.waitForFunction(id => !document.querySelector('[data-tab-id="' + id + '"]'), personal);
+    assert.equal(await group.locator('.site').count(), 1);
+    await group.locator('.addTab').click();
+    assert.match(panel.url(), /#child-\d+-2$/);
+    assert.ok(!panel.url().includes('#child-' + personal + '-'));
+    await panel.getByRole('button', {name:'新しい一時セッションを作成'}).click();
+    await panel.waitForURL(/#new-3$/);
+    console.log('PASS session grouping, closing source tab and scoped signals (simulated metadata)');
     console.log('PASS extension frame signals, compact layout and tab routing (no native frame)');
     console.log('PASS packaged sidebar, shared saved links, native panel opening and A/B switching (fixture readiness)');
     for (const reverse of [false, true]) {

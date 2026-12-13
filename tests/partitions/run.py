@@ -21,6 +21,9 @@ SOURCES = {
     "views/frame/browser_frame_view_linux.cc": "0e901bfee41e76527651775ea16dd2fb956980d51321b4ca09c929e291d5ecbd",
     "views/frame/opaque_browser_frame_view.cc": "ecda7950ee637cc75a4fdabf96a70ae9a4ca91a24eb39b8ad086d7fedbc0ac87",
     "views/frame/opaque_browser_frame_view_layout.h": "99b1e14b99bcb372d59c8e3616f7cb73d166d49161d62781a060d1f4cd94c297",
+    "../extensions/extension_tab_util.cc": "33fd97e60845e9fbbef192e04e874fe115a7f07d7fcfba0e29e7fd53c8907815",
+    "browser_commands.cc": "de20f2ef2252b2511e0a5a50dac1341e462b0be91beb6bc666dac515c603f10a",
+    "browser_tabstrip.h": "5922f9df86d514895e01eff0ae08fa3467f7abadc24ca44e3a3e94f48fd50565",
     "views/frame/layout/browser_view_layout_delegate_impl.cc": "608453bf6a67f0f6eea0fb5d08b80d6177a7ec8983b54b2934fcd899f8574b60",
     "views/frame/browser_view.h": "0672990c45e87d45d3b0918a1fa46d14b1de078203f93c9d8ba0bd42036af766",
     "views/frame/browser_view.cc": "1f50fd9bd07c94240a180e004fdec4469356f256fc936936363541f740942e0a",
@@ -50,18 +53,7 @@ def download(url, path, digest, encoded=False):
             raise RuntimeError(f"Unexpected download: {path.name}")
 
 
-def check_patch(root):
-    origin = f"https://chromium.googlesource.com/chromium/src/+/refs/tags/{VERSION}/"
-    for name, digest in SOURCES.items():
-        path = "chrome/browser/ui/" + name
-        dest = root / path
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        download(origin + path + "?format=TEXT", dest, digest, encoded=True)
-    patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch", HERE / "porta-shell.patch",
-               HERE / "porta-window-controls.patch"]
-    for patch in patches:
-        subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
-        subprocess.run(["git", "apply", patch], cwd=root, check=True)
+def check_frame_upgrade(root):
     # The incremental update must round-trip through the exact first shell.
     upgrade = HERE / "porta-frame-upgrade.patch"
     updated = (root / FRAME).read_bytes()
@@ -73,6 +65,22 @@ def check_patch(root):
     subprocess.run(["git", "apply", upgrade], cwd=root, check=True)
     if (root / FRAME).read_bytes() != updated:
         raise RuntimeError("The incremental frame differs from a fresh install")
+
+
+def check_patch(root):
+    origin = f"https://chromium.googlesource.com/chromium/src/+/refs/tags/{VERSION}/"
+    for name, digest in SOURCES.items():
+        path = (Path("chrome/browser/ui") / name).as_posix()
+        dest = root / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        download(origin + path + "?format=TEXT", dest, digest, encoded=True)
+    patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch", HERE / "porta-shell.patch",
+               HERE / "porta-window-controls.patch", HERE / "session-tabs.patch"]
+    for patch in patches:
+        subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
+        subprocess.run(["git", "apply", patch], cwd=root, check=True)
+        if patch.name == "porta-shell.patch":
+            check_frame_upgrade(root)
     for patch in reversed(patches):
         subprocess.run(["git", "apply", "--reverse", "--check", patch], cwd=root, check=True)
         subprocess.run(["git", "apply", "--reverse", patch], cwd=root, check=True)

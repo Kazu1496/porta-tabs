@@ -19,11 +19,11 @@ class FrameTest(unittest.TestCase):
                 events.put(status)
                 deadline = time.monotonic() + 1
                 if status == 'pass':
-                    frame_test.await_result(proc, events, deadline)
+                    frame_test.await_result(proc, events, deadline, Path('profile'))
                 else:
                     reason = 'stopped at panel' if status == 'exit' else status[5:]
                     with self.assertRaisesRegex(RuntimeError, reason):
-                        frame_test.await_result(proc, events, deadline)
+                        frame_test.await_result(proc, events, deadline, Path('profile'))
 
     def test_timeout_keeps_last_panel_step(self):
         proc = Mock()
@@ -33,17 +33,33 @@ class FrameTest(unittest.TestCase):
         events.put('cookies-ready')
         with patch.object(frame_test.time, 'monotonic', side_effect=[1, 2, 3]), \
                 self.assertRaisesRegex(RuntimeError, 'timeout at rail'):
-            frame_test.await_result(proc, events, 3)
+            frame_test.await_result(proc, events, 3, Path('profile'))
+
+    def test_dispatches_ctrl_t_only_to_the_test_browser(self):
+        proc = Mock()
+        proc.poll.return_value = None
+        events = queue.Queue()
+        events.put('ctrl-t')
+        events.put('pass')
+        profile = Path('profile')
+        with patch.object(frame_test.session_test, 'press_ctrl_t') as press:
+            frame_test.await_result(proc, events, time.monotonic() + 1, profile)
+            press.assert_called_once_with(proc, profile)
 
     def test_callback_cannot_pass_before_cookie_check(self):
-        def verify(proc, events, deadline):
+        def verify(proc, events, deadline, profile):
             args = start.call_args.args[0]
             self.assertIn('--porta-frame-test', args)
+            self.assertIn('--porta-window-controls', args)
+            self.assertIn('--user-data-dir=' + str(profile), args)
+            self.assertTrue(profile.parent.name.startswith('porta-tabs-'))
             folder = Path(next(arg.split('=', 1)[1] for arg in args[1:] if arg.startswith('--load-extension=')))
             driver = (folder / 'frame_test.js').read_text(encoding='utf8')
+            self.assertIn('async function checkSessions', driver)
+            self.assertIn('await checkSessions(', driver)
             endpoint = driver.split("const endpoint = 'http://")[1].split("'")[0]
             host, prefix = endpoint.split('/', 1)
-            for event, expected in (('step-panel', 200), ('bad/status', 400), ('pass', 200)):
+            for event, expected in (('step-panel', 200), ('bad/status', 400), ('pass', 403)):
                 client = http.client.HTTPConnection(host, timeout=3)
                 try:
                     client.request('GET', '/' + prefix + event)
@@ -51,7 +67,7 @@ class FrameTest(unittest.TestCase):
                 finally:
                     client.close()
             self.assertEqual(events.get(timeout=1), 'step-panel')
-            self.assertEqual(events.get(timeout=1), 'fail-isolation')
+            self.assertEqual(events.get(timeout=1), 'fail-incomplete-cookie-test')
             self.assertTrue(events.empty())
 
         with patch.object(frame_test.subprocess, 'Popen') as start, \

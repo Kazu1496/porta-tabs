@@ -62,6 +62,8 @@
       return before.length === 2 && current.length === 3 && added?.active &&
         added.url?.startsWith('data:text/html;charset=utf-8;base64,');
     });
+    phase = 'session-metadata';
+    await checkSessions({tabs, active, until, click}, endpoint);
     await report('pass', true);
   } catch {
     await report('fail-' + phase + '-' + innerWidth, true);

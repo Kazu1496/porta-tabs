@@ -65,6 +65,8 @@
   const from = root.dataset.slot;
   const send = (action, slot) => chrome.runtime.sendMessage({action, from, slot}).catch(() => false);
   let active = from;
+  let sessions = null;
+  let sequence = 0;
   let ids = {}, tabs = [], links = [];
   const folded = new Set();
   async function select(slot, url) {
@@ -99,9 +101,36 @@
     button.onclick = action;
     return button;
   }
+  function sessionHeading(session, section) {
+    const heading = element('div', 'sessionHeading');
+    heading.append(element('strong', '', session.label));
+    if (!compact) {
+      heading.append(actionButton(session.label + 'のセクションを移動', 'more',
+        () => editor.choose(session, section.id)));
+      editor.draggable(heading, session);
+    }
+    if (session.known) {
+      const source = session.tabs.find(t => t.active) || session.tabs[0];
+      const add = element('button', 'addTab');
+      add.title = session.label + 'にタブを追加';
+      add.setAttribute('aria-label', add.title);
+      add.append(icon('plus'));
+      add.onclick = () => {
+        $('#quick').value = '';
+        location.replace('#child-' + source.id + '-' + ++sequence);
+      };
+      heading.append(add);
+    }
+    return heading;
+  }
   function group(title, rows, section) {
     const q = $('#quick').value.trim().toLowerCase();
-    const matches = rows.filter(row => [title, row.label, row.url].join(' ').toLowerCase().includes(q));
+    const items = rows.flatMap(row => row.tabs ? row.tabs.map(tab => ({
+      session:row, slot:row.slot, tabId:tab.id, label:tab.title || 'タブ', page:tab.url, active:tab.active,
+      click:() => chrome.tabs.update(tab.id, {active:true}), remove:() => chrome.tabs.remove(tab.id),
+    })) : [row]);
+    const matches = items.filter(row =>
+      [title, row.session?.label, row.label, row.url, row.page].join(' ').toLowerCase().includes(q));
     if (!matches.length && (!section || compact || q)) return;
     const key = section?.id || title;
     const container = element('div', 'tabGroup');
@@ -124,11 +153,21 @@
     header.append(toggle);
     if (section) header.append(actionButton(title + 'を編集', 'pencil', () => editor.edit(section)));
     if (folded.has(key)) return;
+    let previous, parent = container;
     for (const item of matches) {
+      if (item.session && previous !== item.session) {
+        previous = item.session;
+        parent = element('div', 'session');
+        parent.setAttribute('role', 'group');
+        parent.setAttribute('aria-label', previous.label);
+        parent.append(sessionHeading(previous, section));
+        container.append(parent);
+      }
       const line = element('div', 'site' + (item.active ? ' chosen' : '') + (item.link ? '' : ' opened'));
       line.dataset.slot = item.slot || 'other';
       const button = element('button', 'siteName');
-      button.title = item.label;
+      if (item.session) line.dataset.tabId = item.tabId;
+      button.title = item.session ? item.session.label + ' / ' + item.label : item.label;
       button.setAttribute('aria-label', item.label);
       if (item.active) button.setAttribute('aria-current', 'page');
       const mini = element('span', 'mini', Array.from(item.label)[0]);
@@ -142,7 +181,7 @@
       button.append(mini, element('span', 'siteTitle', item.label));
       button.onclick = item.click;
       line.append(button);
-      if (section && !compact) {
+      if (section && !compact && !item.session) {
         line.append(actionButton(item.label + 'のセクションを移動', 'more', () => editor.choose(item, section.id)));
         editor.draggable(line, item);
         mini.draggable = false;
@@ -154,7 +193,7 @@
         close.onclick = item.remove;
         line.append(close);
       }
-      container.append(line);
+      parent.append(line);
     }
   }
   function tabLabel(tab, label) {
@@ -163,6 +202,19 @@
   }
   function draw() {
     $('#tabs').replaceChildren();
+    if (sessions) {
+      for (const section of PortaSections.groups(layout, session, sessions))
+        group(section.name, section.rows, section);
+    } else {
+      drawLegacyTabs();
+    }
+    group('保存したサイト', links.map(link => ({
+      ...link, page:link.url, link:true, click:() => select(active, link.url),
+      remove:() => save(links.filter(other => other.url !== link.url)),
+    })));
+    if (!$('#tabs').children.length) $('#tabs').append(element('p','noMatch','該当するタブはありません'));
+  }
+  function drawLegacyTabs() {
     const rows = [];
     for (const [slot, [title, label]] of Object.entries(slots)) {
       if (shell && config.homeTitles && !ids[slot]) continue;
@@ -182,11 +234,6 @@
           group(section.name, section.rows, section);
       } else group('その他のタブ', others);
     }
-    group('保存したサイト', links.map(link => ({
-      ...link, page:link.url, link:true, click:() => select(active, link.url),
-      remove:() => save(links.filter(other => other.url !== link.url)),
-    })));
-    if (!$('#tabs').children.length) $('#tabs').append(element('p','noMatch','該当するタブはありません'));
   }
   async function save(next) {
     try {
@@ -241,6 +288,23 @@
           await chrome.storage.session.set(bindings);
           if (revision !== ticket) return;
         }
+      }
+      if (shell && (sessions || current.some(t => t.sessionId?.startsWith('porta:')))) {
+        sessions = PortaSessions.group(current, id);
+        // Keep the startup gate for the two home tabs. Live membership
+        // comes from Chromium, never from a page title or saved tab order.
+        if (config.homeTitles) {
+          sessions = sessions.filter(row => !row.slot || ids[row.slot] ||
+            !row.tabs.some(tab => tab.url === config.origin + '/' + row.slot));
+        }
+        ids = {};
+        for (const row of sessions) {
+          if (row.slot) ids[row.slot] = (row.tabs.find(t => t.active) || row.tabs[0]).id;
+        }
+        const plus = $('#plus');
+        plus.lastChild.textContent = '新しいセッション';
+        plus.title = '新しい一時セッションを作成';
+        plus.setAttribute('aria-label', plus.title);
       }
       active = Object.keys(ids).find(slot => tabs.some(t => t.active && t.id === ids[slot]));
       $('#newSite').disabled = !active;
@@ -333,8 +397,11 @@
         }
       }
       if (root.dataset.temporary === 'yes') {
-        let sequence = 0;
-        $('#plus').onclick = () => location.replace('#new-' + ++sequence);
+        $('#plus').onclick = () => {
+          $('#quick').value = '';
+          folded.clear();
+          location.replace('#new-' + ++sequence);
+        };
       }
     }
     if (!panel) {
@@ -345,7 +412,7 @@
     if (native) {
       chrome.storage.onChanged.addListener(refresh);
       if (panel) {
-        for (const event of ['onActivated','onUpdated','onCreated','onRemoved','onAttached','onDetached'])
+        for (const event of ['onActivated','onUpdated','onCreated','onRemoved','onAttached','onDetached','onMoved','onReplaced'])
           chrome.tabs[event].addListener(refresh);
       } else {
         $('#pin').hidden = false;

@@ -9,11 +9,12 @@ import tempfile
 import time
 from unittest.mock import patch
 
+import session_test
 import sidebar
 import workspace
 
 
-def await_result(proc, result, deadline):
+def await_result(proc, result, deadline, profile):
     last = 'startup'
     while time.monotonic() < deadline:
         if proc.poll() is not None:
@@ -22,8 +23,11 @@ def await_result(proc, result, deadline):
             status = result.get(timeout=.5)
         except queue.Empty:
             continue
+        if status == 'ctrl-t':
+            session_test.press_ctrl_t(proc, profile)
+            continue
         if status == 'pass':
-            print('PASS Porta native frame, wide/rail content resize, A/B routing and new tab', flush=True)
+            print('PASS Porta native frame, wide/rail content resize, A/B routing, Ctrl+T and session HttpOnly cookies', flush=True)
             return
         if status.startswith('fail-'):
             raise RuntimeError('Native frame check failed at ' + status[5:])
@@ -35,12 +39,15 @@ def await_result(proc, result, deadline):
 
 def check(binary):
     result = queue.Queue()
+    sessions = session_test.SessionProbe()
     prefix = '/frame-' + secrets.token_hex(16) + '/'
 
     class TestHome(workspace.Home):
         def do_GET(self):
             if self.valid_host() and self.path.startswith(prefix):
                 status = self.path[len(prefix):]
+                if sessions.handle(self, result, status) is not False:
+                    return
                 if not re.fullmatch(r'pass|(?:step|fail)-[a-z0-9-]{1,48}', status):
                     return self.reply(400)
                 if status == 'pass':
@@ -66,7 +73,7 @@ def check(binary):
                         self.server.reported = True
                         result.put('cookies-ready')
 
-    with tempfile.TemporaryDirectory() as tmp, patch.object(workspace, 'Home', TestHome), \
+    with tempfile.TemporaryDirectory(prefix='porta-tabs-') as tmp, patch.object(workspace, 'Home', TestHome), \
             workspace.serve(True, shell=True) as host:
         profile = Path(tmp) / 'profile'
         folder = sidebar.prepare(profile, host, True, shell=True)
@@ -75,6 +82,7 @@ def check(binary):
         panel.write_bytes(panel.read_bytes().replace(
             b'</head>', b'<script defer src="frame_test.js"></script></head>'))
         driver = Path(__file__).with_suffix('.js').read_text(encoding='utf8')
+        driver = Path(__file__).with_name('session_test.js').read_text(encoding='utf8') + '\n' + driver
         (folder / 'frame_test.js').write_text(driver.replace('@endpoint@', 'http://' + host + prefix), encoding='utf8')
         with (folder / 'worker.js').open('a', encoding='utf8') as worker:
             worker.write(f"\nfetch('http://{host}{prefix}step-worker', "
@@ -90,7 +98,7 @@ def check(binary):
                    f'http://{host}/a', f'http://{host}/b']
         with subprocess.Popen(command) as proc:
             try:
-                await_result(proc, result, time.monotonic() + 75)
+                await_result(proc, result, time.monotonic() + 105, profile)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
