@@ -80,12 +80,12 @@ def preflight(work, action, requested_jobs=None):
     if work.exists() and any(work.iterdir()) and (
             not owned.is_file() or owned.read_text() != REVISION):
         raise RuntimeError(f"別の用途のフォルダーを保護するため停止します: {work}")
-    if action in ("test-only", "manual") and not (work / "src/out/Porta/chrome").is_file():
+    if action in ("test-only", "manual", "core-only") and not (work / "src/out/Porta/chrome").is_file():
         raise RuntimeError("検証版が見つかりません。先にビルドを完了してください。")
     ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
     jobs = requested_jobs or max(1, min(8, len(os.sched_getaffinity(0)) // 2, ram // (2 * 1024**3)))
     print(f"Linux x64  {distro or ''}  RAM {ram / 1024**3:.1f} GiB  並列数 {jobs}\n保存先 {work}")
-    if action in ("test-only", "manual"):
+    if action in ("test-only", "manual", "core-only"):
         return jobs
     free = shutil.disk_usage(probe).free
     host = windows_free(distro) if distro else None
@@ -213,14 +213,19 @@ def execute(work, action, jobs):
         if action == "manual":
             run(lab, "node", "tests/partitions/manual.cjs", binary, work / "manual-profile")
         else:
-            run(lab, "xvfb-run", "-a", sys.executable, "tests/partitions/run.py", "--isolated", binary)
+            command = ["xvfb-run", "-a", sys.executable, "tests/partitions/run.py", "--isolated", binary]
+            if action == "core-only":
+                run(lab, *command, "--core-only")
+                print("基本テストが完了しました。公式拡張は未検証です。")
+                return
+            run(lab, *command)
             print("PASS isolated E2E — Cookie 分離・仮想 WebAuthn 完了。実際の 1Password はメニュー 5 で確認してください。")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    for mode in ("menu", "preflight", "setup", "test-only", "manual"):
+    for mode in ("menu", "preflight", "setup", "test-only", "manual", "core-only"):
         modes.add_argument("--" + mode, dest="action", action="store_const", const=mode)
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args()
@@ -235,15 +240,16 @@ Porta   Chromium {VERSION} / Linux 検証版
   3   ビルドを再開 → 自動テスト
   4   自動テストのみ
   5   1Password パスキーを手動確認 (WSLg・テスト用保管庫)
+  6   基本テストのみ (1Password 公式拡張の取得を省略)
   0   終了
 """)
         choice = input("番号を入力してください > ").strip()
         if choice in ("", "0"):
             return
         action = {"1": "preflight", "2": "setup", "3": "build", "4": "test-only",
-                  "5": "manual"}.get(choice)
+                  "5": "manual", "6": "core-only"}.get(choice)
         if not action:
-            parser.error("0 ～ 5 を選んでください。")
+            parser.error("0 ～ 6 を選んでください。")
     if os.getenv("GITHUB_ACTIONS") == "true":
         work = Path(tempfile.mkdtemp(prefix="porta-build.", dir=os.environ["RUNNER_TEMP"]))
     else:

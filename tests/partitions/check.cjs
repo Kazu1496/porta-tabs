@@ -12,6 +12,7 @@ const { chromium } = require('playwright-core');
 const [mode, binary, official] = process.argv.slice(2);
 assert.ok(['stock', 'isolated'].includes(mode) && binary && official);
 const isolated = mode === 'isolated';
+const core = official === '--core-only';
 const labels = ['a', 'b', 'plain'];
 const page = fs.readFileSync(join(__dirname, 'page.js'));
 const server = createServer((req, res) => {
@@ -33,6 +34,16 @@ const server = createServer((req, res) => {
     );
     return res.end();
   }
+  if (req.url === '/popup-return') {
+    res.writeHead(302, { Location: 'http://localhost:' + server.address().port + '/b' });
+    return res.end();
+  }
+  if (req.url === '/popup-cookie') {
+    if (req.method === 'POST') {
+      res.setHeader('Set-Cookie', 'popup=ok; Path=/; HttpOnly; SameSite=Strict; Max-Age=300');
+    }
+    return res.end(/(?:^|; )popup=ok(?:;|$)/.test(req.headers.cookie || '') ? 'ok' : '');
+  }
   if (req.url === '/who')
     return res.end(req.headers.cookie?.match(/(?:^|; )fixture=([ab])(?:;|$)/)?.[1] || '');
   res.writeHead(404).end();
@@ -49,7 +60,7 @@ function extension(root) {
       manifest_version: 3,
       permissions: ['storage', 'tabs', 'management'],
       background: { service_worker: 'probe.js' },
-      content_scripts: [{ matches: ['http://localhost/*'], js: ['marker.js'] }],
+      content_scripts: [{ matches: ['http://localhost/*'], js: ['marker.js'], run_at: 'document_end' }],
     }),
   );
   fs.copyFileSync(join(__dirname, 'probe.js'), join(dir, 'probe.js'));
@@ -96,13 +107,51 @@ async function verify(page, label, expected) {
   );
 }
 
+// A popup leaves localhost and redirects to the exact URL used by B.
+// Its opener, not the destination, determines its storage partition.
+async function checkPopup([a, b, plain], expected, port) {
+  await a.bringToFront();
+  const read = (tab) => tab.evaluate(() => fetch('/popup-cookie').then((r) => r.text()));
+  for (const tab of [a, b, plain]) assert.equal(await read(tab), '');
+  const [popup] = await Promise.all([
+    a.waitForEvent('popup', { timeout: 10000 }),
+    a.evaluate((port) => {
+      const child = window.open('http://127.0.0.1:' + port + '/popup-return', '_blank', 'popup,width=520,height=640');
+      if (!child) throw Error('Popup did not open');
+      window.addEventListener('message', (e) => {
+        if (e.source === child && e.origin === location.origin && e.data === 'done')
+          document.body.dataset.returned = 'yes';
+      });
+    }, port),
+  ]);
+  try {
+    await popup.waitForURL(b.url(), { timeout: 10000 });
+    await verify(popup, 'popup after redirect', expected[0]);
+    await popup.evaluate(async () => {
+      const response = await fetch('/popup-cookie', { method: 'POST' });
+      if (!response.ok) throw Error('Popup write failed');
+      window.opener.postMessage('done', location.origin);
+    });
+    await a.waitForFunction(() => document.body.dataset.returned === 'yes', null, {
+      polling: 100,
+      timeout: 10000,
+    });
+  } finally {
+    await popup.close();
+  }
+  await a.bringToFront();
+  assert.equal(await read(a), 'ok');
+  for (const other of [b, plain]) assert.equal(await read(other), isolated ? '' : 'ok');
+  console.log('PASS', mode, 'popup redirect, opener callback and HttpOnly cookie scope');
+}
+
 async function run(root, control, restart) {
   const profile = join(root, 'profile');
   const port = server.address().port;
   const origin = 'http://localhost:' + port;
   const active = join(profile, 'DevToolsActivePort');
   fs.rmSync(active, { force: true });
-  const dirs = [control, resolve(official)].join(',');
+  const dirs = core ? control : [control, resolve(official)].join(',');
   const proc = spawn(
     resolve(binary),
     [
@@ -155,9 +204,22 @@ async function run(root, control, restart) {
     const tabs = pages();
     assert.ok(tabs.every(Boolean), 'Expected three startup tabs');
     const [a, b, plain] = tabs;
+    const expected = isolated ? ['a', 'b', null] : ['b', 'b', 'b'];
     const info = [];
-    for (const tab of tabs) {
+    for (const [i, tab] of tabs.entries()) {
       await tab.bringToFront();
+      await tab.waitForLoadState('domcontentloaded', { timeout: 10000 });
+      // Read the first document before any retry. A storage mismatch must
+      // fail immediately even if the content script hasn't attached yet.
+      await verify(tab, 'startup ' + labels[i], restart ? expected[i] : null);
+      try {
+        await tab.waitForSelector('body[data-ready]', { state: 'attached', timeout: 4000 });
+      } catch (error) {
+        if (error.name !== 'TimeoutError') throw error;
+        console.log('Control not attached on startup, reloading once:', labels[i]);
+        await tab.reload({ waitUntil: 'domcontentloaded', timeout: 10000 });
+        assert.equal(tab.url(), origin + '/' + labels[i]);
+      }
       info.push(await inspect(tab, tab === a && !restart ? 'write' : 'read'));
     }
     const ids = info.map((t) => t.id).sort((a, b) => a - b);
@@ -165,18 +227,22 @@ async function run(root, control, restart) {
     for (const t of info) {
       assert.deepEqual(t.ids, ids);
       assert.equal(t.windowId, info[0].windowId);
-      assert.ok(t.official && t.official === info[0].official);
+      if (core) assert.equal(t.official, null);
+      else assert.ok(t.official && t.official === info[0].official);
       assert.equal(t.previous, t === info[0] && !restart ? null : 'shared');
     }
-    const targets = await fetch(endpoint + '/json/list').then((res) => res.json());
-    const worker = 'chrome-extension://' + info[0].official + '/background/background.js';
-    assert.equal(targets.filter((t) => t.type === 'service_worker' && t.url === worker).length, 1);
+    if (!core) {
+      const targets = await fetch(endpoint + '/json/list').then((res) => res.json());
+      const worker = 'chrome-extension://' + info[0].official + '/background/background.js';
+      assert.equal(targets.filter((t) => t.type === 'service_worker' && t.url === worker).length, 1);
+    }
     console.log(
       'PASS',
       mode,
       browser.version(),
       restart ? 'restart' : 'fresh',
-      '3 standard tabs, 1 window, shared control extension, 1 official worker',
+      '3 standard tabs, 1 window, shared control extension',
+      core ? '(control only)' : '1 official worker',
     );
     if (!restart) {
       for (const tab of tabs) await verify(tab, 'fresh', null);
@@ -186,7 +252,6 @@ async function run(root, control, restart) {
       await verify(plain, 'default after A', isolated ? null : 'a');
       await b.evaluate(() => window.saveMarker('b'));
     }
-    const expected = isolated ? ['a', 'b', null] : ['b', 'b', 'b'];
     for (const [i, tab] of tabs.entries()) await verify(tab, labels[i], expected[i]);
     // A user can navigate both tabs to the exact same URL. A destination
     // must never switch the calling tab to the partition of its peer.
@@ -211,6 +276,7 @@ async function run(root, control, restart) {
       'including identical URLs and cross-site return',
     );
     if (!restart) {
+      await checkPopup(tabs, expected, port);
       for (const tab of [a, b]) {
         await tab.bringToFront();
         await virtualPasskey(tab);

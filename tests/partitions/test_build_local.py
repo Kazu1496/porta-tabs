@@ -118,6 +118,8 @@ class LocalBuildTest(unittest.TestCase):
                 patch.object(builder, "prepare_tests", return_value=self.root):
             builder.execute(self.root, "test-only", 1)
             self.assertEqual(run.call_args.args[-2:], ("--isolated", binary))
+            builder.execute(self.root, "core-only", 1)
+            self.assertEqual(run.call_args.args[-3:], ("--isolated", binary, "--core-only"))
             builder.execute(self.root, "manual", 1)
             self.assertEqual(run.call_args.args[-2:], (binary, self.root / "manual-profile"))
             build.assert_not_called()
