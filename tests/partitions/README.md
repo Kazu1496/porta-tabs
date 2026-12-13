@@ -68,4 +68,4 @@ Windows では chrome.exe、Mac では Chromium.app 内の実行ファイルを�
 - `dedicated-build` は `self-hosted`、`linux`、`x64`、`porta-chromium` の全ラベルを持つ専用ランナーで実行します。ランナーの登録や有料マシンの作成は行いません。検証専用の使い捨て VM に [Chromium のビルド依存関係](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/linux/build_instructions.md)、Git、curl、Xvfb、xauth と動作する Chromium サンドボックスが必要です。作業領域は RUNNER_TEMP です。ソース・依存関係・ビルド生成物用に余裕を持ったディスクを用意してください。
 - [ビルドスクリプト](build-linux.sh) は depot_tools と Chromium のリビジョンを固定し、依存関係の同期、パッチ適用、GN、autoninja、分離条件での E2E を実行します。実アカウント、保管庫、配布用署名は使いません。専用ランナーでの完走は未確認です。
 
-[標準ブラウザでの比較](https://github.com/Kazu1496/porta-tabs/actions/runs/49063151707) では、各タブで仮想認証器の登録・認証と改ざん・再送の拒否を検査します。公式拡張のワーカー起動は、実際の 1Password による署名を示すものではありません。[本人操作による確認手順](../passkey-lab/README.md) は別に用意しています。
+[標準ブラウザでの比較](https://github.com/Kazu1496/porta-tabs/actions/runs/49063151707) では、各タブで仮想認証器の登録・認証と改ざん・再送の拒否を検査します。現在はこれに加え、仮想認証器間でテスト用パスキーの同期を再現し、タブ A の登録に対してタブ B の署名を検証します。公式拡張のワーカー起動は、実際の 1Password による署名を示すものではありません。[本人操作による確認手順](../passkey-lab/README.md) は別に用意しています。

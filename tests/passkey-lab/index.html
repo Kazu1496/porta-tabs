@@ -18,7 +18,13 @@
         <h2 id="account">準備中…</h2>
         <button id="action" disabled></button>
         <p id="result" role="status"></p>
-        <a id="next" href="/b" target="_blank" rel="noopener" hidden>タブ B を開く ↗</a>
+        <dl id="checks" hidden>
+          <div><dt>署名・本人確認</dt><dd id="signature"></dd></div>
+          <div><dt>登録時の識別子</dt><dd id="provider"></dd></div>
+          <div><dt>タブ間の Cookie</dt><dd id="isolation"></dd></div>
+        </dl>
+        <p id="guide" aria-live="polite"></p>
+        <a id="next" href="/b" target="_blank" rel="noopener" hidden>新しくタブ B を開く ↗</a>
       </section>
       <p id="cookie"></p>
       <footer>

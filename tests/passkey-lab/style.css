@@ -102,3 +102,55 @@ footer {
   font-size: 14px;
   color: #474b6d;
 }
+#checks {
+  font-size: 14px;
+  margin: 12px 0;
+}
+#checks div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-top: 1px solid #e1e3ed;
+}
+dt {
+  color: #555975;
+}
+dd {
+  margin: 0;
+  font-weight: 650;
+}
+[data-state='isolated'] {
+  color: #067050;
+}
+[data-state='shared'] {
+  color: #b52c31;
+}
+[data-state='unknown'] {
+  color: #8e4f00;
+}
+#guide {
+  font-size: 14px;
+  color: #474b6d;
+  margin: 8px 0 0;
+}
+#guide:empty {
+  display: none;
+}
+#guide:not(:empty) + a {
+  margin-top: 16px;
+}
+@media (max-width: 480px) {
+  header {
+    gap: 10px;
+    font-size: 14px;
+  }
+  section {
+    padding: 16px;
+  }
+  h2 {
+    font-size: 18px;
+    overflow-wrap: anywhere;
+  }
+}

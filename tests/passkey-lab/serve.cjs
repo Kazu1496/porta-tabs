@@ -7,7 +7,16 @@ const { join } = require('node:path');
 const { execFile } = require('node:child_process');
 const { relyingParty } = require('./rp.cjs');
 
-async function start() {
+// Only A can confirm that its original cookie survived the write in B.
+// A missing or blocked cookie must never appear as successful isolation.
+function isolationResult({ sawA, savedB }, view, cookie) {
+  if (sawA || (view === 'a' && cookie === 'b')) return 'shared';
+  if (!savedB || !cookie) return 'unknown';
+  if (view === 'b') return 'return-to-a';
+  return view === 'a' && cookie === 'a' ? 'isolated' : 'unknown';
+}
+
+async function start({ paired = false } = {}) {
   const token = randomBytes(12).toString('hex');
   const name = 'porta_' + token;
   const files = {
@@ -18,6 +27,8 @@ async function start() {
   };
   let origin,
     rp,
+    hint,
+    verified,
     busy = false;
   const server = createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -41,8 +52,7 @@ async function start() {
       req.headers['x-porta'] !== 'lab'
     )
       return reject(403);
-    if (busy) return reject(409);
-    busy = true;
+    let locked = false;
     try {
       let data = '';
       for await (const chunk of req) {
@@ -63,13 +73,25 @@ async function start() {
           'Set-Cookie',
           name + '=' + id + '; Path=/; Max-Age=900; HttpOnly; SameSite=Strict',
         );
+      if (req.url === '/status') {
+        if (verified && body.view === 'b' && cookie === 'b') verified.savedB = true;
+        return send({
+          account: rp.account,
+          registered: rp.registered,
+          paired,
+          cookie: cookie || null,
+          hint,
+          isolation: verified && isolationResult(verified, body.view, cookie),
+        });
+      }
+      if (busy || verified) return reject(409);
+      locked = busy = true;
       switch (req.url) {
-        case '/status':
-          return send({ account: rp.account, registered: rp.registered, cookie: cookie || null });
         case '/register-options':
           return send(await rp.registration());
         case '/register': {
           const result = await rp.register(body);
+          hint = result.hint;
           mark('a');
           return send(result);
         }
@@ -77,8 +99,9 @@ async function start() {
           return send(await rp.authentication());
         case '/authenticate': {
           const result = await rp.authenticate(body);
+          verified = { sawA: cookie === 'a', savedB: false };
           mark('b');
-          return send({ ...result, sawA: cookie === 'a' });
+          return send({ ...result, sawA: verified.sawA });
         }
         default:
           return reject(404);
@@ -86,7 +109,7 @@ async function start() {
     } catch {
       return reject(400);
     } finally {
-      busy = false;
+      if (locked) busy = false;
     }
   });
   server.listen(0, '127.0.0.1');
@@ -122,4 +145,4 @@ if (require.main === module)
       server.closeAllConnections();
     }, 900000).unref();
   });
-module.exports = { start };
+module.exports = { start, isolationResult };
