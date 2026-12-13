@@ -364,12 +364,20 @@ class HomeLaunchTest(OfflineCase):
 
     def test_windows_launcher_only_probes_and_runs_home(self):
         script = (builder.REPO / 'Porta.cmd').read_text()
-        self.assertNotIn('PORTA_WSL_DISTRO', script)
-        self.assertNotIn('docker-desktop', script)
-        self.assertIn("test -x ~/porta-chromium/" + probes.VERSION + "/src/out/Porta/chrome", script)
-        self.assertLess(script.index('distro=Ubuntu-24.04'), script.index('distro=Ubuntu"'))
-        self.assertIn("'--home'", script)
-        self.assertNotIn('--setup', script)
+        binary = "porta-chromium/" + probes.VERSION + "/src/out/Porta/chrome"
+        self.assertIn('set "binary=' + binary + '"', script)
+        self.assertIn('pushd "%~dp0"', script)
+        known = '-d Ubuntu-24.04 -u porta --exec '
+        probe = known + '/usr/bin/stat -c %%n /home/porta/%binary%'
+        launch = known + '/bin/bash tests/partitions/build-linux.sh --home'
+        self.assertLess(script.index(probe), script.index(launch))
+        self.assertLess(script.index(launch), script.index('call :probe Ubuntu-24.04'))
+        self.assertIn('call :probe Ubuntu -u porta', script)
+        self.assertIn(launch + '\ngoto result', script)
+        for text in ('--setup', '--menu', 'docker-desktop', 'PORTA_WSL_DISTRO',
+                     'WSLENV', '--cd', '>nul', '2>&1', '-d "'):
+            with self.subTest(text=text):
+                self.assertNotIn(text, script)
 
 
 if __name__ == "__main__":

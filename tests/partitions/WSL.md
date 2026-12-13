@@ -4,13 +4,26 @@ WSL2 の Ubuntu で **Linux x64 版** を作ります。Windows 版 Porta、普�
 
 ## ビルド済みの Porta を開く
 
-[ソース一式](https://github.com/Kazu1496/porta-tabs/archive/refs/heads/main.zip) をすべて展開し、**Porta.cmd** をダブルクリックしてください。インストールや再ビルドは行いません。Ubuntu-24.04 → Ubuntu の順に、既定のユーザーと porta ユーザーのホームを調べます。WSL の Stopped 表示は正常です。Docker のボリュームは対象外です。
+[ソース一式](https://github.com/Kazu1496/porta-tabs/archive/refs/heads/main.zip) をすべて展開し、**Porta.cmd** をダブルクリックしてください。インストールや再ビルドは行いません。Ubuntu-24.04 の porta ユーザーで、前回の実行ファイルを絶対パスで確認します。確認できない場合は Ubuntu-24.04 と Ubuntu の既定ユーザー、Ubuntu の porta ユーザーの順に調べます。WSL の Stopped 表示は正常です。Docker のボリュームは対象外です。
 
 個人用と仕事用の 2 枚は専用の `tabs-profile` 内で毎回同じ保存領域を使います。前回開いた URL は復元しません。メニュー 5 の検証用プロファイルは別です。必要な場合は下記の公式 1Password 拡張をこのプロファイルに一度だけ導入してください。ログインの維持はサイトの設定にも依存します。
 
 - ホーム画面の検査には 2 枚とも必要です。どちらも閉じずに待ち、失敗したらすべての検証ウィンドウを終了してやり直してください。ホームは起動中だけ localhost で動作します。検索語や移動先をローカルサーバーへ送ることはありません。
 - 以前のビルドで Ctrl+T を使うと通常の共有タブになります。追加パッチを組み込むまでは起動時の 2 枚だけを使用してください。リンクからの新規タブやセッション復元の分離は未確認です。
 - 自分で別の名前の Ubuntu を登録した場合は、該当の Ubuntu で展開先に移動して `bash tests/partitions/build-linux.sh --home` を実行できます。
+
+### ビルドがあるのに起動しない場合
+
+展開した `Porta.cmd` が見えるフォルダーで PowerShell を開き、Ubuntu-24.04 の porta ユーザーで次の確認と起動を直接行えます。
+
+```powershell
+wsl.exe -d Ubuntu-24.04 -u porta --exec /usr/bin/stat -c '%A %s %n' /home/porta/porta-chromium/156.0.8078.80/src/out/Porta/chrome
+if ($LASTEXITCODE -eq 0) {
+    wsl.exe -d Ubuntu-24.04 -u porta --exec /bin/bash tests/partitions/build-linux.sh --home
+}
+```
+
+実行ファイルが見つかっても `build-linux.sh: No such file or directory` が出る場合は、まず Windows 側の展開場所を確認します。`Test-Path .\tests\partitions\build-linux.sh` が True になり、WSL から読めるローカルフォルダーで実行してください。検証ブラウザが既に開いている場合は閉じてください。
 
 ## サイドバー
 
