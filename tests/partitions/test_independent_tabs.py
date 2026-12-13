@@ -345,5 +345,32 @@ class IndependentTabsInputSafetyTest(OfflineCase):
         xtst.XTestFakeKeyEvent.assert_not_called()
 
 
+class HomeLaunchTest(OfflineCase):
+    def test_home_never_builds_or_installs_node_dependencies(self):
+        binary = self.binary(b'porta-lab-port')
+        with patch.dict(os.environ, {'DISPLAY': ':0'}):
+            builder.execute(self.root, 'home', 1)
+        self.execute_command.assert_called_once_with(
+            self.root, sys.executable, '-B', builder.REPO / 'browser/workspace.py',
+            binary, self.root / 'tabs-profile')
+        self.prepare.assert_not_called()
+        self.build.assert_not_called()
+
+    def test_home_rejects_missing_display(self):
+        self.binary()
+        with self.assertRaisesRegex(RuntimeError, 'WSLg'):
+            builder.execute(self.root, 'home', 1)
+        self.execute_command.assert_not_called()
+
+    def test_windows_launcher_only_probes_and_runs_home(self):
+        script = (builder.REPO / 'Porta.cmd').read_text()
+        self.assertNotIn('PORTA_WSL_DISTRO', script)
+        self.assertNotIn('docker-desktop', script)
+        self.assertIn("test -x ~/porta-chromium/" + probes.VERSION + "/src/out/Porta/chrome", script)
+        self.assertLess(script.index('distro=Ubuntu-24.04'), script.index('distro=Ubuntu"'))
+        self.assertIn("'--home'", script)
+        self.assertNotIn('--setup', script)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,9 +2,19 @@
 
 WSL2 の Ubuntu で **Linux x64 版** を作ります。Windows 版 Porta、普段の Chrome の設定、Windows Hello は変更しません。前の固定タブ版では、WSL 上の自動テストと 1Password の手動パスキー認証が成功しました。今回追加した一時タブは、変更版でのビルド・動作確認がまだ必要です。
 
-## すでに Ubuntu-24.04 でビルドを完了した場合
+## ビルド済みの Porta を開く
 
-今回の試作 ZIP を新しいフォルダーに展開し、`Porta-Build.cmd` と `compose.yaml` が見える場所で PowerShell を開いてください。以前の検証ブラウザを終了します。次のコマンドは、同じ Ubuntu ユーザーのホームに前回の実行ファイルが見つかったときだけメニューを開きます。
+[ソース一式](https://github.com/Kazu1496/porta-tabs/archive/refs/heads/main.zip) をすべて展開し、**Porta.cmd** をダブルクリックしてください。インストールや再ビルドは行いません。Ubuntu-24.04 → Ubuntu の順に、既定のユーザーと porta ユーザーのホームを調べます。WSL の Stopped 表示は正常です。Docker のボリュームは対象外です。
+
+個人用と仕事用の 2 枚は専用の `tabs-profile` 内で毎回同じ保存領域を使います。前回開いた URL は復元しません。メニュー 5 の検証用プロファイルは別です。必要な場合は下記の公式 1Password 拡張をこのプロファイルに一度だけ導入してください。ログインの維持はサイトの設定にも依存します。
+
+- ホーム画面の検査には 2 枚とも必要です。どちらも閉じずに待ち、失敗したらすべての検証ウィンドウを終了してやり直してください。ホームは起動中だけ localhost で動作します。検索語や移動先をローカルサーバーへ送ることはありません。
+- 以前のビルドで Ctrl+T を使うと通常の共有タブになります。追加パッチを組み込むまでは起動時の 2 枚だけを使用してください。リンクからの新規タブやセッション復元の分離は未確認です。
+- 自分で別の名前の Ubuntu を登録した場合は、該当の Ubuntu で展開先に移動して `bash tests/partitions/build-linux.sh --home` を実行できます。
+
+## 追加パッチを適用する場合
+
+ソース一式 を新しいフォルダーに展開し、`Porta-Build.cmd` と `compose.yaml` が見える場所で PowerShell を開いてください。以前の検証ブラウザを終了します。次のコマンドは、同じ Ubuntu ユーザーのホームに前回の実行ファイルが見つかったときだけメニューを開きます。
 
 ```powershell
 if (-not (Test-Path -LiteralPath '.\tests\partitions\independent-tabs.patch')) { throw '試作版のフォルダーを開いてください' }
@@ -23,7 +33,7 @@ wsl.exe -d Ubuntu-24.04 --cd "$($PWD.Path)" --exec /bin/bash tests/partitions/bu
 ## 初回
 
 1. PowerShell で `wsl -l -v` を実行し、Ubuntu の VERSION が 2 であることを確認します。Ubuntu 24.04、x64 PC、Python 3.10 以上、Ubuntu の一般ユーザーでの実行を想定しています。初回は Ubuntu を一度開いてユーザー作成を済ませてください。
-2. 今回の試作 ZIP を Windows 側にすべて展開し、ルートの **Porta-Build.cmd** をダブルクリックします。既定の WSL が Ubuntu 以外の場合は下記の PowerShell コマンドを使います。
+2. ソース一式 を Windows 側にすべて展開し、ルートの **Porta-Build.cmd** をダブルクリックします。既定の WSL が Ubuntu 以外の場合は下記の PowerShell コマンドを使います。
 3. **1** で確認します。初回は Ubuntu とその仮想ディスクを置いた Windows ドライブの両方に **空き 100 GB 以上**、Ubuntu に **メモリ 8 GB 以上** が必要です。空き 150 GB 以上、メモリ 16 GB 超が目安です。Windows 側の値を取得できないときはエクスプローラーで確認してください。ビルド中に必要な容量は変動します。
 4. もう一度開き **2** を入力します。Ubuntu のパッケージを apt と Chromium 公式の依存関係インストーラーで導入します。内容を確認し、sudo が求めたときだけ Ubuntu のパスワードを入力します。入力中は文字が表示されません。途中で再度確認が出ることがあります。
 5. 大量のダウンロードとコンパイルに数時間以上かかる場合があります。ウィンドウを開いたままにしてください。ビルド後に自動で分離テストが実行されます。最後の **PASS isolated E2E** が自動テスト全体の合格です。途中の `fresh` は起動確認、`PASS isolated core` は基本テストのみの合格です。
@@ -49,6 +59,7 @@ $env:PORTA_WSL_DISTRO = "Ubuntu-24.04"
 | 5 | WSLg で検証版を起動し、実際の 1Password 拡張で確認します。 |
 | 6 | 完成済みの検証版で、公式拡張の取得と読み込みを省いて基本テストを再実行します。テスト用パッケージの取得にはネット接続が必要です。 |
 | 7 | WSLg で起動し、追加した一時タブを確認します。 |
+| 8 | Porta を保存タブ 2 枚で起動します（`--home`）。 |
 
 - メモリ不足でコンパイルが止まった場合、Ubuntu から展開先に移動して `bash tests/partitions/build-linux.sh --jobs 2` で並列数を下げて再開できます。メニュー 1・2・3・4・5・6・7 の引数はそれぞれ `--preflight`、`--setup`、引数なし、`--test-only`、`--manual`、`--core-only`、`--tabs` です。
 - `Unexpected storage in B after A` は A のデータが B に見えている失敗です。`Unreviewed Web Store download` は拡張の配布物が検証済みハッシュと違うため、読み込む前に停止したことを示します。先に完了した基本テストの結果は有効ですが、全体は未合格です。

@@ -2,6 +2,10 @@
 
 前回の [固定 A/B タブ版](chromium.patch) では、WSL2 で保存領域の分離と再起動の自動テストに合格し、利用者が 1Password のパスキー認証に成功しました。今回の [追加パッチ](independent-tabs.patch) はソースへの適用・取り消しと標準版での比較試験まで確認済みです。追加パッチを組み込んだ実行ファイルは未検証です。配布中の Porta 0.6.1 に変更はありません。
 
+## 保存タブのホーム
+
+[Porta.cmd またはメニュー 8](WSL.md) は従来の固定 A/B の保存領域を専用プロファイルで使用します。ホーム画面は同じ名前で異なる値の HttpOnly Cookie を設定し、両タブが書き込みを確認した後で再読してから検索欄を有効にします。ブラウザの履歴や拡張の保存先は共通です。標準 Chrome の同一コンテキストでの拒否と別コンテキストでの成功は CI で確認し、変更版自体の保存領域は専用ビルドの E2E で検証します。
+
 ## 新しい一時タブの実験
 
 [WSL のメニュー 7](WSL.md) または専用プロファイルと `--porta-independent-tabs` を指定した起動が対象です。通常ウィンドウで Ctrl+T または ＋ から空の新規タブを作る経路で、ブラウザがランダムな UUID を割り当てます。タブごとの保存領域はメモリ上に置きます。起動時の空白タブは共有領域です。拡張設定はプロファイル単位です。履歴やダウンロードなどを含めた完全なプライバシー分離は提供しません。
@@ -73,7 +77,7 @@ Xvfb を使わない場合は先頭の `xvfb-run -a env PORTA_LIVE_TABS=1` を�
 
 ### GitHub Actions でビルドする場合
 
-[Build Chromium and verify isolated tabs](https://github.com/Kazu1496/porta-tabs/actions/workflows/browser-build.yml) は対象のパッチを含むブランチで手動実行します。配布中の main には今回の追加パッチはありません。パッチ版の成否は `dedicated-build` で判断します。
+[Build Chromium and verify isolated tabs](https://github.com/Kazu1496/porta-tabs/actions/workflows/browser-build.yml) は対象のパッチを含むブランチで手動実行します。パッチ版の成否は `dedicated-build` で判断します。
 
 - `hosted-capacity` は標準 Ubuntu ランナーで空き容量を検査します。[実測](https://github.com/Kazu1496/porta-tabs/actions/runs/49062937845) は空き 13 GB、2 CPU、メモリ 7.7 GiB でした。空き容量が 100 GB を下回る場合はビルド前に停止します。
 - `dedicated-build` は `self-hosted`、`linux`、`x64`、`porta-chromium` の全ラベルを持つ専用ランナーで実行します。ランナーの登録や有料マシンの作成は行いません。検証専用の使い捨て VM に [Chromium のビルド依存関係](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/linux/build_instructions.md)、Git、curl、Xvfb、xauth と動作する Chromium サンドボックスが必要です。作業領域は RUNNER_TEMP です。ソース・依存関係・ビルド生成物用に余裕を持ったディスクを用意してください。

@@ -1,6 +1,6 @@
 # Mac と Windows で Docker を使う
 
-Docker Desktop を Linux コンテナで起動し、今回の試作 ZIP を展開します。ターミナルまたは PowerShell で `compose.yaml` があるフォルダを開きます。Compose v2 と BuildKit を使います。最初のイメージ作成にはネット接続が必要です。
+Docker Desktop を Linux コンテナで起動し、[ソース一式](https://github.com/Kazu1496/porta-tabs/archive/refs/heads/main.zip) を展開します。ターミナルまたは PowerShell で `compose.yaml` があるフォルダを開きます。Compose v2 と BuildKit を使います。最初のイメージ作成にはネット接続が必要です。
 
 ## ビルド済みデータを再利用する場合
 

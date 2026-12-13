@@ -88,12 +88,12 @@ def preflight(work, action, requested_jobs=None):
     if work.exists() and any(work.iterdir()) and (
             not owned.is_file() or owned.read_text() != REVISION):
         raise RuntimeError(f"別の用途のフォルダーを保護するため停止します: {work}")
-    if action in ("test-only", "manual", "tabs", "core-only") and not (work / "src/out/Porta/chrome").is_file():
+    if action in ("test-only", "manual", "tabs", "home", "core-only") and not (work / "src/out/Porta/chrome").is_file():
         raise RuntimeError("検証版が見つかりません。先にビルドを完了してください。")
     ram = available_ram()
     jobs = requested_jobs or max(1, min(8, len(os.sched_getaffinity(0)) // 2, ram // (2 * 1024**3)))
     print(f"Linux x64  {distro or ''}  RAM {ram / 1024**3:.1f} GiB  並列数 {jobs}\n保存先 {work}")
-    if action in ("test-only", "manual", "tabs", "core-only"):
+    if action in ("test-only", "manual", "tabs", "home", "core-only"):
         return jobs
     free = shutil.disk_usage(probe).free
     host = windows_free(distro) if distro else None
@@ -232,8 +232,11 @@ def execute(work, action, jobs):
         if action == "compile-only":
             print(f"ビルド完了: {binary} (テスト未実施)")
             return
-        if action in ("manual", "tabs") and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+        if action in ("manual", "tabs", "home") and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
             raise RuntimeError("画面がありません。WSLg の設定を確認してください。")
+        if action == "home":
+            run(work, sys.executable, "-B", REPO / "browser/workspace.py", binary, work / "tabs-profile")
+            return
         if action == "tabs":
             require_independent_tabs(binary)
             print("独立タブの検証モード: 起動時の通常タブは共有領域です。"
@@ -259,7 +262,7 @@ def execute(work, action, jobs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    for mode in ("menu", "preflight", "setup", "compile-only", "test-only", "manual", "tabs", "core-only", "stock-control"):
+    for mode in ("menu", "preflight", "setup", "compile-only", "test-only", "manual", "tabs", "home", "core-only", "stock-control"):
         modes.add_argument("--" + mode, dest="action", action="store_const", const=mode)
     parser.add_argument("--jobs", type=int)
     args = parser.parse_args()
@@ -276,15 +279,16 @@ Porta   Chromium {VERSION} / Linux 検証版
   5   1Password パスキーを手動確認 (WSLg・テスト用保管庫)
   6   基本テストのみ (1Password 公式拡張の取得を省略)
   7   独立タブを手動確認 (WSLg・Ctrl+T / ＋・専用プロファイル)
+  8   Porta を開く (個人用・仕事用の保存タブ / WSLg)
   0   終了
 """)
         choice = input("番号を入力してください > ").strip()
         if choice in ("", "0"):
             return
         action = {"1": "preflight", "2": "setup", "3": "build", "4": "test-only",
-                  "5": "manual", "6": "core-only", "7": "tabs"}.get(choice)
+                  "5": "manual", "6": "core-only", "7": "tabs", "8": "home"}.get(choice)
         if not action:
-            parser.error("0 ～ 7 を選んでください。")
+            parser.error("0 ～ 8 を選んでください。")
     if action == "stock-control":
         # Exercise the container's browser sandbox before a long compilation.
         # This control must never reuse the isolated build's profile or files.

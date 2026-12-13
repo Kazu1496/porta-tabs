@@ -1,0 +1,130 @@
+"""Start Porta's two persistent Chromium tabs. No CDP or access to site data."""
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import mmap
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import threading
+
+ROOT = Path(__file__).resolve().parent
+SLOTS = {"a": "個人用", "b": "仕事用"}
+
+
+class Probe:
+    """Both writes must finish before either read can count as proof of isolation."""
+
+    def __init__(self):
+        self.name = "porta_" + secrets.token_hex(12)
+        self.values = {slot: secrets.token_hex(16) for slot in SLOTS}
+        self.issued = set()
+        self.arrived = set()
+        self.verified = set()
+        self.failed = False
+        self.lock = threading.Lock()
+
+    def check(self, slot, cookies):
+        with self.lock:
+            if self.failed:
+                return "blocked", None
+            prefix = self.name + "="
+            values = [item.strip()[len(prefix):] for item in cookies.split(";")
+                      if item.strip().startswith(prefix)]
+            if slot not in self.issued:
+                self.issued.add(slot)
+                return "wait", f"{prefix}{self.values[slot]}; Path=/check/; HttpOnly; SameSite=Strict"
+            if values != [self.values[slot]]:
+                self.failed = True
+                return "blocked", None
+            self.arrived.add(slot)
+            if len(self.arrived) == len(SLOTS):
+                self.verified.add(slot)
+            return ("ready" if len(self.verified) == len(SLOTS) else "wait"), None
+
+
+class Home(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(5)
+
+    def reply(self, status, content=b"", mime="text/plain", cookie=None):
+        self.send_response(status)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
+                         "style-src 'self'; connect-src 'self'; img-src 'self'; "
+                         "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def valid_host(self):
+        return self.headers.get_all("Host") == [self.server.host]
+
+    def do_GET(self):
+        if not self.valid_host():
+            return self.reply(403)
+        if self.path in ("/a", "/b"):
+            slot = self.path[1]
+            hint = ("Ctrl + T で一時タブを追加できます。" if self.server.temporary else
+                    "このビルドでは新規タブは共有領域です。起動時の2枚を使ってください。")
+            html = self.server.template.replace("@slot@", slot).replace("@label@", SLOTS[slot]).replace("@hint@", hint)
+            return self.reply(200, html.encode(), "text/html")
+        if self.path in self.server.assets:
+            return self.reply(200, *self.server.assets[self.path])
+        self.reply(404)
+
+    def do_POST(self):
+        if (not self.valid_host() or self.headers.get_all("Origin") != ["http://" + self.server.host]
+                or self.headers.get("X-Porta-Check") != "1" or self.path not in ("/check/a", "/check/b")):
+            return self.reply(403)
+        state, cookie = self.server.probe.check(self.path[-1], self.headers.get("Cookie", ""))
+        self.reply(200, state.encode(), cookie=cookie)
+
+
+@contextmanager
+def serve(temporary=False):
+    with ThreadingHTTPServer(("127.0.0.1", 0), Home) as server:
+        server.host = f"localhost:{server.server_port}"
+        server.temporary = temporary
+        server.template = (ROOT / "home.html").read_text(encoding="utf-8")
+        server.assets = {"/" + name: ((ROOT / name).read_bytes(), mime) for name, mime in (
+            ("home.js", "text/javascript"), ("home.css", "text/css"), ("porta.svg", "image/svg+xml"))}
+        server.probe = Probe()
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.host
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def launch(binary, profile):
+    # The original fixed-slot build can use both home tabs without recompiling.
+    with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        if image.find(b"porta-lab-port") == -1:
+            raise RuntimeError("Porta の固定タブ対応ビルドが必要です。")
+        temporary = image.find(b"porta-independent-tabs") != -1
+    with serve(temporary) as host:
+        print("個人用・仕事用の両方で Cookie 分離を確認してから、テスト用アカウントでお試しください。", flush=True)
+        subprocess.run([binary, "--user-data-dir=" + str(profile), "--no-first-run",
+                        "--no-default-browser-check", "--disable-background-mode",
+                        "--porta-lab-port=" + host.split(":")[1],
+                        *(["--porta-independent-tabs"] if temporary else []),
+                        *(f"http://{host}/{slot}" for slot in SLOTS)], check=True)
+
+
+if __name__ == "__main__":
+    try:
+        launch(Path(sys.argv[1]), Path(sys.argv[2]))
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Porta を起動できませんでした。{error}")
