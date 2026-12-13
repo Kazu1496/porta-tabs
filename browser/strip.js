@@ -117,6 +117,7 @@
       add.setAttribute('aria-label', add.title);
       add.append(icon('plus'));
       add.onclick = () => {
+        if (!tabs.includes(source)) return;
         $('#quick').value = '';
         location.replace('#child-' + source.id + '-' + ++sequence);
       };
@@ -128,7 +129,8 @@
     const q = $('#quick').value.trim().toLowerCase();
     const items = rows.flatMap(row => row.tabs ? row.tabs.map(tab => ({
       session:row, slot:row.slot, tabId:tab.id, label:tab.title || 'タブ', page:tab.url, active:tab.active,
-      click:() => chrome.tabs.update(tab.id, {active:true}), remove:() => chrome.tabs.remove(tab.id),
+      click:() => tabs.includes(tab) && chrome.tabs.update(tab.id, {active:true}),
+      remove:() => tabs.includes(tab) && chrome.tabs.remove(tab.id),
     })) : [row]);
     const matches = items.filter(row =>
       [title, row.session?.label, row.label, row.url, row.page].join(' ').toLowerCase().includes(q));
@@ -198,8 +200,8 @@
       }
       if (panel) {
         group('その他のタブ', tabs.filter(t => !Object.values(ids).includes(t.id)).map(t => ({
-          label:t.title || 'タブ', page:t.url, active:t.active, click:() => chrome.tabs.update(t.id, {active:true}),
-          remove:shell ? () => chrome.tabs.remove(t.id) : undefined,
+          label:t.title || 'タブ', page:t.url, active:t.active, click:() => tabs.includes(t) && chrome.tabs.update(t.id, {active:true}),
+          remove:shell ? () => tabs.includes(t) && chrome.tabs.remove(t.id) : undefined,
         })));
       }
     }
@@ -241,17 +243,27 @@
       if (revision !== ticket) return;
       tabs = current;
       ids = {a:state[id + ':a'], b:state[id + ':b']};
-      if (shell && (sessions || current.some(t => t.sessionId?.startsWith('porta:')))) {
+      const sessionBuild = current.some(t => t.sessionId?.startsWith('porta:'));
+      if (shell && (sessions || sessionBuild)) {
         sessions = PortaSessions.group(current, id, state);
         ids = {};
         for (const row of sessions) {
-          if (row.slot) ids[row.slot] = (row.tabs.find(t => t.active) || row.tabs[0]).id;
+          if (row.slot && state[id + ':' + row.slot]) {
+            ids[row.slot] = (row.tabs.find(t => t.active) || row.tabs[0]).id;
+          }
         }
         const plus = $('#plus');
         plus.lastChild.textContent = '新しいセッション';
         plus.title = '新しい一時セッションを作成';
         plus.setAttribute('aria-label', plus.title);
+      } else if (!shell && sessionBuild) {
+        const plus = $('#plus');
+        plus.lastChild.textContent = '新しいセッション';
+        plus.onclick = () => explain('新しいセッション',
+          '別のログイン状態で開くには、常設サイドバーの「新しいセッション」を押してください。' +
+          'Ctrl+T は選択中のセッションでログイン状態を共有します。通常タブでは新しい一時セッションを開きます。');
       }
+      $('#plus').disabled = false;
       active = Object.keys(ids).find(slot => tabs.some(t => t.active && t.id === ids[slot]));
       $('#newSite').disabled = !active;
     }
@@ -327,7 +339,19 @@
     if (native) {
       chrome.storage.onChanged.addListener(refresh);
       if (panel) {
-        for (const event of ['onActivated','onUpdated','onCreated','onRemoved','onAttached','onDetached','onMoved','onReplaced'])
+        $('#plus').disabled = true;
+        chrome.tabs.onDetached.addListener(tabId => {
+          if (tabs.some(tab => tab.id === tabId)) {
+            tabs = tabs.filter(tab => tab.id !== tabId);
+            if (sessions) {
+              for (const row of sessions) row.tabs = row.tabs.filter(tab => tab.id !== tabId);
+              sessions = sessions.filter(row => row.tabs.length);
+            }
+            draw();
+          }
+          refresh();
+        });
+        for (const event of ['onActivated','onUpdated','onCreated','onRemoved','onAttached','onMoved','onReplaced'])
           chrome.tabs[event].addListener(refresh);
       } else {
         $('#pin').hidden = false;

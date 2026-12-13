@@ -40,6 +40,7 @@ async function run() {
       await page.goto(origin + '/' + slot);
       await page.locator('html[data-strip="extension"] #pin').waitFor();
       await page.locator('#status[data-ready]').waitFor();
+      assert.match(await page.locator('#status').textContent(), /個人用と仕事用.*分離.*同じセッション.*共有/);
     }
     await a.bringToFront();
     if (process.env.PORTA_HOME_SCREENSHOT) await a.screenshot({path:process.env.PORTA_HOME_SCREENSHOT});
@@ -59,6 +60,9 @@ async function run() {
     const panel = await context.newPage();
     await panel.goto('chrome-extension://' + extension + '/panel.html');
     await panel.locator('.siteTitle', {hasText:'資料'}).waitFor();
+    await panel.locator('#plus').click();
+    assert.match(await panel.locator('#message').textContent(), /Ctrl .*一時タブ/);
+    await panel.locator('#info .primary').click();
     await panel.locator('.site[data-slot="a"] button').click();
     await a.waitForFunction(() => document.visibilityState === 'visible');
     assert.equal(b.url(), origin + '/home.css');
@@ -116,7 +120,11 @@ async function run() {
         sessionId:tab.id === work ? 'porta:work' : tab.id === personal || tab.url?.endsWith('/home.js')
           ? 'porta:personal' : 'porta:other'}));
     }, {personal,work});
-    await panel.reload();
+    await panel.goto('chrome-extension://' + extension + '/panel.html');
+    await panel.getByRole('button', {name:'新しいセッション'}).click();
+    assert.match(await panel.locator('#message').textContent(), /常設サイドバー.*新しいセッション.*Ctrl\+T.*選択中.*共有/);
+    await panel.goto('chrome-extension://' + extension + '/panel.html?window=' + windowId);
+    await panel.waitForURL(/#wide$/);
     const child = await context.newPage();
     await child.goto(origin + '/home.js');
     await showPanel();

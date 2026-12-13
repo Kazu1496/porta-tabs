@@ -63,7 +63,7 @@ async function start() {
       if (state === 'ready') {
         for (const control of controls) control.disabled = false;
         statusLine.dataset.ready = '';
-        statusLine.textContent = 'このタブの Cookie はほかの保存タブと共有されません。';
+        statusLine.textContent = '個人用と仕事用の Cookie の分離を確認しました。同じセッションのタブはログイン状態を共有します。';
         return;
       }
       if (state !== 'wait') break;
