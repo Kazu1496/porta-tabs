@@ -35,6 +35,22 @@ async function test() {
     assert.equal(await js('typeof require+":"+typeof window.porta'), 'undefined:undefined');
     assert.equal(await js('document.body.innerText.includes("secret-")'), false);
   }
+  // The final click destroys the frame before executeJavaScript can return
+  // on some runners. Resolve coordinates first, then wait on the parent side.
+  async function clickToClose(selector) {
+    const point = await js(`(() => {
+      const button = document.querySelector(${JSON.stringify(selector)});
+      if (!button || button.disabled) throw Error('Expected an enabled button');
+      const rect = button.getBoundingClientRect();
+      return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+    })()`);
+    const closed = once(modal, 'closed', { signal: AbortSignal.timeout(8000) });
+    modal.focus();
+    for (const type of ['mouseDown', 'mouseUp']) {
+      modal.webContents.sendInputEvent({ type, ...point, button: 'left', clickCount: 1 });
+    }
+    await closed;
+  }
   async function shot(name) {
     if (!process.env.PORTA_SCREENSHOT) return;
     await sleep(200);
@@ -50,12 +66,12 @@ async function test() {
   assert.equal(await js('document.querySelector("#confirm").disabled'), true);
   await js('document.querySelectorAll(".row")[1].click()');
   await shot('chooser');
-  await js('document.querySelector("#confirm").click()');
+  await clickToClose('#confirm');
   assert.equal(await result, options[1]);
   result = start([options[0]]);
   await open();
   await shot('single');
-  await js('document.querySelector("#cancel").click()');
+  await clickToClose('#cancel');
   assert.equal(await result, null);
   result = start([...options, ...options]);
   await open();
@@ -93,7 +109,7 @@ async function test() {
   assert.ok(await js('document.querySelector("#verb").textContent==="閉じる"'));
   assert.ok(await js('!document.querySelector("#settings").hidden'));
   await shot('provider');
-  await js('document.querySelector("#confirm").click()');
+  await clickToClose('#confirm');
   assert.equal(await result, null);
   assert.equal(opened, 0);
   result = provider(async () => ({
@@ -130,7 +146,7 @@ async function test() {
   await wait(() => js('document.querySelector("#providers").dataset.state==="enabled"'));
   assert.ok(await js('document.querySelector("#verb").textContent==="閉じる"'));
   await shot('detected');
-  await js('document.querySelector("#confirm").click()');
+  await clickToClose('#confirm');
   assert.equal(await result, null);
   console.log('Modal selection, search, cancellation, navigation guard and provider status passed');
 }
