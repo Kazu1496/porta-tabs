@@ -47,12 +47,35 @@ const site = `<!doctype html><meta charset="utf-8">
  });
 </script>`;
 
+const workspace = 'https://workspace.example.test';
+const openerPage = `<!doctype html><title>Workspace</title>
+<button id="signin">Sign in</button>
+<script>
+ let child;
+ document.querySelector('#signin').onclick=()=>{
+   child=window.open('${origin}/authorize', 'provider', 'popup,width=500,height=640');
+ };
+ window.onmessage=(event)=>{
+   if(event.source===child && event.origin==='${origin}' && event.data==='complete')
+     document.title='Signed in';
+ };
+</script>`;
+const complete = `<button id="complete">Complete</button>
+<script>
+ document.querySelector('#complete').onclick=()=>{
+   document.cookie='account=updated; Secure; Path=/; Max-Age=600';
+   window.opener.postMessage('complete','${workspace}');
+   window.close();
+ };
+</script>`;
 app.on('session-created', (session) => {
-  session.protocol.handle('https', (request) =>
-    new URL(request.url).origin === origin
-      ? new Response(site, { headers: { 'Content-Type': 'text/html' } })
-      : new Response(null, { status: 404 }),
-  );
+  session.protocol.handle('https', (request) => {
+    const url = new URL(request.url);
+    const html = (body) => new Response(body, { headers: { 'Content-Type': 'text/html' } });
+    if (url.origin === workspace) return html(openerPage);
+    if (url.origin !== origin) return new Response(null, { status: 404 });
+    return html(url.pathname === '/authorize' ? site + complete : site);
+  });
 });
 app.on('window-all-closed', () => app.quit());
 app

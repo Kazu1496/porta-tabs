@@ -929,7 +929,16 @@ dialog small,
   opacity: 0.35;
   cursor: default;
 }
+#controls #closePopup {
+  color: #5041c4;
+  background: #efedff;
+  font-weight: 600;
+}
+#controls #closePopup:hover {
+  background: #e3dfff;
+}
 #bar {
+  min-width: 0;
   height: 36px;
   border: 1px solid #e0e3ef;
   border-radius: 10px;

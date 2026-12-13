@@ -2,46 +2,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { address, safe, destination } = require('./pages');
 const { profile } = require('./onepassword');
 const { validate } = require('../app/model');
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 
-function address(input) {
-  const value = String(input).trim();
-  let u;
-  try {
-    u = new URL(/^[a-z][\w+.-]*:/i.test(value) ? value : 'https://' + value);
-  } catch {}
-  if (
-    !u ||
-    u.username ||
-    u.password ||
-    !(
-      u.protocol === 'https:' ||
-      (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname))
-    )
-  )
-    throw Error('HTTPS のアドレスを入力してください。');
-  return u.href;
-}
-function destination(input) {
-  const value = String(input || '').trim();
-  if (!value) throw Error('検索語か URL を入力してください。');
-  // Do not turn explicit schemes or pasted credentials into search queries.
-  if (
-    /^[a-z][\w+.-]*:/i.test(value) ||
-    (!/[\s]/.test(value) && (/[.@。]/.test(value) || value === 'localhost'))
-  )
-    return address(value);
-  return 'https://www.google.com/search?q=' + encodeURIComponent(value);
-}
-function safe(url) {
-  try {
-    return address(url) === url;
-  } catch {
-    return false;
-  }
-}
 class Store {
   constructor(root) {
     this.file = path.join(root, 'tabs.json');

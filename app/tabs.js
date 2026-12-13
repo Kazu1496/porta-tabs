@@ -117,12 +117,14 @@ function display(next, action) {
     $('#back').disabled = !t.back;
     $('#forward').disabled = !t.forward;
     $('#reload').disabled = !t.url;
-    $('#keep').hidden = !t.temp;
+    input.readOnly = !!t.popup;
+    $('#closePopup').hidden = !t.popup;
+    $('#keep').hidden = !t.temp || t.popup;
     $('#key').hidden = !next.shared.showKey;
     $('#key').title = next.shared.autofill
       ? '1Password で自動入力'
       : '1Password デスクトップアプリを開く';
-    $('#outside').hidden = !next.shared.browser;
+    $('#outside').hidden = !next.shared.browser || t.popup;
     $('#outside').disabled = !t.url.startsWith('https://');
     $('#bar').classList.toggle('waiting', t.loading);
     $('#blank h2').textContent = t.error ? '接続できません' : '新しい独立タブ';
@@ -296,6 +298,7 @@ if (desktop) {
       controls.forEach((c) => (c.disabled = false));
     }
   };
+  $('#closePopup').onclick = () => run('closePopup', snapshot.current);
   $('#outside').onclick = () => run('external');
   $('#apply').onclick = () => apply(false);
   $('#store').onclick = () => apply(true);

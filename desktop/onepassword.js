@@ -1,4 +1,5 @@
 'use strict';
+const { visiblePage } = require('./pages');
 const { version } = require('../package.json');
 const { domainToASCII } = require('node:url');
 const sdkError =
@@ -141,7 +142,7 @@ class Autofill {
   }
   async perform(id) {
     const tabs = this.tabs,
-      t = tabs.items.get(id);
+      t = visiblePage(tabs.items.get(id));
     const options = tabs.store.shared.autofill;
     if (!options || !t || tabs.current !== id || t.error)
       throw Error('1Password 設定を確認してください。');
@@ -155,7 +156,7 @@ class Autofill {
       if (
         tabs.current !== id ||
         tabs.selection !== epoch ||
-        tabs.items.get(id) !== t ||
+        visiblePage(tabs.items.get(id)) !== t ||
         tabs.store.shared.autofill !== options ||
         wc.isDestroyed() ||
         wc.mainFrame !== frame ||
@@ -221,16 +222,19 @@ function bindPasskeys(tabs, t, select = choose) {
   const handler = async (_event, details, callback) => {
     let id;
     try {
+      const page = visiblePage(t);
       const epoch = tabs.selection;
       const active = () =>
         tabs.current === t.row.id &&
         tabs.selection === epoch &&
         tabs.items.get(t.row.id) === t &&
-        !t.wc.isDestroyed() &&
+        visiblePage(t) === page &&
+        !page.error &&
+        !page.wc.isDestroyed() &&
         !!details.frame &&
-        details.frame === t.wc.mainFrame;
+        details.frame === page.wc.mainFrame;
       if (!active() || !details.accounts.length) return;
-      const url = new URL(t.wc.getURL());
+      const url = new URL(page.wc.getURL());
       const rp = domainToASCII(details.relyingPartyId);
       if (
         !rp ||
@@ -238,7 +242,7 @@ function bindPasskeys(tabs, t, select = choose) {
         !(url.hostname === rp || url.hostname.endsWith('.' + rp))
       )
         return;
-      const selected = await select(tabs.win, url.host, details.accounts, true, { source: t.wc });
+      const selected = await select(tabs.win, url.host, details.accounts, true, { source: page.wc });
       if (active() && details.accounts.includes(selected)) id = selected.credentialId;
     } catch {
       /* Dismissed or closed. */

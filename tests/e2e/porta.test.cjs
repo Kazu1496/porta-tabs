@@ -101,8 +101,7 @@ test('same site: isolated cookies and local storage, only saved sessions survive
   assert.equal(await sites.count(), 1);
 });
 
-test('1Password: configure a vault, cancel, filter matching accounts and confirm an in-tab fill', async (t) => {
-  const { page, app } = await launch(t);
+async function configureVault(page) {
   await page.locator('#preferences').click();
   await page.locator('#useFill').check();
   await page.locator('#account').fill('Demo');
@@ -110,23 +109,29 @@ test('1Password: configure a vault, cancel, filter matching accounts and confirm
   await page.locator('#vault').selectOption({ label: 'Test vault' });
   await page.locator('#apply').click();
   await page.locator('#setup').waitFor({ state: 'hidden' });
+}
+
+async function choose(app, page) {
+  const [picker] = await Promise.all([
+    app.waitForEvent('window', { timeout: 12000 }),
+    page.locator('#key').click(),
+  ]);
+  await picker.getByText('accounts.example.test', { exact: true }).waitFor();
+  assert.equal(await picker.getByRole('radio').count(), 5);
+  assert.equal(await picker.getByText('Other site').count(), 0);
+  assert.equal(await picker.locator('#confirm').isDisabled(), true);
+  return picker;
+}
+
+test('1Password: configure a vault, cancel, filter matching accounts and confirm an in-tab fill', async (t) => {
+  const { page, app } = await launch(t);
+  await configureVault(page);
   await search(page, origin);
   await active(page, empty);
-  async function choose() {
-    const [picker] = await Promise.all([
-      app.waitForEvent('window', { timeout: 12000 }),
-      page.locator('#key').click(),
-    ]);
-    await picker.getByText('accounts.example.test', { exact: true }).waitFor();
-    assert.equal(await picker.getByRole('radio').count(), 5);
-    assert.equal(await picker.getByText('Other site').count(), 0);
-    assert.equal(await picker.locator('#confirm').isDisabled(), true);
-    return picker;
-  }
-  const cancelled = await choose();
+  const cancelled = await choose(app, page);
   await Promise.all([cancelled.waitForEvent('close'), cancelled.locator('#cancel').click()]);
   await active(page, empty);
-  const picker = await choose();
+  const picker = await choose(app, page);
   await picker.getByLabel('候補を検索').fill('stud');
   const row = picker.getByRole('radio', { name: 'Studio' });
   await row.click();
@@ -188,4 +193,67 @@ test('local passkey kit: register on A, sign on independent B via simulated sync
     await b.locator('#cookie').filter({ hasText: /B$/ }).waitFor({ state: 'attached' });
     assert.equal(a.url(), b.url());
   });
+});
+
+test('popup: keep the opener and its site data in the same tab, separate other tabs', async (t) => {
+  const { page, app } = await launch(t);
+  const address = page.getByLabel('アドレス', { exact: true });
+  await configureVault(page);
+  const workspace = 'https://workspace.example.test/';
+  const popup = page.locator('#closePopup');
+  async function visit(url) {
+    await address.fill(url);
+    await address.press('Enter');
+  }
+  await search(page, origin + 'bob');
+  await active(page, 'account=bob / bob');
+  await page.locator('#plus').click();
+  await visit(origin + 'alice');
+  await active(page, 'account=alice / alice');
+  await visit(workspace);
+  await active(page, 'Workspace');
+  const parent = app.context().pages().find((p) => p.url() === workspace);
+  async function open() {
+    await parent.locator('#signin').click();
+    await popup.waitFor();
+    await page.waitForFunction(
+      (url) => document.querySelector('#address').value === url,
+      origin + 'authorize',
+    );
+    assert.equal(await page.locator('#tabs .opened').count(), 2);
+    assert.ok(await page.locator('#keep').isHidden());
+    const child = app.context().pages().find((p) => p.url() === origin + 'authorize');
+    await child.locator('#complete').waitFor();
+    assert.equal(await child.title(), 'account=alice / alice');
+    assert.equal(await child.evaluate(() => !!window.opener), true);
+    assert.equal(
+      await child.evaluate(() => typeof require + ':' + typeof window.porta),
+      'undefined:undefined',
+    );
+    assert.equal(await child.evaluate(() => window.open('/nested', '_blank', 'popup') === null), true);
+    return child;
+  }
+  const child = await open();
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
+  await page.locator('#tabs .siteName').filter({ hasText: 'account=bob' }).click();
+  await popup.waitFor({ state: 'hidden' });
+  await page.locator('#tabs .siteName').filter({ hasText: 'Workspace' }).click();
+  await popup.waitFor();
+  await Promise.all([child.waitForEvent('close'), popup.click()]);
+  await popup.waitFor({ state: 'hidden' });
+  assert.equal(await address.inputValue(), workspace);
+  const retry = await open();
+  const picker = await choose(app, page);
+  await picker.getByRole('radio', { name: 'Studio' }).click();
+  await picker.locator('#confirm').click();
+  await retry.waitForFunction(() => document.title === 'Studio filled');
+  assert.equal(await parent.title(), 'Workspace');
+  await retry.locator('#complete').click();
+  await popup.waitFor({ state: 'hidden' });
+  await active(page, 'Signed in');
+  await visit(origin);
+  await active(page, 'account=updated / alice');
+  await page.locator('#tabs .siteName').filter({ hasText: 'account=bob' }).click();
+  await visit(origin);
+  await active(page, 'account=bob / bob');
 });

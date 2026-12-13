@@ -7,6 +7,7 @@ const { passkeyStatus } = require('./passkey-status');
 const { Autofill } = require('./onepassword');
 const { Updater } = require('./updater');
 const { Store } = require('./store');
+const { visiblePage } = require('./pages');
 const { Tabs } = require('./tabs');
 const page = join(__dirname, '../app/index.html');
 let win;
@@ -71,7 +72,7 @@ async function boot(opts = {}) {
       if (msg.op === 'fill') return { result: await autofill.fill(msg.id) };
       if (msg.op === 'platform') return { result: process.platform };
       if (msg.op === 'passkeySettings' && process.platform === 'win32') {
-        const wc = tabs.items.get(tabs.current)?.wc;
+        const wc = visiblePage(tabs.items.get(tabs.current))?.wc;
         const url = wc?.getURL();
         const host = url?.startsWith('https://') ? new URL(url).host : '';
         await present(
@@ -101,7 +102,9 @@ async function boot(opts = {}) {
             return;
           }
           if (msg.op === 'install' || msg.op === 'external') {
-            const url = msg.op === 'external' ? tabs.items.get(tabs.current)?.wc.getURL() : null;
+            const tab = tabs.items.get(tabs.current);
+            if (msg.op === 'external' && tab?.popup) throw Error('ポップアップを閉じてください。');
+            const url = msg.op === 'external' ? tab?.wc.getURL() : null;
             if (msg.op === 'external' && !url?.startsWith('https://'))
               throw Error('HTTPS サイトを開いてください。');
             return companion(root, store.shared.browser, url, find, opts.start);
