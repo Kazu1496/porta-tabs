@@ -18,6 +18,18 @@
   <p id="message"></p>
   <form method="dialog"><button class="primary">閉じる</button></form>
 </dialog>
+<dialog id="onePassword" aria-labelledby="passwordTitle">
+  <h2 id="passwordTitle">1Password 設定</h2>
+  <p>このプロファイルの全セッションで、同じ公式拡張を使えます。</p>
+  <h3>初めて追加する場合</h3>
+  <p>Chrome ウェブストアで「Chrome に追加」を選び、権限を確認して追加を承認してください。</p>
+  <button type="button" class="primary" id="passwordStore">公式ストアを開く</button>
+  <p id="storeError" role="alert" hidden>ストアを開けませんでした。もう一度お試しください。</p>
+  <h3>追加済みの場合</h3>
+  <p>再インストールは不要です。ツールバーの「拡張機能」から 1Password を開きます。</p>
+  <p>サインインやロック解除は 1Password の公式画面で行ってください。</p>
+  <form method="dialog"><button>閉じる</button></form>
+</dialog>
 <dialog id="bookmark" aria-labelledby="saveTitle">
   <h2 id="saveTitle">サイトを追加</h2>
   <form id="saveSite" autocomplete="off">

@@ -253,6 +253,35 @@ async function run() {
     await panel.waitForURL(/#wide$/);
     await panel.setViewportSize({width:252,height:830});
     assert.equal(await panel.locator('#quick').inputValue(), '');
+    await panel.locator('#collapse').click();
+    await panel.waitForURL(/#rail$/);
+    await panel.getByRole('button', {name:'1Password 設定'}).click();
+    await panel.waitForURL(/#wide$/);
+    const setup = panel.getByRole('dialog', {name:'1Password 設定'});
+    await setup.getByRole('heading', {name:'追加済みの場合'}).waitFor();
+    assert.match(await setup.innerText(), /全セッション/);
+    assert.match(await setup.innerText(), /1Password の公式画面/);
+    assert.equal(await setup.getByRole('textbox').count(), 0);
+    assert.ok(await setup.evaluate(el => el.scrollWidth <= el.clientWidth));
+    if (process.env.PORTA_FRAME_PREVIEW) await panel.screenshot({path:process.env.PORTA_FRAME_PREVIEW + '-onepassword.png'});
+    const previous = await panel.evaluate(async () => (await chrome.tabs.query({})).map(tab => tab.id));
+    await setup.getByRole('button', {name:'公式ストアを開く'}).click();
+    // The offline browser shows an error page. The tabs API retains the requested store URL.
+    await panel.waitForFunction(async ids => (await chrome.tabs.query({})).some(tab =>
+      !ids.includes(tab.id) && (tab.pendingUrl || tab.url)?.startsWith('https:')), previous);
+    const added = await panel.evaluate(async ids =>
+      (await chrome.tabs.query({})).filter(tab => !ids.includes(tab.id)), previous);
+    assert.equal(added.length, 1);
+    assert.equal(added[0].windowId, windowId);
+    assert.equal(added[0].pendingUrl || added[0].url,
+      'https://chromewebstore.google.com/detail/aeblfdkhhhdcdjpifhhbdiojplfjncoa');
+    assert.equal(a.url(), origin + '/a');
+    assert.equal(b.url(), origin + '/home.css');
+    await panel.evaluate(id => chrome.tabs.remove(id), added[0].id);
+    await showPanel();
+    await setup.waitFor({state:'hidden'});
+    await panel.locator('.siteTitle', {hasText:'資料'}).waitFor();
+    console.log('PASS 1Password setup and official store URL in a new tab (offline)');
     await panel.locator('#plus').click();
     await panel.waitForURL(/#new-1$/);
     await panel.locator('#plus').click();

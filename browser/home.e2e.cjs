@@ -58,7 +58,19 @@ async function scenario(browser, separate, shell = false) {
       await a.locator('.siteTitle', {hasText:'資料'}).waitFor();
       await a.locator('.dismiss').click();
       await a.locator('#preferences').click();
-      await a.locator('#info .primary').click();
+      const setup = a.getByRole('dialog', {name:'1Password 設定'});
+      await setup.getByRole('button', {name:'閉じる'}).click();
+      assert.equal(context.pages().length, 1);
+      await a.getByRole('button', {name:'1Password', exact:true}).click();
+      await a.evaluate(() => {
+        window.opened = [];
+        window.open = (...args) => window.opened.push(args);
+      });
+      await setup.getByRole('button', {name:'公式ストアを開く'}).click();
+      assert.deepEqual(await a.evaluate(() => window.opened), [
+        ['https://chromewebstore.google.com/detail/aeblfdkhhhdcdjpifhhbdiojplfjncoa', '_blank', 'noopener,noreferrer'],
+      ]);
+      assert.equal(a.url(), origin + '/a');
       await b.locator('#drawer').click();
       await b.locator('#quick').waitFor();
       await b.keyboard.press('Escape');

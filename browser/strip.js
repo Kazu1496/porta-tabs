@@ -288,8 +288,25 @@
       if (await save([...links.filter(link => link.url !== url.href), {label, url:url.href}])) $('#bookmark').close();
     };
     if (!native) $('#saveTitle').textContent = 'サイトを追加（このページのみ）';
-    $('#preferences').onclick = () => explain('1Password 設定',
-      'このプロファイルの 1Password 公式拡張を一度設定すると、保存タブで共通に使えます。Chromium の拡張機能メニューから 1Password を開いてください。');
+    $('#preferences').onclick = () => {
+      if (compact) setCompact(false);
+      $('#storeError').hidden = true;
+      $('#onePassword').showModal();
+    };
+    $('#passwordStore').onclick = async () => {
+      const url = 'https://chromewebstore.google.com/detail/aeblfdkhhhdcdjpifhhbdiojplfjncoa';
+      try {
+        if (panel) {
+          const id = shell ? windowId : (await chrome.windows.getCurrent()).id;
+          await chrome.tabs.create({windowId:id, url});
+        } else {
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }
+        $('#onePassword').close();
+      } catch {
+        $('#storeError').hidden = false;
+      }
+    };
     $('#updates').onclick = () => explain('アップデート', 'Chromium 156.0.8078.80 開発版\nこの版の更新には新しいソースと差分ビルドが必要です。');
     $('#plus').onclick = () => explain('新しい独立タブ', root.dataset.temporary === 'yes'
       ? 'Ctrl + T または上部の ＋ で一時タブを開けます。閉じるとログイン状態は復元できません。'

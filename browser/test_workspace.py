@@ -107,6 +107,8 @@ class HomeTest(unittest.TestCase):
             self.assertNotIn('externally_connectable', manifest)
             self.assertNotIn('host_permissions', manifest)
             self.assertNotIn('cookies', manifest['permissions'])
+            self.assertNotIn('management', manifest['permissions'])
+            self.assertNotIn('management', manifest.get('optional_permissions', []))
             self.assertEqual(manifest['content_scripts'][0]['include_globs'],
                              ['http://localhost:12346/a', 'http://localhost:12346/b'])
             self.assertNotIn('12345', (folder / 'config.js').read_text())
