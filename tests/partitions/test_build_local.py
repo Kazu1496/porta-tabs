@@ -18,8 +18,18 @@ class LocalBuildTest(unittest.TestCase):
         env = patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
+        # The suite runs natively on ARM too. Exercise the x64 builder's
+        # conditions explicitly so earlier architecture checks cannot mask errors.
+        machine = patch("platform.machine", return_value="x86_64")
+        machine.start()
+        self.addCleanup(machine.stop)
         os.environ.pop("WSL_DISTRO_NAME", None)
         os.environ.pop("GITHUB_ACTIONS", None)
+
+    @patch("os.getuid", return_value=1000)
+    def test_builder_rejects_native_arm_before_checkout(self, _):
+        with patch("platform.machine", return_value="aarch64"), self.assertRaisesRegex(RuntimeError, "x86-64"):
+            builder.preflight(self.root, "compile-only")
 
     def test_container_memory_limits(self):
         limit = self.root / "memory.max"

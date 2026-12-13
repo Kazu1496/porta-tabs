@@ -60,8 +60,8 @@
 	],
 	"syscalls": [
 		{
-			"comment": "Porta modification to moby/profiles a0fa708: allow Chromium sandbox namespaces in the test service only",
-			"names": ["clone", "setns", "unshare"],
+			"comment": "Porta modification to moby/profiles a0fa708: allow Chromium to isolate itself inside its own user namespace (test service only)",
+			"names": ["clone", "setns", "unshare", "chroot"],
 			"action": "SCMP_ACT_ALLOW"
 		},
 		{

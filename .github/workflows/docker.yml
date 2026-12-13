@@ -22,6 +22,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: bash -n docker/mac.sh
       - run: docker compose run --rm --build unit
       - run: docker build --target mac --output type=local,dest=out .
       - uses: actions/upload-artifact@v4
