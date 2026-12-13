@@ -12,7 +12,6 @@ const PortaSessions = (() => {
       const id = tab.sessionId;
       const slot = id === 'porta:personal' ? 'a' : id === 'porta:work' ? 'b' : undefined;
       const known = !!slot || temporary.test(id);
-      // An ordinary tab has no verified session. Keep it individually addressable.
       const key = known ? id : tab.id;
       if (!sessions.has(key)) {
         const label = slot === 'a' ? '個人用' : slot === 'b' ? '仕事用' :

@@ -6,7 +6,6 @@ import threading
 
 
 class SessionProbe:
-    # (expected incoming value, replacement value) at one exact URL.
     checks = (
         (None, 'personal'), (None, 'work'), (None, 'temporary'),
         ('personal', 'second'), ('second', None), ('work', None),

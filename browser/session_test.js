@@ -1,4 +1,3 @@
-// Installed only in the disposable test extension.
 async function checkSessions({tabs, active, until, click}, endpoint) {
   const fresh = await active();
   const original = await tabs();
@@ -32,7 +31,9 @@ async function checkSessions({tabs, active, until, click}, endpoint) {
   await visit(personal, 1);
   await visit(work, 2);
   await visit(fresh, 3);
-  // Personal is not the active session.
+  if ((await active()).sessionId !== fresh.sessionId) {
+    throw Error('Expected the temporary session to stay active');
+  }
   const sibling = await add(personal);
   await visit(sibling, 4);
   await visit(personal, 5);
