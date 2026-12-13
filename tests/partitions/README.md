@@ -16,6 +16,7 @@
 | ブラウザ再起動後 | b・b・b | a・b・空 |
 
 - サーバーに送られる HttpOnly Cookie、localStorage、IndexedDB、Cache Storage、Service Worker の登録を個別に検査します。A と B を完全に同じ URL に移動した後と、別サイトを経由して戻った後も検査します。HTTP ディスクキャッシュは検査対象外です。
+- A が開いたポップアップを `127.0.0.1` から B と同じ localhost の URL にリダイレクトします。A の 5 項目が読め、元タブへの完了通知が届き、ポップアップで追加した HttpOnly Cookie が A に反映されることを検査します。標準版では B と通常タブにも反映され、変更版では A にだけ反映されることが合格条件です。
 - 検証用の Manifest V3 拡張で、各タブから同じウィンドウの 3 タブが列挙できること、A の `chrome.storage.local` への書き込みが B と通常タブにも見え、再起動後にも残ることを確認します。
 - 1Password 8.12.48.25 は同じ拡張 ID で有効になり、公式ワーカーを一つ検出しました。設定共有の検査に使うのは検証用拡張です。公式拡張は [検証済みの配布物](../extension/README.md) を展開して読み込んでいます。通常のストア導入、デスクトップ版との接続、保管庫のロック解除、保存・入力、パスキーの選択は別途確認が必要です。
 
@@ -39,6 +40,8 @@ npm ci --prefix tests/passkey-lab --ignore-scripts
 python tests/partitions/run.py --check-patch
 python tests/partitions/run.py --stock
 ```
+
+最初に公式拡張を読み込まずに保存領域・ポップアップ・検証用拡張・仮想パスキー・再起動を検査します。次に Web Store の配布物を検証し、別の一時プロファイルで公式拡張を含めた同じ検査とワーカーの起動確認を行います。配布物の変更や取得失敗は全体の失敗として扱います。`--stock` または `--isolated 実行ファイル` に `--core-only` を追加すると最初の段階だけ再実行できます。
 
 GitHub Actions の **Chromium source patch and stock control** は上記を手動実行します。ソース 3 ファイルへのパッチ適用と標準版での比較が対象です。製品の必須 CI からは独立しています。
 

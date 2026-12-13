@@ -1,0 +1,38 @@
+from pathlib import Path
+import subprocess
+import unittest
+from unittest.mock import patch
+
+import run
+
+
+class PartitionProbeTest(unittest.TestCase):
+    def test_stages(self):
+        root = Path("scratch")
+        for mode in ("stock", "isolated"):
+            for core_only in (True, False):
+                with self.subTest(mode=mode, core_only=core_only), \
+                        patch.object(run, "install_official") as install, \
+                        patch("subprocess.run") as execute:
+                    run.check_browser(root, "browser", mode, core_only)
+                    expected = ["--core-only"] if core_only else ["--core-only", root / "unpacked"]
+                    self.assertEqual([c.args[0][-1] for c in execute.call_args_list], expected)
+                    for call in execute.call_args_list:
+                        self.assertEqual(call.args[0][2:4], [mode, "browser"])
+                        self.assertTrue(call.kwargs["check"])
+                    self.assertEqual(install.call_count, int(not core_only))
+
+    def test_extension_failure_is_not_a_full_pass(self):
+        with patch.object(run, "install_official", side_effect=RuntimeError("unreviewed")), \
+                patch("subprocess.run") as execute:
+            with self.assertRaisesRegex(RuntimeError, "unreviewed"):
+                run.check_browser(Path("."), "browser", "isolated")
+            self.assertEqual(execute.call_count, 1)
+            self.assertEqual(execute.call_args.args[0][-1], "--core-only")
+
+    def test_core_failure_stops_before_extension_download(self):
+        with patch.object(run, "install_official") as install, \
+                patch("subprocess.run", side_effect=subprocess.CalledProcessError(1, "test")):
+            with self.assertRaises(subprocess.CalledProcessError):
+                run.check_browser(Path("."), "browser", "isolated")
+            install.assert_not_called()
