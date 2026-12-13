@@ -1,43 +1,67 @@
-// Installed only by frame_test.py, never part of the user's extension.
+// Only installed in the disposable test profile by frame_test.py.
 (async () => {
+  const endpoint = '@endpoint@';
   const windowId = Number(new URLSearchParams(location.search).get('window'));
   const tabs = () => chrome.tabs.query({windowId});
   const active = async () => (await tabs()).find(tab => tab.active);
   const click = selector => document.querySelector(selector).click();
-  let phase = 'startup';
+  let phase = 'panel';
+
+  // Do not depend on the tab being navigable to report an API or layout error.
+  // No page URLs, titles, cookies or browser profile data are sent.
+  async function report(value, final = false) {
+    try {
+      await fetch(endpoint + value, {
+        mode:'no-cors', credentials:'omit', cache:'no-store', redirect:'error',
+        signal:AbortSignal.timeout(2500),
+      });
+    } catch {
+      if (final) await chrome.tabs.update((await active()).id, {url:endpoint + value});
+    }
+  }
   async function until(name, condition) {
     phase = name;
-    const end = Date.now() + 15000;
+    await report('step-' + name);
+    const end = Date.now() + (name === 'binding' ? 30000 : 15000);
     do {
       if (await condition()) return;
       await new Promise(resolve => setTimeout(resolve, 100));
     } while (Date.now() < end);
     throw Error(name);
   }
-  async function report(value) {
-    await chrome.tabs.update((await active()).id, {url:config.origin + '@result@' + value});
-  }
+
   try {
+    await report('step-panel');
+    if (!globalThis.chrome?.tabs?.query || !chrome.storage?.session) {
+      return await report('fail-api', true);
+    }
     await until('binding', async () => {
       const state = await chrome.storage.session.get(null);
-      return state[windowId + ':a'] && state[windowId + ':b'] && innerWidth === 252;
+      return state[windowId + ':a'] && state[windowId + ':b'] &&
+        state[windowId + ':shell'] && document.querySelector('#collapse:not([hidden])');
     });
+    await until('layout', () => innerWidth === 252);
     click('[data-slot="b"] .siteName');
-    await until('work', async () => (await active()).url === config.origin + '/b');
+    await until('work', async () => (await active())?.url === config.origin + '/b');
     const work = await active();
     await chrome.tabs.update(work.id, {url:config.origin + '/home.css'});
-    await until('navigation', async () => (await active()).url === config.origin + '/home.css');
+    await until('navigation', async () => (await active())?.url === config.origin + '/home.css');
     click('#collapse');
-    await until('rail', async () => innerWidth === 74 && (await active()).width >= work.width + 170);
+    await until('rail', async () => innerWidth === 74 && (await active())?.width >= work.width + 170);
     click('[data-slot="a"] .siteName');
-    await until('personal', async () => (await active()).url === config.origin + '/a');
+    await until('personal', async () => (await active())?.url === config.origin + '/a');
     click('#collapse');
-    await until('wide', async () => innerWidth === 252 && (await active()).width === work.width);
+    await until('wide', async () => innerWidth === 252 && (await active())?.width === work.width);
+    const before = await tabs();
     click('#plus');
-    await until('independent', async () => (await tabs()).length === 3 &&
-      (await active()).url?.startsWith('data:text/html;charset=utf-8;base64,'));
-    await report('pass');
+    await until('independent', async () => {
+      const current = await tabs();
+      const added = current.find(t => !before.some(old => old.id === t.id));
+      return before.length === 2 && current.length === 3 && added?.active &&
+        added.url?.startsWith('data:text/html;charset=utf-8;base64,');
+    });
+    await report('pass', true);
   } catch {
-    await report(phase);
+    await report('fail-' + phase + '-' + innerWidth, true);
   }
 })();

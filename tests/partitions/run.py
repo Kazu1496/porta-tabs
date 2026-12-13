@@ -12,6 +12,8 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 VERSION = "156.0.8078.80"
+FRAME = Path("chrome/browser/ui/views/frame/browser_view.cc")
+FRAME_V1 = "973301492c0dd04a2cc22e3a19ab6bef077cd475022f80a88fc79901439b1801"
 SOURCES = {
     "views/frame/layout/browser_view_layout_delegate_impl.cc": "608453bf6a67f0f6eea0fb5d08b80d6177a7ec8983b54b2934fcd899f8574b60",
     "views/frame/browser_view.h": "0672990c45e87d45d3b0918a1fa46d14b1de078203f93c9d8ba0bd42036af766",
@@ -53,13 +55,24 @@ def check_patch(root):
     for patch in patches:
         subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
         subprocess.run(["git", "apply", patch], cwd=root, check=True)
+    # The incremental update must round-trip through the exact first shell.
+    upgrade = HERE / "porta-frame-upgrade.patch"
+    updated = (root / FRAME).read_bytes()
+    subprocess.run(["git", "apply", "--reverse", "--check", upgrade], cwd=root, check=True)
+    subprocess.run(["git", "apply", "--reverse", upgrade], cwd=root, check=True)
+    if hashlib.sha256((root / FRAME).read_bytes()).hexdigest() != FRAME_V1:
+        raise RuntimeError("Unexpected previous Porta frame")
+    subprocess.run(["git", "apply", "--check", upgrade], cwd=root, check=True)
+    subprocess.run(["git", "apply", upgrade], cwd=root, check=True)
+    if (root / FRAME).read_bytes() != updated:
+        raise RuntimeError("The incremental frame differs from a fresh install")
     for patch in reversed(patches):
         subprocess.run(["git", "apply", "--reverse", "--check", patch], cwd=root, check=True)
         subprocess.run(["git", "apply", "--reverse", patch], cwd=root, check=True)
     for name, digest in SOURCES.items():
         if hashlib.sha256((root / "chrome/browser/ui" / name).read_bytes()).hexdigest() != digest:
             raise RuntimeError(f"Patch reversal did not restore {name}")
-    print(f"PASS all three patches apply and reverse on {VERSION} (source check only)", flush=True)
+    print(f"PASS all three patches and the frame upgrade apply and reverse on {VERSION} (source check only)", flush=True)
 
 
 def stock(root):

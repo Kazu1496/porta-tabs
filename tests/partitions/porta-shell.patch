@@ -1,13 +1,20 @@
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index b68f089..828e775 100644
+index b68f089..8a1689e 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -11,6 +11,15 @@
+@@ -11,6 +11,22 @@
  #include <optional>
  #include <set>
  #include <utility>
 +#include <vector>
 +
++#include "base/logging.h"
++#include "chrome/browser/extensions/extension_view_host.h"
++#include "chrome/browser/extensions/extension_view_host_factory.h"
++#include "chrome/browser/ui/views/extensions/extension_view_views.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/extension_registry_observer.h"
++#include "extensions/common/extension.h"
 +#include "components/sessions/core/session_id.h"
 +#include "content/public/browser/storage_partition.h"
 +#include "content/public/browser/storage_partition_config.h"
@@ -18,22 +25,20 @@ index b68f089..828e775 100644
 
  #include "base/auto_reset.h"
  #include "base/byte_size.h"
-@@ -424,6 +433,184 @@ using content::WebContents;
+@@ -424,6 +440,279 @@ using content::WebContents;
  using input::NativeWebKeyboardEvent;
  using web_modal::WebContentsModalDialogHost;
 
 +// Only the dedicated extension WebContents can request layout changes. Never
 +// interpret a site tab's URL, title or messages as a shell command.
 +class PortaFrame final : public content::WebContentsObserver,
++                         public extensions::ExtensionRegistryObserver,
 +                         public ui::SimpleMenuModel::Delegate {
 + public:
 +  PortaFrame(BrowserView* owner, const std::string& extension_id)
 +      : owner_(owner),
 +        page_("chrome-extension://" + extension_id + "/panel.html?window=" +
 +              base::NumberToString(owner->browser()->GetSessionID().id())) {
-+    panel_ = owner->AddChildView(
-+        std::make_unique<views::WebView>(owner->GetProfile()));
-+    panel_->SetVisible(false);
 +    auto* toolbar = owner->toolbar();
 +    auto button = std::make_unique<views::MdTextButton>(
 +        base::BindRepeating(&PortaFrame::ShowAccounts, weak_.GetWeakPtr()),
@@ -46,12 +51,20 @@ index b68f089..828e775 100644
 +                           ? toolbar->GetIndexOf(toolbar->location_bar_view())
 +                           : std::nullopt;
 +    account_ = toolbar->AddChildViewAt(std::move(button), index ? *index + 1 : 0);
-+    Observe(panel_->GetWebContents(page_));
-+    panel_->LoadInitialURL(page_);
++    // --load-extension may finish before or after the first BrowserView.
++    // Observe first, then check the current set after widget initialization.
++    registry_.Observe(extensions::ExtensionRegistry::Get(owner_->GetProfile()));
++    Trace("waiting-extension");
++    ScheduleAttach();
++  }
++
++  ~PortaFrame() override {
++    registry_.Reset();
++    Detach();
 +  }
 +
 +  int Width() const {
-+    if (!ready_ || owner_->IsFullscreen()) {
++    if (!panel_ || !ready_ || owner_->IsFullscreen()) {
 +      return 0;
 +    }
 +    // Keep native controls accessible when the window becomes too narrow.
@@ -61,6 +74,9 @@ index b68f089..828e775 100644
 +  }
 +
 +  void Layout() {
++    if (!panel_) {
++      return;
++    }
 +    const int width = Width();
 +    panel_->SetVisible(width > 0);
 +    if (width) {
@@ -68,13 +84,8 @@ index b68f089..828e775 100644
 +    }
 +  }
 +
-+  void Shutdown() {
-+    Observe(nullptr);
-+    panel_->SetWebContents(nullptr);
-+  }
-+
 +  bool Hit(const gfx::Point& point) const {
-+    return panel_->GetVisible() && panel_->bounds().Contains(point);
++    return panel_ && panel_->GetVisible() && panel_->bounds().Contains(point);
 +  }
 +
 +  void UpdateAccount(content::WebContents* contents) {
@@ -84,6 +95,82 @@ index b68f089..828e775 100644
 +  }
 +
 + private:
++  static void Trace(const char* stage) {
++    if (base::CommandLine::ForCurrentProcess()->HasSwitch("porta-frame-test")) {
++      LOG(ERROR) << "[Porta frame] " << stage;
++    }
++  }
++
++  void ScheduleAttach() {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&PortaFrame::Attach, weak_.GetWeakPtr()));
++  }
++
++  void Attach() {
++    auto* registry = registry_.GetSource();
++    if (!registry || host_) {
++      return;
++    }
++    const auto* extension =
++        registry->ready_extensions().GetByID(std::string(page_.host()));
++    if (!extension) {
++      return;
++    }
++    Trace("extension-ready");
++    host_ = extensions::ExtensionViewHostFactory::CreateSidePanelHost(
++        *extension, page_, owner_->browser(), nullptr);
++    if (!host_) {
++      Trace("host-unavailable");
++      return;
++    }
++    host_->SetCloseHandler(
++        base::BindOnce(&PortaFrame::OnHostClosed, weak_.GetWeakPtr()));
++    Observe(host_->host_contents());
++    // The extension view attaches its renderer and starts the initial navigation.
++    auto view = std::make_unique<ExtensionViewViews>(owner_->GetProfile(),
++                                                     host_.get());
++    view->Init();
++    panel_ = owner_->AddChildView(std::move(view));
++    Trace("host-attached");
++  }
++
++  void Detach() {
++    Observe(nullptr);
++    if (panel_) {
++      auto view = owner_->RemoveChildViewT(panel_.get());
++      panel_ = nullptr;
++      host_->set_view(nullptr);
++    }
++    host_.reset();
++  }
++
++  void OnHostClosed(extensions::ExtensionHost*) {
++    SetReady(false);
++    Detach();
++  }
++
++  void OnExtensionReady(content::BrowserContext*,
++                        const extensions::Extension* extension) override {
++    if (extension->id() == page_.host()) {
++      ScheduleAttach();
++    }
++  }
++
++  void OnExtensionUnloaded(content::BrowserContext*,
++                           const extensions::Extension* extension,
++                           extensions::UnloadedExtensionReason) override {
++    if (extension->id() == page_.host()) {
++      SetReady(false);
++      Detach();
++    }
++  }
++
++  void OnShutdown(extensions::ExtensionRegistry*) override {
++    registry_.Reset();
++    SetReady(false);
++    Detach();
++  }
++
 +  // Derive labels from the actual storage partition, including after a
 +  // redirect. A tab that came from a link may not be an isolated tab.
 +  static std::u16string Label(content::WebContents* contents) {
@@ -170,23 +257,38 @@ index b68f089..828e775 100644
 +    const auto& url = handle->GetURL();
 +    if (!handle->IsSameDocument() || handle->IsErrorPage() ||
 +        url.GetWithoutRef() != page_) {
++      Trace(handle->IsErrorPage() ? "panel-error" : "panel-navigation");
 +      SetReady(false);
 +      return;
 +    }
 +    // The extension signals readiness only after its first tabs query.
 +    if (url.ref() == "rail" || url.ref() == "wide") {
++      Trace(url.ref() == "rail" ? "native-rail" : "native-wide");
 +      compact_ = url.ref() == "rail";
 +      SetReady(true);
 +    } else if (ready_ && url.ref().starts_with("new-") &&
 +               base::CommandLine::ForCurrentProcess()->HasSwitch(
 +                   "porta-independent-tabs")) {
++      // The automated test reaches this point after wide -> rail -> wide.
++      // A second tab strip or hidden sidebar must never produce a passing run.
++      if (base::CommandLine::ForCurrentProcess()->HasSwitch("porta-frame-test")) {
++        auto* strip = owner_->tab_strip_view();
++        if ((strip && strip->IsDrawn()) || !panel_ || !panel_->IsDrawn()) {
++          Trace("unexpected-tab-strip-or-hidden-panel");
++          return;
++        }
++        Trace("native-sidebar-only");
++      }
 +      chrome::AddTabAt(owner_->browser(), GURL(), -1, true);
 +    }
 +  }
 +
 +  const raw_ptr<BrowserView> owner_;
 +  const GURL page_;
-+  raw_ptr<views::WebView> panel_ = nullptr;
++  base::ScopedObservation<extensions::ExtensionRegistry,
++                          extensions::ExtensionRegistryObserver> registry_{this};
++  std::unique_ptr<extensions::ExtensionViewHost> host_;
++  raw_ptr<ExtensionViewViews> panel_ = nullptr;
 +  raw_ptr<views::MdTextButton> account_ = nullptr;
 +  bool ready_ = false;
 +  bool compact_ = false;
@@ -203,7 +305,7 @@ index b68f089..828e775 100644
  namespace {
 
  // The visible height of the shadow above the tabs. Clicks in this area are
-@@ -1108,6 +1295,7 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+@@ -1108,6 +1397,7 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
  }
 
  BrowserView::~BrowserView() {
@@ -211,7 +313,7 @@ index b68f089..828e775 100644
    // Remove the layout manager to avoid dangling. This needs to be earlier than
    // other cleanups that destroy views referenced in the layout manager.
    SetLayoutManager(nullptr);
-@@ -1425,6 +1613,9 @@ bool BrowserView::ShouldDrawTabStrokes() const {
+@@ -1425,6 +1715,9 @@ bool BrowserView::ShouldDrawTabStrokes() const {
  }
 
  bool BrowserView::ShouldDrawTabStrip() const {
@@ -221,7 +323,7 @@ index b68f089..828e775 100644
    // Return false if this window does not normally display a tabstrip or if the
    // tabstrip is currently hidden, e.g. because we're in fullscreen.
    if (!WindowFeatureController::From(browser_)->SupportsWindowFeature(
-@@ -1989,6 +2180,9 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
+@@ -1989,6 +2282,9 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
    }
 
    WebContentsObserver::Observe(new_contents);
@@ -231,7 +333,7 @@ index b68f089..828e775 100644
 
    // If |contents_web_view| already has the correct WebContents, we can save
    // some work.  This also prevents extra events from being reported by the
-@@ -2995,6 +3189,9 @@ void BrowserView::DidFinishNavigation(
+@@ -2995,6 +3291,9 @@ void BrowserView::DidFinishNavigation(
      return;
    }
 
@@ -241,19 +343,16 @@ index b68f089..828e775 100644
    if (AppUsesUnframedMode() && !window_management_subscription_id_) {
      SetWindowManagementPermissionSubscriptionForUnframedMode(
          navigation_handle->GetWebContents());
-@@ -4171,6 +4368,11 @@ void BrowserView::OnWidgetDestroying(views::Widget* widget) {
+@@ -4171,6 +4470,8 @@ void BrowserView::OnWidgetDestroying(views::Widget* widget) {
      browser()->GetTabStripModel()->DetachAndDeleteWebContentsAt(0);
    }
 
-+  if (porta_frame_) {
-+    porta_frame_->Shutdown();
-+    porta_frame_.reset();
-+  }
++  porta_frame_.reset();
 +
    // Also destroy WebUI toolbar WebContents early so that its renderer process
    // halts script execution and does not try to query browser IPC services
    // (such as Windows DirectWrite font proxy) after teardown begins.
-@@ -4670,6 +4872,10 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+@@ -4670,6 +4971,10 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
    views::View::ConvertPointToTarget(parent(), this,
                                      &point_in_browser_view_coords);
 
@@ -264,7 +363,7 @@ index b68f089..828e775 100644
    // Check if the point is in the web_app_frame_toolbar_. Because this toolbar
    // can entirely be within the window controls overlay area, this check needs
    // to be done before the window controls overlay area check below.
-@@ -4885,6 +5091,9 @@ void BrowserView::Layout(PassKey) {
+@@ -4885,6 +5190,9 @@ void BrowserView::Layout(PassKey) {
      did_first_layout_while_top_controls_are_sliding_ = false;
    }
 
@@ -274,7 +373,7 @@ index b68f089..828e775 100644
    LayoutSuperclass<views::View>(this);
 
    // TODO(jamescook): Why was this in the middle of layout code?
-@@ -5030,6 +5239,18 @@ void BrowserView::AddedToWidget() {
+@@ -5030,6 +5338,18 @@ void BrowserView::AddedToWidget() {
 
    toolbar_->Init();
 

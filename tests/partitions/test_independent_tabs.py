@@ -162,7 +162,7 @@ class IndependentTabsPatchTest(OfflineCase):
                          "1c881d1189eaaaa91ce7c24c432b67ddb1fb802655a8c5c17c19b7a40d55e5c8")
         fixture = b"// pinned source fixture\n"
         digests = {name: hashlib.sha256(fixture).hexdigest() for name in probes.SOURCES}
-        with patch.object(probes, "SOURCES", digests), \
+        with patch.object(probes, "FRAME_V1", hashlib.sha256(fixture).hexdigest()), patch.object(probes, "SOURCES", digests), \
                 patch.object(probes, "download", side_effect=lambda url, dest, digest, **kw: dest.write_bytes(fixture)) as download, \
                 patch("subprocess.run") as execute:
             probes.check_patch(self.root)
@@ -171,13 +171,26 @@ class IndependentTabsPatchTest(OfflineCase):
             self.assertIn("refs/tags/156.0.8078.80/", downloads[0].args[0])
             self.assertTrue(downloads[0].kwargs["encoded"])
             commands = [list(c.args[0]) for c in execute.call_args_list]
-            for name in ("chromium.patch", "independent-tabs.patch", "porta-shell.patch"):
+            for name in ("chromium.patch", "independent-tabs.patch", "porta-shell.patch", "porta-frame-upgrade.patch"):
                 file = probes.HERE / name
-                for options in (("--check",), (), ("--reverse", "--check")):
+                for options in (("--check",), (), ("--reverse", "--check"), ("--reverse",)):
                     self.assertIn(["git", "apply", *options, file], commands)
             self.assertLess(commands.index(["git", "apply", probes.HERE / "chromium.patch"]),
                             commands.index(["git", "apply", probes.HERE / "independent-tabs.patch"]))
             self.assertTrue(all(c.kwargs["check"] for c in execute.call_args_list))
+
+    def test_upgrade_only_for_exact_previous_frame(self):
+        frame = self.root / probes.FRAME
+        frame.parent.mkdir(parents=True)
+        for contents in (b"upstream", b"previous", b"previous-edited", b"updated"):
+            with self.subTest(contents=contents), patch.object(builder, "apply_patch") as apply, \
+                    patch.object(builder, "FRAME_V1", hashlib.sha256(b"previous").hexdigest()):
+                frame.write_bytes(contents)
+                builder.apply_shell(self.root)
+                expected = [call(self.root, probes.HERE / "porta-shell.patch")]
+                if contents == b"previous":
+                    expected.insert(0, call(self.root, probes.HERE / "porta-frame-upgrade.patch"))
+                self.assertEqual(apply.call_args_list, expected)
 
     def test_source_integrity_failure_stops_before_patch(self):
         with patch.object(probes, "download", side_effect=RuntimeError("checksum mismatch")), \

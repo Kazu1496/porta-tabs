@@ -1,6 +1,7 @@
 """Build the Chromium partition experiment on Linux or WSL2."""
 import argparse
 import fcntl
+import hashlib
 import json
 import mmap
 import os
@@ -11,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from run import HERE, VERSION, download
+from run import FRAME, FRAME_V1, HERE, VERSION, download
 
 DEPOT = "6f354aad03b5f78cb9377016f86bf928abbaa80c"
 REVISION = "fb096c0011f9d50f0a264a9376420cdea9c421e3"
@@ -139,6 +140,13 @@ def apply_patch(src, patch):
     run(src, *cmd)
 
 
+def apply_shell(src):
+    frame = src / FRAME
+    if frame.is_file() and hashlib.sha256(frame.read_bytes()).hexdigest() == FRAME_V1:
+        apply_patch(src, HERE / "porta-frame-upgrade.patch")
+    apply_patch(src, HERE / "porta-shell.patch")
+
+
 def build(work, setup, jobs):
     src = work / "src"
     if setup:
@@ -166,7 +174,7 @@ def build(work, setup, jobs):
         synced.touch()
     apply_patch(src, HERE / "chromium.patch")
     apply_patch(src, HERE / "independent-tabs.patch")
-    apply_patch(src, HERE / "porta-shell.patch")
+    apply_shell(src)
     run(src, "gn", "gen", "out/Porta",
         "--args=is_debug=false symbol_level=0 is_component_build=false use_thin_lto=false")
     run(src, "autoninja", "-C", "out/Porta", "-j", str(jobs), "chrome")
