@@ -1,4 +1,4 @@
-# Porta Desktop 0.6
+# Porta Desktop 0.6.1
 
 Windows x64 / Mac（Apple シリコン）用のタブ型ブラウザです。検索語か URL を入力してサイトを開き、左のグループからタブを切り替えます。通常のブラウジングに Chrome・Edge・Firefox のインストールは不要です。
 
@@ -57,10 +57,12 @@ Porta は[公式 SDK のデスクトップ認証](https://www.1password.dev/sdks
 
 #### Windows Hello しか表示されない場合
 
-1. 内蔵タブ右上の「パスキー設定」を開きます。Windows の WebAuthn API が提供する認証器の一覧から 1Password の検出状況を確認します。サイトのパスキー一覧や秘密鍵は取得しません。「検出」はそのサイトで使えるパスキーがあることまでは示しません。
-2. 未検出なら「Windows の設定を開く」→「詳細オプション」で 1Password をオンにしてから「再確認」を押します。ロック中なら「1Password を開く」でロックを解除します。古い Windows や組織の制限がある PC では、自動確認や設定変更ができない場合があります。
-3. サイトに戻り、パスキーでのログインをやり直します。Windows が別の方法を提示した場合は、表示される選択肢から 1Password を選びます。1Password を選択した後の Windows Hello は本人確認の場合があります。
+1. 内蔵タブ右上の「パスキー設定」を開きます。Windows の [プラグイン状態](https://learn.microsoft.com/en-us/windows/win32/api/webauthnplugin/nf-webauthnplugin-webauthnplugingetauthenticatorstate)と[認証器一覧](https://learn.microsoft.com/en-us/windows/win32/api/webauthn/nf-webauthn-webauthngetauthenticatorlist)を確認します。サイトのパスキー一覧や秘密鍵は取得しません。「検出」はそのサイトで使えるパスキーがあることまでは示しません。
+2. オフなら「Windows の設定を開く」→「詳細オプション」で 1Password をオンにしてから「再確認」を押します。ロック中なら「1Password を開く」でロックを解除します。古い Windows や組織の制限がある PC では、自動確認や設定変更ができない場合があります。
+3. すでにオンの場合、設定をやり直す必要はありません。1Password で該当サイトのログイン項目にパスキーが保存されていることを確認し、サイトでパスキーによるログインを試してください。Windows が別の方法を提示した場合は、表示される選択肢から 1Password を選びます。1Password を選択した後の Windows Hello は本人確認の場合があります。
 4. Windows Hello にだけ保存されているパスキーは自動で 1Password には移りません。別のログイン方法でサイトに入り、セキュリティ設定から新しいパスキーを追加して保存先に 1Password を選びます。新しいパスキーが使えるまで既存の方法を残してください。
+
+**診断コードが出たら**　Porta が有効状態を確認できなくても、Windows の認証は引き続き試せます。`P-` は 1Password の登録状態、`L-` は認証器一覧の照会結果です。`PK-API` は確認用 API が未対応、`PK-TIMEOUT` は時間切れ、`PK-FILE` は確認ツールの不足、`PK-BLOCKED` は実行権限のエラーです。問い合わせの際はコードだけを共有できます。コードにサイト名、アカウント名、パスキーは含まれません。
 
 ![テスト用のプロバイダー表示](docs/passkeys.png)
 
@@ -91,4 +93,4 @@ Node.js 24 で `npm ci` → `npm test` → `npm run smoke` → `npx electron tes
 `npm run package` でホスト OS に対応するアプリを out/ に生成します。GitHub Actions は Windows と macOS で起動を確認します。GitHub と AWS のアイコンは [Simple Icons 11.15.0](https://github.com/simple-icons/simple-icons/tree/11.15.0) を使用しました。各商標は各権利者に帰属します。
 
 
-配布する際は package.json とロックファイルのバージョンを更新し、main に「Release v0.6.0」のようにバージョンと一致する件名でコミットします。両 OS で配布物を展開し、更新処理による差し替えと再起動のテストが成功すると GitHub Releases に配布用 ZIP を登録します。
+配布する際は package.json とロックファイルのバージョンを更新し、main に「Release v0.6.1」のようにバージョンと一致する件名でコミットします。両 OS で配布物を展開し、更新処理による差し替えと再起動のテストが成功すると GitHub Releases に配布用 ZIP を登録します。

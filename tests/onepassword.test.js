@@ -82,23 +82,50 @@ test('native passkey chooser is restricted to the current session, main frame an
   assert.equal(wc.session.listenerCount('select-webauthn-account'), 0);
 });
 
-test('passkey diagnostics accept only known provider states, never raw helper output', async () => {
-  const { passkeyStatus } = require('../desktop/passkey-status');
-  for (const result of ['detected', 'locked', 'missing', 'unsupported', 'unknown']) {
-    assert.equal(
-      await passkeyStatus('fixture', async (file, args) => {
-        assert.equal(require('node:path').basename(file), 'PasskeyStatus.exe');
-        assert.deepEqual(args, []);
-        return { stdout: result + '\r\n' };
-      }),
-      result,
-    );
+test('plugin and list checks fail independently and distinguish disabled from unavailable', () => {
+  const { parseStatus } = require('../desktop/passkey-status');
+  for (const [raw, status] of [
+    ['enabled 80070005', 'enabled'],
+    ['enabled missing', 'enabled'],
+    ['enabled unsupported', 'enabled'],
+    ['enabled detected', 'enabled'],
+    ['enabled locked', 'locked'],
+    ['disabled missing', 'disabled'],
+    ['disabled 80070005', 'disabled'],
+    ['disabled detected', 'unknown'],
+    ['80070005 detected', 'detected'],
+    ['unknown locked', 'locked'],
+    ['unsupported unsupported', 'unsupported'],
+    ['80070005 unsupported', 'unknown'],
+    ['unsupported missing', 'missing'],
+    ['80070005 80070057', 'unknown'],
+  ]) {
+    assert.equal(parseStatus(raw + '\r\n').status, status, raw);
   }
-  assert.equal(await passkeyStatus('fixture', async () => ({ stdout: 'other data' })), 'unknown');
-  assert.equal(
-    await passkeyStatus('fixture', async () => {
-      throw Error('no access');
-    }),
-    'unknown',
-  );
+  assert.equal(parseStatus('80070005 80070057').code, 'P-80070005 / L-80070057');
+  assert.deepEqual(parseStatus('sensitive injected output'), {
+    status: 'unknown',
+    code: 'PK-REPLY',
+  });
+});
+test('passkey diagnostics do not disclose process errors or local paths', async () => {
+  const { passkeyStatus } = require('../desktop/passkey-status');
+  const result = await passkeyStatus('fixture', async (file, args) => {
+    assert.equal(require('node:path').basename(file), 'PasskeyStatus.exe');
+    assert.deepEqual(args, []);
+    return { stdout: 'enabled detected\r\n' };
+  });
+  assert.deepEqual(result, { status: 'enabled' });
+  for (const [problem, code] of [
+    [{ killed: true }, 'PK-TIMEOUT'],
+    [{ code: 'ENOENT' }, 'PK-FILE'],
+    [{ code: 'EACCES' }, 'PK-BLOCKED'],
+    [{}, 'PK-START'],
+  ]) {
+    const res = await passkeyStatus('fixture', async () => {
+      throw Object.assign(Error('sensitive path'), problem);
+    });
+    assert.equal(res.code, code);
+    assert.ok(!JSON.stringify(res).includes('sensitive'));
+  }
 });

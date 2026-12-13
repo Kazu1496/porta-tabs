@@ -29,12 +29,11 @@ app
     assert.equal(typeof sdk.createClient, 'function');
     assert.ok(fs.existsSync(join(asar, 'desktop', 'login-preload.js')));
     if (process.platform === 'win32') {
-      const program = join(stage, bundle, 'resources', 'PasskeyStatus.exe');
-      const status = require('node:child_process')
-        .execFileSync(program, [], { encoding: 'utf8', timeout: 10000 })
-        .trim();
-      assert.ok(['detected', 'locked', 'missing', 'unsupported', 'unknown'].includes(status));
-      console.log('Windows WebAuthn provider query:', status);
+      const { passkeyStatus } = require('../desktop/passkey-status');
+      const result = await passkeyStatus(join(stage, bundle, 'resources'));
+      assert.ok(!['helper', 'timeout'].includes(result.status));
+      assert.notEqual(result.code, 'PK-REPLY');
+      console.log('Windows WebAuthn provider query:', result.status, result.code || '');
     }
     assert.equal(checkLocation(join(stage, bundle, exe)), join(stage, bundle));
     await replace(dest, stage);

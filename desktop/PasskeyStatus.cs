@@ -4,6 +4,27 @@ using System;
 using System.Runtime.InteropServices;
 
 internal static class PasskeyStatus {
+    // Public COM class "1Password Passkey Authenticator" from Agilebits.1Password
+    // x64 MSIX AppxManifest.xml (8.12.48.25). Keep the list fallback for other builds.
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("WebAuthnPlugin.dll", ExactSpelling = true)]
+    static extern int WebAuthNPluginGetAuthenticatorState([In] ref Guid clsid, out int state);
+
+    static string QueryPlugin() {
+        var clsid = new Guid("A1B0203F-8F26-4D45-88D0-AD1DC75B1DE7");
+        int state;
+        int hr = WebAuthNPluginGetAuthenticatorState(ref clsid, out state);
+        if (hr != 0) return hr.ToString("X8");
+        if (state == 1) return "enabled";
+        if (state == 0) return "disabled";
+        return "unknown";
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Options {
+        public uint Version;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct ListHeader {
         public uint Count;
@@ -25,18 +46,20 @@ internal static class PasskeyStatus {
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("webauthn.dll", ExactSpelling = true)]
-    static extern int WebAuthNGetAuthenticatorList(IntPtr options, out IntPtr result);
+    static extern int WebAuthNGetAuthenticatorList([In] ref Options options, out IntPtr result);
 
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("webauthn.dll", ExactSpelling = true)]
     static extern void WebAuthNFreeAuthenticatorList(IntPtr result);
 
-    static string Check() {
+    static string QueryList() {
         if (WebAuthNGetApiVersionNumber() < 9) return "unsupported";
         IntPtr raw;
-        int hr = WebAuthNGetAuthenticatorList(IntPtr.Zero, out raw);
+        var options = new Options { Version = 1 };
+        int hr = WebAuthNGetAuthenticatorList(ref options, out raw);
         if (hr == unchecked((int)0x80090011)) return "missing"; // NTE_NOT_FOUND
-        if (hr != 0 || raw == IntPtr.Zero) return "unknown";
+        if (hr != 0) return hr.ToString("X8");
+        if (raw == IntPtr.Zero) return "unknown";
         try {
             var list = (ListHeader)Marshal.PtrToStructure(raw, typeof(ListHeader));
             bool locked = false;
@@ -57,10 +80,15 @@ internal static class PasskeyStatus {
         }
     }
 
+    static string Probe(Func<string> query) {
+        try { return query(); }
+        catch (EntryPointNotFoundException) { return "unsupported"; }
+        catch (DllNotFoundException) { return "unsupported"; }
+        catch (Exception) { return "unknown"; }
+    }
+
     static void Main() {
-        try { Console.WriteLine(Check()); }
-        catch (EntryPointNotFoundException) { Console.WriteLine("unsupported"); }
-        catch (DllNotFoundException) { Console.WriteLine("unsupported"); }
-        catch (Exception) { Console.WriteLine("unknown"); }
+        // One fixed pair of status tokens only. No provider or credential data.
+        Console.WriteLine(Probe(QueryPlugin) + " " + Probe(QueryList));
     }
 }

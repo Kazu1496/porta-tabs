@@ -288,6 +288,7 @@ footer {
   margin-top: 6px;
   box-shadow: 0 0 0 4px #ffeacb;
 }
+[data-state='enabled'] #indicator,
 [data-state='detected'] #indicator {
   background: #19876d;
   box-shadow: 0 0 0 4px #c8f2e8;
@@ -331,4 +332,19 @@ footer {
 }
 body.ready main {
   max-height: 100vh;
+}
+
+#diagnostic:not([hidden]) {
+  display: block;
+  user-select: text;
+  margin-top: 8px;
+  color: #575d78;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+body.ready:has(#providers:not([hidden])) main {
+  height: 100vh;
+}
+body.ready:has(#providers:not([hidden])) #content {
+  flex: 1;
 }

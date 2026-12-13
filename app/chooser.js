@@ -10,35 +10,67 @@ window.addEventListener('keydown', (e) => {
   }
 });
 const states = {
-  checking: ['1Password を確認中…', 'Windows のパスキー管理サービスを確認しています。'],
+  checking: ['1Password を確認中…', 'Windows にパスキー管理サービスの状態を問い合わせています。'],
+  enabled: [
+    '1Password はオンです',
+    'Windows の設定は完了しています。サイトに戻り、パスキーでのサインインをお試しください。',
+  ],
   detected: [
     '1Password を検出しました',
-    '候補は Windows が表示します。1Password を選んだ後にも、本人確認で Windows Hello が出ることがあります。',
+    'Windows の候補に 1Password があるか、サイトのログイン画面で確認してください。',
   ],
   locked: [
     '1Password はロックされています',
-    '1Password でロックを解除し、サイトでもう一度パスキーを選んでください。',
+    '1Password を開いてロックを解除し、この画面で「再確認」を押してください。',
   ],
+  disabled: ['1Password はオフです', 'Windows のパスキー設定で 1Password がオフになっています。'],
   missing: [
-    '1Password が見つかりません',
-    '最新の Windows 11 と MSIX 版の 1Password で、以下の設定を確認してください。',
+    'Windows の一覧に 1Password がありません',
+    '設定がオンでも、一覧に表示されないことがあります。',
   ],
   unsupported: [
-    'この環境では自動確認できません',
-    'Windows 11 と 1Password を更新し、以下の設定を確認してください。',
+    '自動確認に未対応の環境です',
+    'Windows の設定がオンなら、再設定は不要です。サイトでそのままパスキーを試せます。',
+  ],
+  timeout: [
+    'Windows の応答がありません',
+    '少し待ってから「再確認」を押してください。パスキーでのログインはそのまま試せます。',
+  ],
+  helper: [
+    'Porta の確認ツールを起動できません',
+    'Porta の配布ファイルや実行権限を確認してください。Windows の設定をやり直す必要はありません。',
   ],
   unknown: [
-    'Windows の設定をご確認ください',
-    'パスキー管理サービスを確認できませんでした。下の手順で手動で確認できます。',
+    '有効かどうかを取得できませんでした',
+    '設定がオフとは限りません。すでにオンなら、サイトに戻ってパスキーでのログインを試してください。',
   ],
 };
-function status(id) {
+function status(id, code) {
+  const ready = id === 'enabled' || id === 'detected';
+  const setup = id === 'disabled' || id === 'missing';
+  const steps = setup
+    ? [
+        '最新の Windows 11 と MSIX 版 1Password を使い、1Password の「自動入力」でパスキーの候補をオンにします。',
+        'Windows の「パスキー」→「詳細オプション」で 1Password をオンにして、ここで「再確認」を押します。',
+      ]
+    : [
+        '1Password で対象のサイトのログイン項目を開き、パスキーが保存されているか確認します。',
+        'サイトで「パスキーでサインイン」を選びます。1Password を選んだ後の Windows Hello は本人確認の場合があります。',
+      ];
   $('providers').dataset.state = id;
   [$('state').textContent, $('help').textContent] = states[id];
+  $('diagnostic').hidden = !code;
+  $('diagnostic').textContent = code ? '診断コード　' + code : '';
+  $('stepOne').textContent = steps[0];
+  $('stepTwo').textContent = steps[1];
   $('error').textContent = '';
-  $('verb').textContent = id === 'locked' ? '1Password を開く' : 'Windows の設定を開く';
-  $('confirm').disabled = id === 'checking';
-  $('confirm').onclick = () => send(id === 'locked' ? 'unlock' : 'settings');
+  $('verb').textContent = ready
+    ? '閉じる'
+    : id === 'locked'
+      ? '1Password を開く'
+      : 'Windows の設定を開く';
+  $('cancel').disabled = $('confirm').disabled = id === 'checking';
+  $('confirm').onclick = () => send(ready ? 'cancel' : id === 'locked' ? 'unlock' : 'settings');
 }
 function list(model) {
   const { rows, kind } = model;
@@ -110,7 +142,7 @@ window.picker.onState((model) => {
     return;
   }
   if (model.status) {
-    status(model.status);
+    status(model.status, model.code);
     return;
   }
   $('host').textContent = model.host;
@@ -123,7 +155,12 @@ window.picker.onState((model) => {
     status('checking');
   } else list(model);
   requestAnimationFrame(() => {
-    send({ height: Math.ceil(document.querySelector('main').getBoundingClientRect().height) });
+    send({
+      height:
+        model.kind === 'provider'
+          ? 565
+          : Math.ceil(document.querySelector('main').getBoundingClientRect().height),
+    });
     document.body.classList.add('ready');
   });
 });

@@ -69,28 +69,22 @@
             <div>
               <strong id="state"></strong>
               <p id="help"></p>
+              <code id="diagnostic" hidden></code>
             </div>
           </div>
-          <div class="steps">
+          <div class="steps" id="nextSteps">
             <div>
               <span>1</span>
-              <p>MSIX 版 1Password の「設定」→「自動入力」で、パスキーの候補をオンにします。</p>
+              <p id="stepOne"></p>
             </div>
             <div>
               <span>2</span>
-              <p>Windows の「パスキー」→「詳細オプション」で <b>1Password</b> をオンにします。</p>
-            </div>
-            <div>
-              <span>3</span>
-              <p>
-                サイトでパスキーを選びます。Windows Hello が先に出たら、別の方法から 1Password
-                を選びます。
-              </p>
+              <p id="stepTwo"></p>
             </div>
           </div>
           <p class="tip">
-            この PC にだけ保存したパスキーは移行されません。サイト側で 1Password
-            に新しいパスキーを登録してください。
+            Windows Hello にだけ保存したパスキーは自動移行されません。サイトの設定で 1Password
+            にパスキーを追加し、使えることを確認するまで既存のログイン方法は残してください。
           </p>
           <p id="error" role="alert"></p>
         </div>

@@ -70,7 +70,10 @@ async function test() {
     parent,
     { kind: 'provider', host },
     {
-      check: async () => status,
+      check: async () => ({
+        status,
+        code: status === 'unknown' ? 'P-80070005 / L-80070005' : undefined,
+      }),
       settings: async () => opened++,
       unlock: async () => (opened += 10),
     },
@@ -88,8 +91,22 @@ async function test() {
   status = 'detected';
   await js('document.querySelector("#cancel").click()');
   await wait(() => js('document.querySelector("#providers").dataset.state==="detected"'));
+  status = 'unknown';
+  await js('document.querySelector("#cancel").click()');
+  await wait(() => js('document.querySelector("#providers").dataset.state==="unknown"'));
+  assert.ok(await js('document.querySelector("#diagnostic").textContent.includes("P-80070005")'));
+  assert.ok(await js('document.querySelector("#help").textContent.includes("オフとは限りません")'));
+  await shot('unknown');
+  status = 'disabled';
+  await js('document.querySelector("#cancel").click()');
+  await wait(() => js('document.querySelector("#providers").dataset.state==="disabled"'));
+  assert.ok(await js('document.querySelector("#diagnostic").hidden'));
+  status = 'enabled';
+  await js('document.querySelector("#cancel").click()');
+  await wait(() => js('document.querySelector("#providers").dataset.state==="enabled"'));
+  assert.ok(await js('document.querySelector("#verb").textContent==="閉じる"'));
   await shot('detected');
-  await js('document.querySelector("#close").click()');
+  await js('document.querySelector("#confirm").click()');
   assert.equal(await result, null);
   console.log('Modal selection, search, cancellation, navigation guard and provider status passed');
 }

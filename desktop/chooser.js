@@ -69,7 +69,7 @@ function present(parent, model, tools = {}) {
       busy = true;
       send({ status: 'checking' });
       try {
-        send({ status: await tools.check() });
+        send(await tools.check());
       } catch {
         send({ status: 'unknown' });
       } finally {
