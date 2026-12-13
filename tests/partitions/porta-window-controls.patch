@@ -182,17 +182,30 @@ index 62f6925..7c59d67 100644
        frame_height + info.toolbar_minimum_height,
        top_height + info.tabstrip_preferred_height -
 diff --git a/chrome/browser/ui/views/frame/opaque_browser_frame_view_layout.h b/chrome/browser/ui/views/frame/opaque_browser_frame_view_layout.h
-index 4a92fd2..7a7ea07 100644
+index 4a92fd2..3e0603c 100644
 --- a/chrome/browser/ui/views/frame/opaque_browser_frame_view_layout.h
 +++ b/chrome/browser/ui/views/frame/opaque_browser_frame_view_layout.h
+@@ -10,11 +10,11 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/raw_ptr_exclusion.h"
+ #include "chrome/browser/ui/views/frame/opaque_browser_frame_view.h"
++#include "chrome/browser/ui/views/frame/opaque_browser_frame_view_layout_delegate.h"
+ #include "ui/views/layout/layout_manager.h"
+ #include "ui/views/window/frame_buttons.h"
+
+ class CaptionButtonPlaceholderContainer;
+-class OpaqueBrowserFrameViewLayoutDelegate;
+
+ namespace views {
+ class Button;
 @@ -63,6 +63,19 @@ class OpaqueBrowserFrameViewLayout : public views::LayoutManager {
        const std::vector<views::FrameButton>& leading_buttons,
        const std::vector<views::FrameButton>& trailing_buttons);
 
 +  void UsePortaFrame() { use_porta_frame_ = true; }
 +  bool HasPortaToolbarCaption() const {
-+    return use_porta_frame_ && delegate_->ShouldShowCaptionButtons() &&
-+           !delegate_->IsTabStripVisible();
++    return use_porta_frame_ && delegate_ &&
++           delegate_->ShouldShowCaptionButtons() && !delegate_->IsTabStripVisible();
 +  }
 +
 +  const std::vector<views::FrameButton>& leading_buttons() const {
