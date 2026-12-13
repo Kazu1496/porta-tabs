@@ -93,3 +93,22 @@ class HomeTest(unittest.TestCase):
                              ['http://localhost:12346/a', 'http://localhost:12346/b'])
             self.assertNotIn('12345', (folder / 'config.js').read_text())
             self.assertIn('data-temporary="no"', (folder / 'panel.html').read_text())
+
+    @patch('workspace.subprocess.run')
+    @patch('workspace.serve')
+    def test_shell_is_opt_in_and_only_sent_to_a_supporting_build(self, server, run):
+        from sidebar import extension_id
+        server.return_value.__enter__.return_value = 'localhost:12345'
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / 'chrome'
+            for supported in (False, True):
+                with self.subTest(supported=supported):
+                    binary.write_bytes(b'porta-lab-port porta-independent-tabs' +
+                                       (b' porta-shell-extension' if supported else b''))
+                    launch(binary, Path(tmp) / 'tabs-profile')
+                    args = run.call_args.args[0]
+                    switches = [s for s in args[1:] if s.startswith('--porta-shell-extension=')]
+                    expected = '--porta-shell-extension=' + extension_id(Path(tmp) / 'porta-sidebar')
+                    self.assertEqual(switches, [expected] if supported else [])
+                    self.assertFalse((Path(tmp) / 'porta-sidebar/frame_test.js').exists())
+                    self.assertFalse(any('remote-debugging' in arg for arg in args[1:]))

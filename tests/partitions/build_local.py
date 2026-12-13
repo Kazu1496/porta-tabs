@@ -2,6 +2,7 @@
 import argparse
 import fcntl
 import json
+import mmap
 import os
 from pathlib import Path
 import platform
@@ -165,6 +166,7 @@ def build(work, setup, jobs):
         synced.touch()
     apply_patch(src, HERE / "chromium.patch")
     apply_patch(src, HERE / "independent-tabs.patch")
+    apply_patch(src, HERE / "porta-shell.patch")
     run(src, "gn", "gen", "out/Porta",
         "--args=is_debug=false symbol_level=0 is_component_build=false use_thin_lto=false")
     run(src, "autoninja", "-C", "out/Porta", "-j", str(jobs), "chrome")
@@ -249,6 +251,14 @@ def execute(work, action, jobs):
         if action == "manual":
             run(lab, "node", "tests/partitions/manual.cjs", binary, work / "manual-profile")
         else:
+            # Older fixed-slot builds have no shell. A newly built binary
+            # must prove that the real Views frame and extension cooperate.
+            shell = action in ("build", "setup")
+            if not shell and binary.stat().st_size:
+                with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+                    shell = image.find(b"porta-shell-extension") != -1
+            if shell:
+                run(lab, "xvfb-run", "-a", sys.executable, "-B", REPO / "browser/frame_test.py", binary)
             command = ["xvfb-run", "-a", "env", "PORTA_LIVE_TABS=1", sys.executable,
                        "tests/partitions/run.py", "--isolated", binary]
             if action == "core-only":

@@ -50,3 +50,43 @@ dialog button { padding: 10px 14px }
   #blank p { font-size: 13px }
 }
 #error:empty, #saveError:empty { display: none }
+
+/* The native frame owns navigation. Keep the old home for earlier binaries. */
+.framed #controls, #strip [hidden] { display: none }
+.stripHeader { display: flex; align-items: center }
+#strip #home { flex: 1 }
+.shell #strip { padding: 10px 13px 14px; gap: 4px }
+.shell .stripHeader { min-height: 51px }
+.shell #strip #home { padding-left: 8px; font-size: 20px; letter-spacing: -.5px }
+.shell #home img { width: 34px }
+.shell #home small, .shell .site:not(.chosen)::before { display: none }
+.shell #strip #collapse { color: #bec3de; padding: 0 8px }
+.shell #strip .quick { background: #17192e; border: 1px solid #31344e; margin-bottom: 7px }
+.shell #strip .siteName { height: 44px; gap: 11px; font-size: 13.5px }
+.shell #strip .chosen { background: #3d405e }
+.shell #strip .chosen .siteName { font-weight: 650; color: #fff }
+.shell .chosen::before { height: 23px }
+.shell #strip .mini { position: relative; width: 26px; height: 26px; font-size: 14px }
+.shell #strip .mini img { width: 20px; height: 20px }
+.shell #strip .site { margin-bottom: 2px }
+.shell #strip #plus { height: 44px; margin-bottom: 4px }
+.shell #strip .site[data-slot=a] { --accent: #48d3b2 }
+.shell #strip .site[data-slot=b] { --accent: #a69bff }
+.shell #strip .site[data-slot=other] { --accent: #99afcb }
+.shell #strip :is(#preferences,#updates) { height: 41px }
+.compact #strip { padding-inline: 10px }
+.compact .stripHeader { flex-direction: column; flex-shrink: 0 }
+.compact #strip :is(#home, #collapse, #showSearch, #plus, #preferences, #newSite, #updates, .siteName) {
+  justify-content: center; padding-inline: 0; font-size: 0; gap: 0; width: 100%
+}
+.compact #strip #home { flex: none }
+.compact #collapse svg { transform: scaleX(-1) }
+.compact #strip :is(.quick, .siteTitle, .dismiss, #version, .fold > *) { display: none }
+.compact #strip button.fold { height: 1px; margin: 10px auto; width: 65%; background: #42455d; pointer-events: none }
+.compact #strip .mini::after {
+  content: ''; position: absolute; right: -3px; bottom: -3px;
+  width: 8px; height: 8px; border: 2px solid #202239; border-radius: 50%; background: var(--accent)
+}
+.compact #tabs { scrollbar-width: none }
+.shell dialog { padding: 15px }
+.shell dialog button { padding: 9px 11px; font-size: 13px }

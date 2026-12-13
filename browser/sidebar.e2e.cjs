@@ -13,7 +13,7 @@ async function run() {
     'with serve(True) as host, tempfile.TemporaryDirectory() as root:',
     ' profile = Path(root) / "profile"',
     ' folder = sidebar.prepare(profile, host, True)',
-    ' print(host, profile, folder, sep="\\t", flush=True)',
+    ' print(host, profile, folder, sidebar.extension_id(folder), sep="\\t", flush=True)',
     ' input()',
   ].join('\n')], {cwd:__dirname, stdio:['pipe','pipe','inherit']});
   const exited = once(fixture, 'exit');
@@ -21,7 +21,7 @@ async function run() {
   try {
     const [line] = await Promise.race([once(createInterface({input:fixture.stdout}), 'line'),
       exited.then(() => { throw Error('Fixture failed'); })]);
-    const [host, profile, folder] = line.split('\t');
+    const [host, profile, folder, expectedId] = line.split('\t');
     const origin = 'http://' + host;
     context = await chromium.launchPersistentContext(profile, {
       executablePath:process.argv[2], headless:false, chromiumSandbox:true,
@@ -32,6 +32,7 @@ async function run() {
     context.setDefaultTimeout(9000);
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
     const extension = new URL(worker.url()).host;
+    assert.equal(extension, expectedId);
     await context.route(origin + '/check/*', route => route.fulfill({body:'ready', contentType:'text/plain'}));
     const a = context.pages()[0], b = await context.newPage();
     for (const [slot,page] of [['a',a],['b',b]]) {
@@ -64,6 +65,45 @@ async function run() {
     await panel.locator('.site[data-slot="b"] button').click();
     await b.waitForFunction(() => document.visibilityState === 'visible');
     assert.equal(b.url(), origin + '/home.css');
+    // Run the exact panel document as an extension page. A stock browser
+    // can verify the signals and routing but cannot resize the native frame.
+    const windowId = await panel.evaluate(async () => (await chrome.windows.getCurrent()).id);
+    await panel.setViewportSize({width:252, height:830});
+    await panel.goto('chrome-extension://' + extension + '/panel.html?window=' + windowId);
+    await panel.waitForURL(/#wide$/);
+    await a.locator('html.framed').waitFor({state:'attached'});
+    assert.equal(await a.locator('#controls').isVisible(), false);
+    assert.equal(await a.locator('#strip').isVisible(), false);
+    assert.equal(await panel.locator('#collapse').isVisible(), true);
+    const showPanel = async () => {
+      await panel.bringToFront();
+      await panel.waitForFunction(() => document.visibilityState === 'visible');
+    };
+    await showPanel();
+    if (process.env.PORTA_FRAME_PREVIEW) await panel.screenshot({path:process.env.PORTA_FRAME_PREVIEW + '-wide.png'});
+    await panel.locator('#quick').fill('仕事');
+    await panel.locator('#collapse').click();
+    await panel.waitForURL(/#rail$/);
+    await panel.setViewportSize({width:74,height:830});
+    if (process.env.PORTA_FRAME_PREVIEW) await panel.screenshot({path:process.env.PORTA_FRAME_PREVIEW + '-rail.png'});
+    assert.equal(await panel.locator('#quick').isVisible(), false);
+    assert.equal(await panel.locator('.site[data-slot="a"] .mini').isVisible(), true);
+    assert.equal(await panel.locator('.site[data-slot="a"] .siteTitle').isVisible(), false);
+    assert.ok(await panel.locator('[data-slot="a"] .mini').evaluate(el => parseInt(getComputedStyle(el).fontSize) > 0));
+    assert.ok(await panel.evaluate(() => document.querySelector('#strip').scrollWidth <= innerWidth));
+    await panel.locator('.site[data-slot="b"] button').first().click();
+    await b.waitForFunction(() => document.visibilityState === 'visible');
+    assert.equal(b.url(), origin + '/home.css');
+    await showPanel();
+    await panel.locator('#showSearch').click();
+    await panel.waitForURL(/#wide$/);
+    await panel.setViewportSize({width:252,height:830});
+    assert.equal(await panel.locator('#quick').inputValue(), '');
+    await panel.locator('#plus').click();
+    await panel.waitForURL(/#new-1$/);
+    await panel.locator('#plus').click();
+    await panel.waitForURL(/#new-2$/);
+    console.log('PASS extension frame signals, compact layout and tab routing (no native frame)');
     console.log('PASS packaged sidebar, shared saved links, native panel opening and A/B switching (fixture readiness)');
   } finally {
     await context?.close();

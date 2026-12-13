@@ -113,13 +113,19 @@ def launch(binary, profile):
     with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
         if image.find(b"porta-lab-port") == -1:
             raise RuntimeError("Porta の固定タブ対応ビルドが必要です。")
+        shell = image.find(b"porta-shell-extension") != -1
         temporary = image.find(b"porta-independent-tabs") != -1
     with serve(temporary) as host:
         print("個人用・仕事用の両方で Cookie 分離を確認してから、テスト用アカウントでお試しください。", flush=True)
         folder = sidebar.prepare(profile, host, temporary)
+        if shell:
+            print("Porta の常設サイドバーを起動します。", flush=True)
+        else:
+            print("旧ビルドのためホームとサイドパネルを使います。常設表示には差分ビルドが必要です。", flush=True)
         subprocess.run([binary, "--load-extension=" + str(folder), "--user-data-dir=" + str(profile), "--no-first-run",
                         "--no-default-browser-check", "--disable-background-mode",
                         "--porta-lab-port=" + host.split(":")[1],
+                        *(["--porta-shell-extension=" + sidebar.extension_id(folder)] if shell else []),
                         *(["--porta-independent-tabs"] if temporary else []),
                         *(f"http://{host}/{slot}" for slot in SLOTS)], check=True)
 

@@ -6,7 +6,28 @@
   if (native && !panel && location.origin !== config.origin) return;
   const $ = (selector) => document.querySelector(selector);
   const slots = { b: ['仕事', '仕事用'], a: ['プライベート', '個人用'] };
+  // Only the extension WebView created by BrowserView has a window parameter.
+  // It is not a tab. getCurrent() could resolve a different focused window.
+  const windowId = panel ? Number(new URLSearchParams(location.search).get('window')) : 0;
+  const shell = native && panel && Number.isSafeInteger(windowId) && windowId > 0;
+  let compact = false;
+  function setCompact(value) {
+    compact = value;
+    root.classList.toggle('compact', compact);
+    const label = compact ? 'タブ名を表示' : 'アイコン表示に切り替え';
+    $('#collapse').title = label;
+    $('#collapse').setAttribute('aria-label', label);
+    $('#showSearch').hidden = !compact;
+    if (compact) {
+      $('#quick').value = '';
+      folded.clear();
+    }
+    draw();
+    // Same-document signals carry no URL, account details or partition ID.
+    location.replace(compact ? '#rail' : '#wide');
+  }
   const paths = {
+    collapse:'M3 4h18v16H3ZM10 4v16m6-11-3 3 3 3',
     back: 'M20 12H4m7-7-7 7 7 7', forward: 'M4 12h16m-7-7 7 7-7 7',
     reload: 'M20 10A8 8 0 1 0 20 15M20 4v6h-6', close: 'M6 6l12 12M6 18 18 6',
     list: 'M4 5h1m4 0h11M4 12h1m4 0h11M4 19h1m4 0h11',
@@ -31,6 +52,7 @@
     return node;
   }
   function explain(title, message) {
+    if (compact) setCompact(false);
     $('#heading').textContent = title;
     $('#message').textContent = message;
     $('#info').showModal();
@@ -51,7 +73,7 @@
       }
     } else if (slot === from) {
       if (url) {
-        if (native) send('panel');
+        if (native && !root.classList.contains('framed')) send('panel');
         $('#destination').value = url;
         $('#entry').requestSubmit();
       } else {
@@ -61,6 +83,7 @@
       }
       return;
     } else if (native && await send('select', slot)) return;
+    if (shell) return explain('タブの切り替え', '保存タブは起動時の確認後に使えます。閉じた場合は Porta を再起動してください。');
     explain('タブの切り替え', '上部のタブ一覧で切り替えてください。閉じた保存タブは Porta の再起動で開きます。');
   }
   function group(title, rows) {
@@ -68,6 +91,7 @@
     const matches = rows.filter(row => [title, row.label, row.url].join(' ').toLowerCase().includes(q));
     if (!matches.length) return;
     const toggle = element('button', 'fold');
+    toggle.disabled = compact;
     toggle.append(icon('down'), element('h3', '', title), element('b', '', String(matches.length)));
     toggle.setAttribute('aria-expanded', String(!folded.has(title)));
     toggle.onclick = () => {
@@ -81,20 +105,21 @@
       line.dataset.slot = item.slot || 'other';
       const button = element('button', 'siteName');
       button.title = item.label;
+      button.setAttribute('aria-label', item.label);
       if (item.active) button.setAttribute('aria-current', 'page');
       const mini = element('span', 'mini', Array.from(item.label)[0]);
       if (panel && item.page?.startsWith('https://')) {
         const img = new Image();
         img.alt = '';
         img.onload = () => mini.replaceChildren(img);
-        img.src = chrome.runtime.getURL('_favicon/') + '?size=16&pageUrl=' + encodeURIComponent(item.page);
+        img.src = chrome.runtime.getURL('_favicon/') + '?size=32&pageUrl=' + encodeURIComponent(item.page);
       }
       button.append(mini, element('span', 'siteTitle', item.label));
       button.onclick = item.click;
       line.append(button);
       if (item.remove) {
         const close = element('button', 'dismiss');
-        close.setAttribute('aria-label', item.label + 'を削除');
+        close.setAttribute('aria-label', item.label + (item.link ? 'を削除' : 'を閉じる'));
         close.append(icon('close'));
         close.onclick = item.remove;
         line.append(close);
@@ -102,15 +127,21 @@
       $('#tabs').append(line);
     }
   }
+  function tabLabel(tab, label) {
+    if (!shell || !tab?.url?.startsWith('https://')) return label;
+    return new URL(tab.url).hostname.replace(/^www\./, '') + ' / ' + label;
+  }
   function draw() {
     $('#tabs').replaceChildren();
     for (const [slot, [title, label]] of Object.entries(slots)) {
       const tab = tabs.find(t => t.id === ids[slot]);
-      group(title, [{slot, label, page:tab?.url, active:slot === active, click:() => select(slot)}]);
+      group(title, [{slot, label:tabLabel(tab, label), page:tab?.url, active:slot === active,
+        click:() => select(slot)}]);
     }
     if (panel) {
       group('その他のタブ', tabs.filter(t => !Object.values(ids).includes(t.id)).map(t => ({
         label:t.title || 'タブ', page:t.url, active:t.active, click:() => chrome.tabs.update(t.id, {active:true}),
+        remove:shell ? () => chrome.tabs.remove(t.id) : undefined,
       })));
     }
     group('保存したサイト', links.map(link => ({
@@ -131,6 +162,7 @@
     }
   }
   function add() {
+    if (compact) setCompact(false);
     $('#saveError').textContent = '';
     $('#siteName').value = '';
     const current = panel ? tabs.find(t => t.active) : null;
@@ -139,17 +171,32 @@
     $('#bookmark').showModal();
     $('#siteName').focus();
   }
+  let revision = 0;
   async function refresh() {
-    if (native) links = (await chrome.storage.local.get({links:[]})).links;
+    const ticket = ++revision;
+    const saved = native ? (await chrome.storage.local.get({links:[]})).links : links;
     if (panel) {
-      const {id} = await chrome.windows.getCurrent();
+      const id = shell ? windowId : (await chrome.windows.getCurrent()).id;
       const state = await chrome.storage.session.get(null);
-      tabs = await chrome.tabs.query({windowId:id});
+      const current = await chrome.tabs.query({windowId:id});
+      if (revision !== ticket) return;
+      tabs = current;
       ids = {a:state[id + ':a'], b:state[id + ':b']};
       active = Object.keys(ids).find(slot => tabs.some(t => t.active && t.id === ids[slot]));
       $('#newSite').disabled = !active;
     }
+    if (revision !== ticket) return;
+    links = saved;
     draw();
+    if (shell && !root.classList.contains('shell')) {
+      root.classList.add('shell');
+      $('#collapse').hidden = false;
+      setCompact(false);
+      await chrome.storage.session.set({[windowId + ':shell']:true});
+      for (const tab of tabs) {
+        chrome.tabs.sendMessage(tab.id, {visible:'shell'}).catch(() => {});
+      }
+    }
   }
   function init() {
     if (root.dataset.strip) return;
@@ -185,6 +232,20 @@
     $('#plus').onclick = () => explain('新しい独立タブ', root.dataset.temporary === 'yes'
       ? 'Ctrl + T または上部の ＋ で一時タブを開けます。閉じるとログイン状態は復元できません。'
       : 'このビルドでは起動時の2枚だけが独立しています。新しい独立タブには、追加パッチを含む差分ビルドが必要です。');
+    if (shell) {
+      $('#collapse').onclick = () => setCompact(!compact);
+      $('#showSearch').onclick = () => { setCompact(false); $('#quick').focus(); };
+      for (const button of document.querySelectorAll('#strip > button')) {
+        if (button.textContent) {
+          button.title = button.textContent.trim();
+          button.setAttribute('aria-label', button.title);
+        }
+      }
+      if (root.dataset.temporary === 'yes') {
+        let sequence = 0;
+        $('#plus').onclick = () => location.replace('#new-' + ++sequence);
+      }
+    }
     if (!panel) {
       $('#keep').onclick = add;
       $('#key').onclick = $('#preferences').onclick;
@@ -201,14 +262,17 @@
         // asynchronous Cookie recheck, without delaying or changing navigation.
         for (const form of [$('#entry'), $('#bar')]) {
           form.addEventListener('submit', event => {
-            if (event.isTrusted && form.querySelector('input').value.trim() &&
+            if (!root.classList.contains('framed') && event.isTrusted && form.querySelector('input').value.trim() &&
                 $('#status').hasAttribute('data-ready')) send('panel');
           });
         }
         $('#pin').onclick = async () => {
           if (!await send('panel')) explain('サイドバー', '拡張機能メニューから Porta をクリックしてください。');
         };
-        const visible = show => root.classList.toggle('external', show);
+        const visible = show => {
+          if (show === 'shell') root.classList.add('framed');
+          root.classList.toggle('external', !!show || root.classList.contains('framed'));
+        };
         chrome.runtime.onMessage.addListener(message => visible(message.visible));
         send('status').then(visible);
         const status = $('#status');

@@ -1,5 +1,7 @@
 """Package the original Porta sidebar for a single local Chromium launch."""
+import hashlib
 import json
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -17,6 +19,12 @@ def template(name, temporary):
     html = (ROOT / name).read_text(encoding='utf-8')
     strip = (ROOT / 'strip.html').read_text(encoding='utf-8')
     return html.replace('@strip@', strip).replace('@temporary@', 'yes' if temporary else 'no')
+
+
+def extension_id(folder):
+    # Chromium crx_file::id_util::GenerateIdForPath, for the Linux/WSL build.
+    digest = hashlib.sha256(os.fsencode(folder.resolve())).hexdigest()[:32]
+    return digest.translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
 
 
 def prepare(profile, host, temporary):

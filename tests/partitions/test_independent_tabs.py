@@ -122,6 +122,19 @@ class IndependentTabsLaunchTest(OfflineCase):
             self.assertEqual(builder.preflight(self.root, "tabs", 1), 1)
             budget.assert_not_called()
 
+    def test_real_shell_check_precedes_isolation_checks(self):
+        for supported in (False, True):
+            with self.subTest(supported=supported):
+                binary = self.binary(b"porta-shell-extension" if supported else b"old")
+                self.execute_command.reset_mock()
+                builder.execute(self.root, "core-only", 1)
+                calls = self.execute_command.call_args_list
+                self.assertEqual(len(calls), 2 if supported else 1)
+                if supported:
+                    self.assertEqual(calls[0].args[1:3], ("xvfb-run", "-a"))
+                    self.assertEqual(calls[0].args[-2:], (builder.REPO / "browser/frame_test.py", binary))
+                self.assertIn("--isolated", calls[-1].args)
+
     def test_live_tab_keys_are_opted_in_only_inside_xvfb(self):
         self.binary()
         for action in ("test-only", "core-only"):
@@ -144,7 +157,7 @@ class IndependentTabsLaunchTest(OfflineCase):
 
 
 class IndependentTabsPatchTest(OfflineCase):
-    def test_source_check_pins_tabstrip_and_checks_both_patches(self):
+    def test_source_check_pins_tabstrip_and_checks_all_patches(self):
         self.assertEqual(probes.SOURCES["browser_tabstrip.cc"],
                          "1c881d1189eaaaa91ce7c24c432b67ddb1fb802655a8c5c17c19b7a40d55e5c8")
         fixture = b"// pinned source fixture\n"
@@ -158,7 +171,7 @@ class IndependentTabsPatchTest(OfflineCase):
             self.assertIn("refs/tags/156.0.8078.80/", downloads[0].args[0])
             self.assertTrue(downloads[0].kwargs["encoded"])
             commands = [list(c.args[0]) for c in execute.call_args_list]
-            for name in ("chromium.patch", "independent-tabs.patch"):
+            for name in ("chromium.patch", "independent-tabs.patch", "porta-shell.patch"):
                 file = probes.HERE / name
                 for options in (("--check",), (), ("--reverse", "--check")):
                     self.assertIn(["git", "apply", *options, file], commands)
@@ -196,7 +209,8 @@ class IndependentTabsPatchTest(OfflineCase):
             work = Path(folder)
             self.real_build(work, False, 1)
             self.assertEqual(apply.call_args_list, [call(work / "src", probes.HERE / "chromium.patch"),
-                                                   call(work / "src", probes.HERE / "independent-tabs.patch")])
+                                                   call(work / "src", probes.HERE / "independent-tabs.patch"),
+                                                   call(work / "src", probes.HERE / "porta-shell.patch")])
 
     def test_additional_patch_conflict_never_reaches_compiler(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \

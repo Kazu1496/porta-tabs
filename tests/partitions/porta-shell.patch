@@ -1,0 +1,342 @@
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index b68f089..828e775 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -11,6 +11,15 @@
+ #include <optional>
+ #include <set>
+ #include <utility>
++#include <vector>
++
++#include "components/sessions/core/session_id.h"
++#include "content/public/browser/storage_partition.h"
++#include "content/public/browser/storage_partition_config.h"
++#include "ui/base/mojom/menu_source_type.mojom.h"
++#include "ui/menus/simple_menu_model.h"
++#include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/menu/menu_runner.h"
+
+ #include "base/auto_reset.h"
+ #include "base/byte_size.h"
+@@ -424,6 +433,184 @@ using content::WebContents;
+ using input::NativeWebKeyboardEvent;
+ using web_modal::WebContentsModalDialogHost;
+
++// Only the dedicated extension WebContents can request layout changes. Never
++// interpret a site tab's URL, title or messages as a shell command.
++class PortaFrame final : public content::WebContentsObserver,
++                         public ui::SimpleMenuModel::Delegate {
++ public:
++  PortaFrame(BrowserView* owner, const std::string& extension_id)
++      : owner_(owner),
++        page_("chrome-extension://" + extension_id + "/panel.html?window=" +
++              base::NumberToString(owner->browser()->GetSessionID().id())) {
++    panel_ = owner->AddChildView(
++        std::make_unique<views::WebView>(owner->GetProfile()));
++    panel_->SetVisible(false);
++    auto* toolbar = owner->toolbar();
++    auto button = std::make_unique<views::MdTextButton>(
++        base::BindRepeating(&PortaFrame::ShowAccounts, weak_.GetWeakPtr()),
++        u"Porta");
++    button->SetVisible(false);
++    button->SetTooltipText(u"同じサイトのタブに切り替え");
++    button->SetBgColorOverrideDeprecated(SkColorSetRGB(240, 238, 255));
++    button->SetEnabledTextColors(SkColorSetRGB(85, 71, 201));
++    const auto index = toolbar->location_bar_view()
++                           ? toolbar->GetIndexOf(toolbar->location_bar_view())
++                           : std::nullopt;
++    account_ = toolbar->AddChildViewAt(std::move(button), index ? *index + 1 : 0);
++    Observe(panel_->GetWebContents(page_));
++    panel_->LoadInitialURL(page_);
++  }
++
++  int Width() const {
++    if (!ready_ || owner_->IsFullscreen()) {
++      return 0;
++    }
++    // Keep native controls accessible when the window becomes too narrow.
++    const int requested = compact_ ? 74 : 252;
++    const int minimum = owner_->toolbar()->GetMinimumSize().width() + 160;
++    return owner_->width() >= minimum + requested ? requested : 0;
++  }
++
++  void Layout() {
++    const int width = Width();
++    panel_->SetVisible(width > 0);
++    if (width) {
++      panel_->SetBounds(0, 0, width, owner_->height());
++    }
++  }
++
++  void Shutdown() {
++    Observe(nullptr);
++    panel_->SetWebContents(nullptr);
++  }
++
++  bool Hit(const gfx::Point& point) const {
++    return panel_->GetVisible() && panel_->bounds().Contains(point);
++  }
++
++  void UpdateAccount(content::WebContents* contents) {
++    if (contents) {
++      account_->SetText(Label(contents) + u"  ▾");
++    }
++  }
++
++ private:
++  // Derive labels from the actual storage partition, including after a
++  // redirect. A tab that came from a link may not be an isolated tab.
++  static std::u16string Label(content::WebContents* contents) {
++    const auto& config = contents->GetPrimaryMainFrame()
++                             ->GetStoragePartition()->GetConfig();
++    if (config.partition_domain() == "portalab") {
++      if (config.partition_name() == "personal") {
++        return u"個人用";
++      }
++      if (config.partition_name() == "work") {
++        return u"仕事用";
++      }
++    }
++    return config.partition_domain() == "portatabs" ? u"一時タブ" : u"通常";
++  }
++
++  static bool SameSite(content::WebContents* lhs, content::WebContents* rhs) {
++    const auto& url = lhs->GetLastCommittedURL();
++    return lhs == rhs || (url.SchemeIsHTTPOrHTTPS() &&
++        rhs->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() &&
++        url.host() == rhs->GetLastCommittedURL().host());
++  }
++
++  void ShowAccounts() {
++    auto* active = owner_->GetActiveWebContents();
++    if (!active || (runner_ && runner_->IsRunning())) {
++      return;
++    }
++    runner_.reset();
++    choices_.clear();
++    model_ = std::make_unique<ui::SimpleMenuModel>(this);
++    auto* tabs = owner_->browser()->GetTabStripModel();
++    for (int i = 0; i < tabs->count(); ++i) {
++      auto* target = tabs->GetWebContentsAt(i);
++      if (SameSite(active, target)) {
++        choices_.push_back(target->GetWeakPtr());
++        model_->AddCheckItem(static_cast<int>(choices_.size()),
++                             Label(target) + u"    #" +
++                                 base::NumberToString16(i + 1));
++      }
++    }
++    runner_ = std::make_unique<views::MenuRunner>(
++        model_.get(), views::MenuRunner::COMBOBOX);
++    runner_->RunMenuAt(owner_->GetWidget(), nullptr, account_->GetBoundsInScreen(),
++                       views::MenuAnchorPosition::kTopLeft,
++                       ui::mojom::MenuSourceType::kMouse);
++  }
++
++  bool IsCommandIdChecked(int id) const override {
++    return id > 0 && static_cast<size_t>(id) <= choices_.size() &&
++           choices_.at(id - 1).get() == owner_->GetActiveWebContents();
++  }
++
++  void ExecuteCommand(int id, int) override {
++    if (id <= 0 || static_cast<size_t>(id) > choices_.size()) {
++      return;
++    }
++    auto* target = choices_.at(id - 1).get();
++    auto* active = owner_->GetActiveWebContents();
++    if (target && active && SameSite(active, target)) {
++      auto* tabs = owner_->browser()->GetTabStripModel();
++      const int index = tabs->GetIndexOfWebContents(target);
++      if (index >= 0) {
++        tabs->ActivateTabAt(index);
++      }
++    }
++  }
++
++  void SetReady(bool ready) {
++    ready_ = ready;
++    account_->SetVisible(ready);
++    UpdateAccount(owner_->GetActiveWebContents());
++    owner_->InvalidateLayout();
++  }
++
++  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override {
++    SetReady(false);
++  }
++
++  void DidFinishNavigation(content::NavigationHandle* handle) override {
++    if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
++      return;
++    }
++    const auto& url = handle->GetURL();
++    if (!handle->IsSameDocument() || handle->IsErrorPage() ||
++        url.GetWithoutRef() != page_) {
++      SetReady(false);
++      return;
++    }
++    // The extension signals readiness only after its first tabs query.
++    if (url.ref() == "rail" || url.ref() == "wide") {
++      compact_ = url.ref() == "rail";
++      SetReady(true);
++    } else if (ready_ && url.ref().starts_with("new-") &&
++               base::CommandLine::ForCurrentProcess()->HasSwitch(
++                   "porta-independent-tabs")) {
++      chrome::AddTabAt(owner_->browser(), GURL(), -1, true);
++    }
++  }
++
++  const raw_ptr<BrowserView> owner_;
++  const GURL page_;
++  raw_ptr<views::WebView> panel_ = nullptr;
++  raw_ptr<views::MdTextButton> account_ = nullptr;
++  bool ready_ = false;
++  bool compact_ = false;
++  std::vector<base::WeakPtr<content::WebContents>> choices_;
++  std::unique_ptr<ui::SimpleMenuModel> model_;
++  std::unique_ptr<views::MenuRunner> runner_;
++  base::WeakPtrFactory<PortaFrame> weak_{this};
++};
++
++int BrowserView::PortaWidth() const {
++  return porta_frame_ ? porta_frame_->Width() : 0;
++}
++
+ namespace {
+
+ // The visible height of the shadow above the tabs. Clicks in this area are
+@@ -1108,6 +1295,7 @@ BrowserView::BrowserView(BrowserWindowInterface* browser)
+ }
+
+ BrowserView::~BrowserView() {
++  porta_frame_.reset();
+   // Remove the layout manager to avoid dangling. This needs to be earlier than
+   // other cleanups that destroy views referenced in the layout manager.
+   SetLayoutManager(nullptr);
+@@ -1425,6 +1613,9 @@ bool BrowserView::ShouldDrawTabStrokes() const {
+ }
+
+ bool BrowserView::ShouldDrawTabStrip() const {
++  if (PortaWidth()) {
++    return false;
++  }
+   // Return false if this window does not normally display a tabstrip or if the
+   // tabstrip is currently hidden, e.g. because we're in fullscreen.
+   if (!WindowFeatureController::From(browser_)->SupportsWindowFeature(
+@@ -1989,6 +2180,9 @@ void BrowserView::OnActiveTabChanged(content::WebContents* old_contents,
+   }
+
+   WebContentsObserver::Observe(new_contents);
++  if (porta_frame_) {
++    porta_frame_->UpdateAccount(new_contents);
++  }
+
+   // If |contents_web_view| already has the correct WebContents, we can save
+   // some work.  This also prevents extra events from being reported by the
+@@ -2995,6 +3189,9 @@ void BrowserView::DidFinishNavigation(
+     return;
+   }
+
++  if (porta_frame_) {
++    porta_frame_->UpdateAccount(navigation_handle->GetWebContents());
++  }
+   if (AppUsesUnframedMode() && !window_management_subscription_id_) {
+     SetWindowManagementPermissionSubscriptionForUnframedMode(
+         navigation_handle->GetWebContents());
+@@ -4171,6 +4368,11 @@ void BrowserView::OnWidgetDestroying(views::Widget* widget) {
+     browser()->GetTabStripModel()->DetachAndDeleteWebContentsAt(0);
+   }
+
++  if (porta_frame_) {
++    porta_frame_->Shutdown();
++    porta_frame_.reset();
++  }
++
+   // Also destroy WebUI toolbar WebContents early so that its renderer process
+   // halts script execution and does not try to query browser IPC services
+   // (such as Windows DirectWrite font proxy) after teardown begins.
+@@ -4670,6 +4872,10 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+   views::View::ConvertPointToTarget(parent(), this,
+                                     &point_in_browser_view_coords);
+
++  if (porta_frame_ && porta_frame_->Hit(point_in_browser_view_coords)) {
++    return HTCLIENT;
++  }
++
+   // Check if the point is in the web_app_frame_toolbar_. Because this toolbar
+   // can entirely be within the window controls overlay area, this check needs
+   // to be done before the window controls overlay area check below.
+@@ -4885,6 +5091,9 @@ void BrowserView::Layout(PassKey) {
+     did_first_layout_while_top_controls_are_sliding_ = false;
+   }
+
++  if (porta_frame_) {
++    porta_frame_->Layout();
++  }
+   LayoutSuperclass<views::View>(this);
+
+   // TODO(jamescook): Why was this in the middle of layout code?
+@@ -5030,6 +5239,18 @@ void BrowserView::AddedToWidget() {
+
+   toolbar_->Init();
+
++  const auto* command = base::CommandLine::ForCurrentProcess();
++  const auto porta_id = command->GetSwitchValueASCII("porta-shell-extension");
++  if (porta_id.size() == 32 &&
++      porta_id.find_first_not_of("abcdefghijklmnop") == std::string::npos &&
++      command->HasSwitch("porta-lab-port") &&
++      browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL &&
++      GetProfile()->IsRegularProfile() && !GetProfile()->IsOffTheRecord() &&
++      !GetProfile()->IsGuestSession() &&
++      !web_app::AppBrowserController::From(browser_)) {
++    porta_frame_ = std::make_unique<PortaFrame>(this, porta_id);
++  }
++
+   if (omnibox::IsWebUIOmniboxInBrowserViewEnabled()) {
+     // When the WebUI Omnibox is embedded directly in the `BrowserView` (instead
+     // of being a separate popup widget), the popup view needs a reference to
+diff --git a/chrome/browser/ui/views/frame/browser_view.h b/chrome/browser/ui/views/frame/browser_view.h
+index 6c4807b..f1c445c 100644
+--- a/chrome/browser/ui/views/frame/browser_view.h
++++ b/chrome/browser/ui/views/frame/browser_view.h
+@@ -77,6 +77,7 @@ class AccessibilityFocusHighlight;
+ class BookmarkBarController;
+ class BookmarkBarView;
+ class BrowserWindowInterface;
++class PortaFrame;
+ class BrowserViewLayout;
+ class ContentsContainerView;
+ class ContentsWebView;
+@@ -910,6 +911,7 @@ class BrowserView : public BrowserWindow,
+
+   // Returns the BrowserViewLayout.
+   BrowserViewLayout* GetBrowserViewLayout() const;
++  int PortaWidth() const;
+
+   // Prepare to show the Bookmark Bar for the specified WebContents.
+   // Returns true if the Bookmark Bar can be shown (i.e. it's supported for this
+@@ -1173,6 +1175,8 @@ class BrowserView : public BrowserWindow,
+   // view tree. This is used to correctly reparent the tabstrip when exiting
+   // fullscreen mode. See BrowserView::ReparentTopContainerForEndOfImmersive.
+   std::optional<size_t> horizontal_tab_strip_region_insertion_index_;
++  std::unique_ptr<PortaFrame> porta_frame_;
++
+   // The Toolbar containing the navigation buttons, menus and the address bar.
+   raw_ptr<ToolbarView> toolbar_ = nullptr;
+
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+index 162cb04..2ed2e87 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+@@ -114,8 +114,12 @@ BrowserLayoutParams BrowserViewLayoutDelegateImpl::GetBrowserLayoutParams(
+       use_browser_bounds = false;
+     }
+ #endif
+-    return params.InLocalCoordinates(
++    auto local = params.InLocalCoordinates(
+         use_browser_bounds ? browser_bounds : params.visual_client_area);
++    if (use_browser_bounds && browser_view_->PortaWidth()) {
++      local.InsetHorizontal(browser_view_->PortaWidth(), /*leading=*/true);
++    }
++    return local;
+   }
+
+   return BrowserLayoutParams();

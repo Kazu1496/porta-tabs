@@ -20,7 +20,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       await chrome.storage.session.set({[myKey]: tab.id});
       return true;
     }
-    if (message.action === 'status') return !!state[key(tab.windowId, 'panel')];
+    if (message.action === 'status') {
+      return state[key(tab.windowId, 'shell')] ? 'shell' : !!state[key(tab.windowId, 'panel')];
+    }
     if (state[myKey] !== tab.id || !slots.includes(message.slot)) return false;
     if (message.action === 'select') {
       const target = state[key(tab.windowId, message.slot)];

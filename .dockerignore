@@ -2,6 +2,8 @@
 !package.json
 !Porta.cmd
 !package-lock.json
+!browser/
+!browser/**
 !app/
 !app/**
 !desktop/

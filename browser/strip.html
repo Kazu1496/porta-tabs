@@ -1,5 +1,9 @@
 <div id="strip" role="navigation" aria-label="サイドバー">
-  <button id="home"><img src="porta.svg" alt="">Porta <small>ホーム</small></button>
+  <div class="stripHeader">
+    <button id="home" title="ホーム"><img src="porta.svg" alt="">Porta <small>ホーム</small></button>
+    <button id="collapse" hidden aria-label="アイコン表示に切り替え" data-i="collapse"></button>
+  </div>
+  <button hidden id="showSearch" aria-label="タブを検索" data-i="search"></button>
   <label class="quick"><span data-i="search"></span><input type="search" id="quick" placeholder="タブを検索" aria-label="タブを検索" autocomplete="off"></label>
   <div id="tabs" aria-label="タブ一覧"></div>
   <button id="pin" data-i="panel" hidden>サイドバーを固定</button>
