@@ -36,6 +36,8 @@
     click('#plus');
     await until('independent', async () => (await tabs()).length === 3 &&
       (await active()).url?.startsWith('data:text/html;charset=utf-8;base64,'));
+    phase = 'session-metadata';
+    await checkSessions({tabs, active, until, click}, config.origin + '@result@');
     await report('pass');
   } catch {
     await report(phase);
