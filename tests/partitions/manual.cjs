@@ -5,7 +5,7 @@ const { start } = require('../passkey-lab/serve.cjs');
 
 async function main(binary, profile) {
   if (!binary || !profile) throw Error('Expected Chromium and a dedicated profile path');
-  const { server, origin } = await start();
+  const { server, origin } = await start({ paired: true });
   const stop = () => {
     server.close();
     server.closeAllConnections();

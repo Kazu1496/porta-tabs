@@ -215,6 +215,8 @@ async function run(root, control, restart) {
         await tab.bringToFront();
         await virtualPasskey(tab);
       }
+      await a.bringToFront();
+      await virtualPasskey(a, b);
       for (const [i, tab] of tabs.entries()) await verify(tab, labels[i], expected[i]);
     }
     const cdp = await browser.newBrowserCDPSession();

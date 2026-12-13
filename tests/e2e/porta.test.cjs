@@ -135,7 +135,7 @@ test('1Password: configure a vault, cancel, filter matching accounts and confirm
   await active(page, 'Studio filled');
 });
 
-test('local passkey kit: verify a signature in Porta while an independent tab receives no test cookie', async (t) => {
+test('local passkey kit: register on A, sign on independent B via simulated sync and keep both cookies isolated', async (t) => {
   const { start } = require('../passkey-lab/serve.cjs');
   const { server, origin: loopback } = await start();
   t.after(() => {
@@ -156,39 +156,36 @@ test('local passkey kit: verify a signature in Porta while an independent tab re
   }
   await search(page, loopback + '/a');
   const a = await embedded(loopback + '/a');
-  const debug = await a.context().newCDPSession(a);
-  await debug.send('WebAuthn.enable');
-  await debug.send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2',
-      transport: 'internal',
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
+  const { withVirtualPasskey } = require('../passkey-lab/virtual.cjs');
+  await withVirtualPasskey(a, async (syncTo) => {
+    await a.locator('#action:enabled').click();
+    await a.locator('#cookie').filter({ hasText: /A$/ }).waitFor();
+    const account = await a.locator('#account').textContent();
+    await page.locator('#plus').click();
+    const address = page.getByLabel('アドレス', { exact: true });
+    await address.fill(loopback + '/b');
+    await address.press('Enter');
+    const b = await embedded(loopback + '/b');
+    await b.locator('#cookie').filter({ hasText: /なし$/ }).waitFor();
+    assert.equal(await b.locator('#account').textContent(), account);
+    await syncTo(b);
+    await b.locator('#action:enabled').click();
+    await b.locator('#cookie').filter({ hasText: /B$/ }).waitFor();
+    const result = await b.locator('#result').textContent();
+    assert.match(result, /署名の検証に成功/);
+    assert.doesNotMatch(await b.locator('#provider').textContent(), /1Password と一致/);
+    await b.locator('#isolation[data-state="return-to-a"]').waitFor();
+    await page.locator('#tabs .site:not(.chosen) .siteName').first().click();
+    await a.locator('#isolation[data-state="isolated"]').waitFor();
+    await a.reload();
+    await a.locator('#isolation[data-state="isolated"]').waitFor();
+    await a.locator('#cookie').filter({ hasText: /A$/ }).waitFor();
+    await address.fill(loopback + '/b');
+    await address.press('Enter');
+    await a.waitForURL(loopback + '/b');
+    await a.locator('#cookie').filter({ hasText: /A$/ }).waitFor();
+    await b.reload();
+    await b.locator('#cookie').filter({ hasText: /B$/ }).waitFor({ state: 'attached' });
+    assert.equal(a.url(), b.url());
   });
-  await a.locator('#action').click();
-  await a.locator('#cookie').filter({ hasText: /A$/ }).waitFor();
-  await page.locator('#plus').click();
-  const address = page.getByLabel('アドレス', { exact: true });
-  await address.fill(loopback + '/b');
-  await address.press('Enter');
-  const b = await embedded(loopback + '/b');
-  await b.locator('#cookie').filter({ hasText: /なし$/ }).waitFor();
-  await page.locator('#tabs .site:not(.chosen) .siteName').first().click();
-  // A virtual device belongs to one target. Authenticate on that target
-  // and check the second tab at exactly the same URL independently.
-  await address.fill(loopback + '/b');
-  await address.press('Enter');
-  await a.waitForURL(loopback + '/b');
-  await a.locator('#action:enabled').click();
-  await a.locator('#cookie').filter({ hasText: /B$/ }).waitFor();
-  const result = await a.locator('#result').textContent();
-  assert.match(result, /署名の検証に成功/);
-  assert.doesNotMatch(result, /1Password と一致/);
-  await b.reload();
-  await b.locator('#cookie').filter({ hasText: /なし$/ }).waitFor({ state: 'attached' });
-  assert.equal(a.url(), b.url());
-  await debug.detach();
 });

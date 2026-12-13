@@ -102,7 +102,7 @@ Node.js 24 で `npm ci` を実行し、`npm start` で起動します。内蔵�
 
 ### テスト
 
-初回に `npm ci --prefix tests/passkey-lab --ignore-scripts` も実行します。パスキーの検証用依存関係は製品に含めません。CI の単体テストでは `npm test --prefix tests/passkey-lab` も必須です。E2E は内蔵タブでの仮想認証器の署名を検証し、別の独立タブに同じ URL を開いても検証用の HttpOnly Cookie が送られないことを確認します。
+初回に `npm ci --prefix tests/passkey-lab --ignore-scripts` も実行します。パスキーの検証用依存関係は製品に含めません。CI の単体テストでは `npm test --prefix tests/passkey-lab` も必須です。E2E では内蔵タブ A で作成したテスト用パスキーの同期を仮想認証器で再現し、独立タブ B での署名を検証します。認証後に両タブで同じ URL を開き、検証用の HttpOnly Cookie がそれぞれ残ることも確認します。
 
 - `npm run test:unit`（または `npm test`）で単体テストを実行します。URL 判定、1Password の入力条件、Windows のパスキー診断、更新ファイルの検証などを入力ごとに独立したテストとして報告します。
 - `npm run test:e2e` で Playwright から Electron を起動し、保存と削除、同一サイトのタブ間の Cookie・ローカルストレージ分離、再起動後の復元、1Password の候補選択と入力を画面操作で確認します。各テストは専用の一時プロファイルを使い、サイトと保管庫はテスト用に置き換えます。画面が必要です。Linux の仮想画面では `xvfb-run -a npm run test:e2e` を使用できます。
