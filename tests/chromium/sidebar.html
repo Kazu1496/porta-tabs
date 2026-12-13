@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ja">
+  <meta charset="utf-8" />
+  <title>Porta</title>
+  <link rel="stylesheet" href="/style.css" />
+  <style>
+    body.desktop {
+      --side: 224px;
+    }
+    #strip #home {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px;
+    }
+    #strip .site {
+      margin: 4px 0;
+    }
+    #strip .siteName {
+      display: flex;
+      gap: 9px;
+      align-items: center;
+      width: 100%;
+    }
+    #strip small {
+      padding: 12px;
+      color: #aaafcc;
+    }
+    .mini {
+      font-weight: 700;
+    }
+  </style>
+  <body class="desktop">
+    <div id="strip">
+      <div id="home"><img src="/porta.svg" alt="" />Porta</div>
+      <div id="tabs">
+        <h3>検証用タブ</h3>
+        <div class="site opened chosen">
+          <button id="a" class="siteName"><span class="mini">A</span>個人用</button>
+        </div>
+        <div class="site opened">
+          <button id="b" class="siteName"><span class="mini">B</span>仕事用</button>
+        </div>
+      </div>
+      <small>Chromium · 検証版</small>
+      <button id="finish">検証を終了</button>
+    </div>
+    <script>
+      for (const button of document.querySelectorAll('.siteName')) {
+        button.onclick = () => {
+          document.querySelector('.chosen').classList.remove('chosen');
+          button.parentElement.classList.add('chosen');
+          document.title = 'select-' + button.id;
+        };
+      }
+      document.querySelector('#finish').onclick = () => {
+        document.title = 'finish';
+      };
+    </script>
+  </body>
+</html>
