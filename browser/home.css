@@ -19,9 +19,13 @@
 #entry button { white-space: nowrap; flex-shrink: 0 }
 #blank #status[data-blocked], #error, #saveError { color: #a52b43 }
 #error:not(:empty) { margin: 0 auto 14px; font-size: 13px }
-#info, #bookmark { width: min(410px, calc(100% - 24px)); border: 1px solid #e3e6ef; border-radius: 16px; padding: 22px; color: #1c2035; box-shadow: 0 12px 48px #14173225 }
-#info::backdrop, #bookmark::backdrop { background: #18193366 }
+#info, #bookmark, #onePassword { width: min(410px, calc(100% - 24px)); border: 1px solid #e3e6ef; border-radius: 16px; padding: 22px; color: #1c2035; box-shadow: 0 12px 48px #14173225 }
+#info::backdrop, #bookmark::backdrop, #onePassword::backdrop { background: #18193366 }
 dialog h2 { font-size: 18px }
+#onePassword h3 { display: block; color: inherit; margin: 16px 0 0; font-size: 14px }
+#onePassword p { margin: 6px 0 10px; font-size: 13px; line-height: 1.6 }
+#onePassword #passwordStore { width: 100% }
+#storeError { color: #a52b43 }
 dialog #message, #saveError { margin: 16px 0; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; white-space: pre-wrap }
 dialog form[method], #saveSite div { display: flex; justify-content: flex-end; gap: 8px }
 dialog button { padding: 10px 14px }
