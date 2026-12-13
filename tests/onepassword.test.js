@@ -87,3 +87,40 @@ test('native passkey chooser is restricted to the current session, main frame an
   wc.emit('destroyed');
   assert.equal(wc.session.listenerCount('select-webauthn-account'), 0);
 });
+
+test('one session handler only accepts the visible popup and discards a late choice', async () => {
+  const session = new EventEmitter();
+  function page(host) {
+    return {
+      wc: Object.assign(new EventEmitter(), {
+        session,
+        isDestroyed: () => false,
+        getURL: () => 'https://' + host,
+        mainFrame: {},
+      }),
+    };
+  }
+  const tab = { ...page('workspace.example.org'), row: { id: 't' } };
+  const tabs = { items: new Map([['t', tab]]), current: 't', selection: 1 };
+  const popup = page('auth.example.org');
+  bindPasskeys(tabs, tab, async (_, host, items) => {
+    assert.equal(host, 'auth.example.org');
+    return items[0];
+  });
+  tab.popup = popup;
+  function select(source) {
+    const details = {
+      frame: source.wc.mainFrame,
+      relyingPartyId: 'example.org',
+      accounts: [{ credentialId: 'test' }],
+    };
+    return new Promise((resolve) => session.emit('select-webauthn-account', {}, details, resolve));
+  }
+  assert.equal(session.listenerCount('select-webauthn-account'), 1);
+  assert.equal(await select(tab), undefined);
+  assert.equal(await select(popup), 'test');
+  const pending = select(popup);
+  delete tab.popup;
+  assert.equal(await pending, undefined);
+  assert.equal(await select(popup), undefined);
+});
