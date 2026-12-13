@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 
 repo = Path(__file__).resolve().parents[2]
-electron = Path(subprocess.check_output(["node", "-p", "require('electron')"], cwd=repo, text=True).strip())
+electron = Path(subprocess.check_output(["node", "-p", "require('electron')"], cwd=repo, text=True).strip().splitlines()[-1])
 url = ("https://clients2.google.com/service/update2/crx?response=redirect&prodversion=156.0.8078.129"
        "&acceptformat=crx3&x=id%3Daeblfdkhhhdcdjpifhhbdiojplfjncoa%26installsource%3Dondemand%26uc")
 digest = "d4100ee3b68a85f0a8b31a90943c41e9ea76a073929c7bd4a466460242a96e65"
