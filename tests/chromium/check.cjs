@@ -1,5 +1,6 @@
 // Only test a newly created browser with synthetic accounts on loopback.
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { createServer } = require('node:http');
@@ -50,6 +51,33 @@ const site = createServer((req, res) => {
   res.writeHead(404).end();
 });
 
+// On macOS and Linux the manifest can live entirely inside the temporary
+// user data directory. Avoid writing to the Windows registry.
+const testNative = ['darwin', 'linux'].includes(process.platform);
+function installEcho(root, dir) {
+  const host = join(root, 'echo.py');
+  fs.copyFileSync(join(__dirname, 'echo.py'), host);
+  fs.chmodSync(host, 0o700);
+  // Chromium derives an unpacked extension's ID from its absolute path.
+  const id = createHash('sha256')
+    .update(dir)
+    .digest('hex')
+    .slice(0, 32)
+    .replace(/./g, (n) => 'abcdefghijklmnop'[parseInt(n, 16)]);
+  const folder = join(root, 'profile', 'NativeMessagingHosts');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(
+    join(folder, 'org.porta.lab.json'),
+    JSON.stringify({
+      name: 'org.porta.lab',
+      description: 'Porta test fixture',
+      type: 'stdio',
+      path: host,
+      allowed_origins: ['chrome-extension://' + id + '/'],
+    }),
+  );
+}
+
 function control(root) {
   const dir = join(root, 'control');
   fs.mkdirSync(dir);
@@ -59,7 +87,7 @@ function control(root) {
       name: 'Porta extension scope',
       version: '1.0',
       manifest_version: 3,
-      permissions: ['storage', 'management'],
+      permissions: ['storage', 'management', ...(testNative ? ['nativeMessaging'] : [])],
       content_scripts: [{ matches: ['http://localhost/*'], js: ['marker.js'] }],
       background: { service_worker: 'scope.js' },
     }),
@@ -72,7 +100,9 @@ function control(root) {
      const previous=(await chrome.storage.local.get('sample')).sample||'empty';
      if(previous==='empty')await chrome.storage.local.set({sample:id});
      const installed=(await chrome.management.getAll()).some(x=>x.enabled && x.version==='8.12.48.25' && x.name.includes('1Password'));
-     reply({previous, installed});
+     const native = ${testNative} ?
+       (await chrome.runtime.sendNativeMessage('org.porta.lab',{tab:id})).received : null;
+     reply({previous, installed, native});
    })().catch(()=>reply({error:true}));
    return true;
  });`,
@@ -86,6 +116,7 @@ function control(root) {
    });
  }`,
   );
+  if (testNative) installEcho(root, dir);
   return dir;
 }
 async function freePort() {
@@ -233,8 +264,16 @@ async function observe(root, dir, restart) {
       await sleep(150);
     }
     console.log('EXTENSIONS', JSON.stringify(result));
-    assert.deepEqual(result.a, { previous: restart ? 'a' : 'empty', installed: true });
-    assert.deepEqual(result.b, { previous: restart ? 'b' : 'empty', installed: true });
+    assert.deepEqual(result.a, {
+      previous: restart ? 'a' : 'empty',
+      installed: true,
+      native: testNative ? 'a' : null,
+    });
+    assert.deepEqual(result.b, {
+      previous: restart ? 'b' : 'empty',
+      installed: true,
+      native: testNative ? 'b' : null,
+    });
     assert.ok(result.workers >= 2, 'Missing 1Password service workers');
     await ui
       .locator('#finish')

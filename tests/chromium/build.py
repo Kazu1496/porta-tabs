@@ -18,7 +18,7 @@ TARGETS = {
 
 
 def run(*args):
-    subprocess.run(args, check=True)
+    subprocess.run(args, check=True, timeout=120 if args[0] == "node" else 1200)
 
 
 def build(root):
@@ -49,6 +49,11 @@ def build(root):
     CefString(&settings.root_cache_path) = root;
     CefString(&settings.cache_path) = root;
 """))
+    if sys.platform == "win32":
+        # MSVC otherwise parses these headers for hundreds of wrapper units.
+        with (source / "libcef_dll/CMakeLists.txt").open("a") as cmake:
+            cmake.write("\ntarget_precompile_headers(libcef_dll_wrapper PRIVATE "
+                        "<vector> <map> <memory> <string> <set> <algorithm> <utility>)\n")
     out = root / "build"
     generator = (["-G", "Visual Studio 17 2022", "-A", "x64"] if sys.platform == "win32"
                  else ["-G", "Ninja", "-DPROJECT_ARCH=arm64"])
