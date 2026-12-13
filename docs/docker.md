@@ -54,3 +54,7 @@ docker compose run --rm --build test
 ビルド出力は Compose の名前付きボリューム `chromium` に残ります。再開時は同じフォルダ、同じ Compose プロジェクト名を使い、ボリュームは削除しないでください。並列数を減らすには `docker compose run --rm --build build --compile-only --jobs 2` を使います。WSL 上の既存のソースや途中成果はこのボリュームに移行されません。既に WSL でビルド中の場合、そのまま完了できます。
 
 テスト専用のコンテナで Chromium がユーザー名前空間の中にサンドボックスを作れるよう、[Moby の既定プロファイル](https://github.com/moby/profiles/blob/a0fa70805f742f7da15b367770d802ea2a86c68b/seccomp/default.json) に `clone`、`setns`、`unshare`、`chroot` の許可を追加しています（[ライセンス](../docker/LICENSE.moby)）。実行は一般ユーザーで、コンテナの全ケーパビリティを削除します。サンドボックスが起動できない場合は標準ブラウザの確認で止め、x64 の Linux または WSL2 環境を使ってください。
+
+## Windows と WSL の依存関係を確認する
+
+[ローカル依存関係の整理手順](../tools/local-cleanup/Porta-local-audit.md) に沿って、まず `tools/local-cleanup/Porta-Check-Local.cmd` で診断できます。診断はファイルを削除しません。

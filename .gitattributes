@@ -2,3 +2,4 @@
 tests/partitions/*.sh text eol=lf
 tests/partitions/*.patch text eol=lf
 docker/*.sh text eol=lf
+tools/local-cleanup/*.sh text eol=lf
