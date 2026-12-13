@@ -1,0 +1,215 @@
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_factory_views.cc b/chrome/browser/ui/views/frame/browser_frame_view_factory_views.cc
+index 8a4dd75..1ed2a20 100644
+--- a/chrome/browser/ui/views/frame/browser_frame_view_factory_views.cc
++++ b/chrome/browser/ui/views/frame/browser_frame_view_factory_views.cc
+@@ -50,13 +50,14 @@ std::unique_ptr<OpaqueBrowserFrameView> CreateOpaqueBrowserFrameViewLinux(
+       app_controller && (app_controller->AppUsesWindowControlsOverlay() ||
+                          app_controller->AppUsesUnframedMode());
+
+-  if (linux_ui_theme && theme_service_factory->UsingSystemTheme() &&
++  auto* native_widget = static_cast<BrowserNativeWidgetAuraLinux*>(
++      widget->browser_native_widget());
++  if (!native_widget->use_porta_frame() && linux_ui_theme &&
++      theme_service_factory->UsingSystemTheme() &&
+       !app_uses_wco_or_unframed) {
+     auto nav_button_provider =
+         linux_ui_theme->CreateNavButtonProvider(ui::FrameType::kBrowser);
+     if (nav_button_provider) {
+-      auto* native_widget = static_cast<BrowserNativeWidgetAuraLinux*>(
+-          widget->browser_native_widget());
+       auto* layout = new BrowserFrameViewLayoutLinuxNative(
+           nav_button_provider.get(),
+           base::BindRepeating(
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_linux.cc b/chrome/browser/ui/views/frame/browser_frame_view_linux.cc
+index 474b835..ba453af 100644
+--- a/chrome/browser/ui/views/frame/browser_frame_view_linux.cc
++++ b/chrome/browser/ui/views/frame/browser_frame_view_linux.cc
+@@ -34,6 +34,13 @@ BrowserFrameViewLinux::BrowserFrameViewLinux(
+     BrowserFrameViewLayoutLinux* layout)
+     : OpaqueBrowserFrameView(widget, browser_view, layout), layout_(layout) {
+   layout->set_view(this);
++  // The sidebar occupies the leading edge. Keep the layout's default three
++  // trailing buttons even if the desktop puts controls on the other side.
++  if (static_cast<BrowserNativeWidgetAuraLinux*>(widget->browser_native_widget())
++          ->use_porta_frame()) {
++    layout->UsePortaFrame();
++    return;
++  }
+   if (auto* linux_ui = ui::LinuxUi::instance()) {
+     window_button_order_observation_.Observe(linux_ui);
+     OnWindowButtonOrderingChange();
+@@ -155,10 +162,8 @@ BrowserLayoutParams BrowserFrameViewLinux::GetBrowserLayoutParams() const {
+   // On Linux, buttons may be split between leading and trailing.
+   // Account for both in the exclusion areas.
+
+-  auto* const provider = views::WindowButtonOrderProvider::GetInstance();
+-
+   gfx::Rect leading_bounds;
+-  for (auto button : provider->leading_buttons()) {
++  for (auto button : layout_->leading_buttons()) {
+     if (auto* const button_view = layout_->GetFrameButton(button);
+         button_view && button_view->GetVisible()) {
+       leading_bounds.Union(button_view->bounds());
+@@ -172,7 +177,7 @@ BrowserLayoutParams BrowserFrameViewLinux::GetBrowserLayoutParams() const {
+   }
+
+   gfx::Rect trailing_bounds;
+-  for (auto button : provider->trailing_buttons()) {
++  for (auto button : layout_->trailing_buttons()) {
+     if (auto* const button_view = layout_->GetFrameButton(button);
+         button_view && button_view->GetVisible()) {
+       trailing_bounds.Union(button_view->bounds());
+@@ -182,7 +187,12 @@ BrowserLayoutParams BrowserFrameViewLinux::GetBrowserLayoutParams() const {
+     params.trailing_exclusion.content =
+         gfx::SizeF(params.visual_client_area.right() - trailing_bounds.x(),
+                    trailing_bounds.bottom() - params.visual_client_area.y());
+-    params.trailing_exclusion.horizontal_padding = caption_margin;
++    // With no tab strip, leave a drag target between the menu and controls.
++    constexpr int kPortaGrabHandleWidth = 40;
++    params.trailing_exclusion.horizontal_padding =
++        GetBrowserView() && layout_->HasPortaToolbarCaption()
++            ? kPortaGrabHandleWidth
++            : caption_margin;
+   }
+
+   MaybeAddAppIconToLayoutParams(params);
+@@ -190,13 +200,11 @@ BrowserLayoutParams BrowserFrameViewLinux::GetBrowserLayoutParams() const {
+ }
+
+ bool BrowserFrameViewLinux::CaptionButtonsOnLeadingEdge() const {
+-  auto* const provider = views::WindowButtonOrderProvider::GetInstance();
+-  return !provider->leading_buttons().empty();
++  return !layout_->leading_buttons().empty();
+ }
+
+ bool BrowserFrameViewLinux::CaptionButtonsOnTrailingEdge() const {
+-  auto* const provider = views::WindowButtonOrderProvider::GetInstance();
+-  return !provider->trailing_buttons().empty();
++  return !layout_->trailing_buttons().empty();
+ }
+
+ BrowserFrameViewLinux::BoundsAndMargins
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.cc b/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.cc
+index f8737ba..f929e6e 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.cc
++++ b/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.cc
+@@ -4,6 +4,7 @@
+
+ #include "chrome/browser/ui/views/frame/browser_native_widget_aura_linux.h"
+
++#include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/shell_integration_linux.h"
+@@ -21,6 +22,16 @@ BrowserNativeWidgetAuraLinux::BrowserNativeWidgetAuraLinux(
+     BrowserWidget* browser_widget,
+     BrowserView* browser_view)
+     : BrowserNativeWidgetAura(browser_widget, browser_view) {
++  const auto* command = base::CommandLine::ForCurrentProcess();
++  const auto id = command->GetSwitchValueASCII("porta-shell-extension");
++  auto* profile = browser_view->GetProfile();
++  use_porta_frame_ =
++      command->HasSwitch("porta-window-controls") &&
++      command->HasSwitch("porta-lab-port") && id.size() == 32 &&
++      id.find_first_not_of("abcdefghijklmnop") == std::string::npos &&
++      browser_view->GetIsNormalType() && profile->IsRegularProfile() &&
++      !profile->IsOffTheRecord() && !profile->IsGuestSession() &&
++      !browser_view->GetIsWebAppType();
+   use_custom_frame_pref_.Init(
+       prefs::kUseCustomChromeFrame,
+       browser_view->browser()->GetProfile()->GetPrefs(),
+@@ -82,6 +93,10 @@ bool BrowserNativeWidgetAuraLinux::UseCustomFrame() const {
+     return false;
+   }
+
++  if (use_porta_frame_) {
++    return true;
++  }
++
+   // If the platform does not support server side decorations, ignore the user
+   // preference and return true.
+   if (!ui::OzonePlatform::GetInstance()
+diff --git a/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.h b/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.h
+index 6487dbb..5008b92 100644
+--- a/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.h
++++ b/chrome/browser/ui/views/frame/browser_native_widget_aura_linux.h
+@@ -25,6 +25,7 @@ class BrowserNativeWidgetAuraLinux : public BrowserNativeWidgetAura {
+   // BrowserNativeWidgetAura:
+   void OnHostClosed() override;
+   bool UseCustomFrame() const override;
++  bool use_porta_frame() const { return use_porta_frame_; }
+
+   bool ShouldDrawRestoredFrameShadow() const;
+
+@@ -47,6 +48,7 @@ class BrowserNativeWidgetAuraLinux : public BrowserNativeWidgetAura {
+
+   // Whether the custom Chrome frame preference is set.
+   BooleanPrefMember use_custom_frame_pref_;
++  bool use_porta_frame_ = false;
+
+   raw_ptr<BrowserDesktopWindowTreeHostLinux> host_ = nullptr;
+ };
+diff --git a/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc b/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
+index 62f6925..7c59d67 100644
+--- a/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
++++ b/chrome/browser/ui/views/frame/opaque_browser_frame_view.cc
+@@ -361,6 +361,17 @@ int OpaqueBrowserFrameView::NonClientHitTest(const gfx::Point& point) {
+   int frame_component =
+       browser_widget()->client_view()->NonClientHitTest(point);
+
++  // Without a tab strip BrowserView treats the entire toolbar row as client
++  // space. Delegate its empty areas to the frame, as for vertical tabs.
++  if (frame_component == HTCLIENT && GetBrowserView() &&
++      layout_->HasPortaToolbarCaption()) {
++    auto* top = GetBrowserView()->top_container();
++    const auto local = views::View::ConvertPointToTarget(this, top, point);
++    if (top->HitTestPoint(local) && top->IsPositionInWindowCaption(local)) {
++      frame_component = HTNOWHERE;
++    }
++  }
++
+   // See if we're in the sysmenu region.  We still have to check the tabstrip
+   // first so that clicks in a tab don't get treated as sysmenu clicks.
+   if (ShouldShowWindowIcon() && frame_component != HTCLIENT) {
+@@ -576,6 +587,9 @@ int OpaqueBrowserFrameView::GetTopAreaHeight() const {
+   const auto info = GetClientFrameElementInfo();
+   const auto frame_height = FrameBorderInsets(false).top();
+   const auto top_height = layout_->NonClientTopHeight(false);
++  if (layout_->HasPortaToolbarCaption()) {
++    return top_height + info.toolbar_preferred_height;
++  }
+   return std::max(
+       frame_height + info.toolbar_minimum_height,
+       top_height + info.tabstrip_preferred_height -
+diff --git a/chrome/browser/ui/views/frame/opaque_browser_frame_view_layout.h b/chrome/browser/ui/views/frame/opaque_browser_frame_view_layout.h
+index 4a92fd2..7a7ea07 100644
+--- a/chrome/browser/ui/views/frame/opaque_browser_frame_view_layout.h
++++ b/chrome/browser/ui/views/frame/opaque_browser_frame_view_layout.h
+@@ -63,6 +63,19 @@ class OpaqueBrowserFrameViewLayout : public views::LayoutManager {
+       const std::vector<views::FrameButton>& leading_buttons,
+       const std::vector<views::FrameButton>& trailing_buttons);
+
++  void UsePortaFrame() { use_porta_frame_ = true; }
++  bool HasPortaToolbarCaption() const {
++    return use_porta_frame_ && delegate_->ShouldShowCaptionButtons() &&
++           !delegate_->IsTabStripVisible();
++  }
++
++  const std::vector<views::FrameButton>& leading_buttons() const {
++    return leading_buttons_;
++  }
++  const std::vector<views::FrameButton>& trailing_buttons() const {
++    return trailing_buttons_;
++  }
++
+   // Retrieves the given frame button, if present.
+   const views::Button* GetFrameButton(views::FrameButton which) const;
+
+@@ -247,6 +260,7 @@ class OpaqueBrowserFrameViewLayout : public views::LayoutManager {
+
+   raw_ptr<views::ClientView> client_view_ = nullptr;
+
++  bool use_porta_frame_ = false;
+   bool is_window_controls_overlay_enabled_ = false;
+   bool is_unframed_mode_enabled_ = false;
+   raw_ptr<CaptionButtonPlaceholderContainer, DanglingUntriaged>

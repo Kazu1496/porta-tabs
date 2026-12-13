@@ -84,6 +84,7 @@ def check(binary):
                    '--disable-background-networking', '--proxy-server=http://127.0.0.1:1',
                    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
                    '--load-extension=' + str(folder), '--disable-extensions-except=' + str(folder),
+                   '--porta-window-controls',
                    '--porta-lab-port=' + host.split(':')[1], '--porta-independent-tabs',
                    '--porta-frame-test', '--porta-shell-extension=' + sidebar.extension_id(folder),
                    f'http://{host}/a', f'http://{host}/b']

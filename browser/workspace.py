@@ -115,6 +115,7 @@ def launch(binary, profile):
         if image.find(b"porta-lab-port") == -1:
             raise RuntimeError("Porta の固定タブ対応ビルドが必要です。")
         shell = image.find(b"porta-shell-extension") != -1
+        controls = shell and os.getenv("PORTA_SYSTEM_FRAME") != "1" and image.find(b"porta-window-controls") != -1
         temporary = image.find(b"porta-independent-tabs") != -1
     with serve(temporary, shell=shell) as host:
         print("個人用・仕事用の両方で Cookie 分離を確認してから、テスト用アカウントでお試しください。", flush=True)
@@ -136,6 +137,7 @@ def launch(binary, profile):
                         *(["--ozone-platform=x11"] if wslg else []),
                         "--porta-lab-port=" + host.split(":")[1],
                         *(["--porta-shell-extension=" + sidebar.extension_id(folder)] if shell else []),
+                        *(["--porta-window-controls"] if controls else []),
                         *(["--porta-independent-tabs"] if temporary else []),
                         *(f"http://{host}/{slot}" for slot in SLOTS)], check=True, env=env)
 

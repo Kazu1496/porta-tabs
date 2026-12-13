@@ -15,6 +15,12 @@ VERSION = "156.0.8078.80"
 FRAME = Path("chrome/browser/ui/views/frame/browser_view.cc")
 FRAME_V1 = "973301492c0dd04a2cc22e3a19ab6bef077cd475022f80a88fc79901439b1801"
 SOURCES = {
+    "views/frame/browser_native_widget_aura_linux.cc": "ca116fdc558d86c5e81b0e2597bffd49e16e331ba3097e57a1f331e227546263",
+    "views/frame/browser_native_widget_aura_linux.h": "f79b2336c65f8dc0ededacd33af81eed44d51b08819bd2faa9158bb45f6ebec3",
+    "views/frame/browser_frame_view_factory_views.cc": "5b397f16bd03755efb62e9c9470dba6655a6e3871aaed8faa62090e2be463c3b",
+    "views/frame/browser_frame_view_linux.cc": "0e901bfee41e76527651775ea16dd2fb956980d51321b4ca09c929e291d5ecbd",
+    "views/frame/opaque_browser_frame_view.cc": "ecda7950ee637cc75a4fdabf96a70ae9a4ca91a24eb39b8ad086d7fedbc0ac87",
+    "views/frame/opaque_browser_frame_view_layout.h": "99b1e14b99bcb372d59c8e3616f7cb73d166d49161d62781a060d1f4cd94c297",
     "views/frame/layout/browser_view_layout_delegate_impl.cc": "608453bf6a67f0f6eea0fb5d08b80d6177a7ec8983b54b2934fcd899f8574b60",
     "views/frame/browser_view.h": "0672990c45e87d45d3b0918a1fa46d14b1de078203f93c9d8ba0bd42036af766",
     "views/frame/browser_view.cc": "1f50fd9bd07c94240a180e004fdec4469356f256fc936936363541f740942e0a",
@@ -51,7 +57,8 @@ def check_patch(root):
         dest = root / path
         dest.parent.mkdir(parents=True, exist_ok=True)
         download(origin + path + "?format=TEXT", dest, digest, encoded=True)
-    patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch", HERE / "porta-shell.patch"]
+    patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch", HERE / "porta-shell.patch",
+               HERE / "porta-window-controls.patch"]
     for patch in patches:
         subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
         subprocess.run(["git", "apply", patch], cwd=root, check=True)
@@ -72,7 +79,7 @@ def check_patch(root):
     for name, digest in SOURCES.items():
         if hashlib.sha256((root / "chrome/browser/ui" / name).read_bytes()).hexdigest() != digest:
             raise RuntimeError(f"Patch reversal did not restore {name}")
-    print(f"PASS all three patches and the frame upgrade apply and reverse on {VERSION} (source check only)", flush=True)
+    print(f"PASS all patches and the frame upgrade apply and reverse on {VERSION} (source check only)", flush=True)
 
 
 def stock(root):
