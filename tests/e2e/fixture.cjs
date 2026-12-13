@@ -53,7 +53,10 @@ const openerPage = `<!doctype html><title>Workspace</title>
 <script>
  let child;
  document.querySelector('#signin').onclick=()=>{
-   child=window.open('${origin}/authorize', 'provider', 'popup,width=500,height=640');
+   const url='${origin}/authorize?state=test-only';
+   const retry=!!child;
+   child=window.open(retry ? 'about:blank' : url, 'provider', 'popup,width=500,height=640');
+   if(retry) child.location.href=url;
  };
  window.onmessage=(event)=>{
    if(event.source===child && event.origin==='${origin}' && event.data==='complete')

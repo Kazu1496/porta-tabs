@@ -118,6 +118,7 @@ function display(next, action) {
     $('#forward').disabled = !t.forward;
     $('#reload').disabled = !t.url;
     input.readOnly = !!t.popup;
+    input.title = t.popup ? t.url : '';
     $('#closePopup').hidden = !t.popup;
     $('#keep').hidden = !t.temp || t.popup;
     $('#key').hidden = !next.shared.showKey;

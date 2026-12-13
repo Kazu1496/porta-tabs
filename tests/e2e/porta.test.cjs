@@ -199,6 +199,7 @@ test('popup: keep the opener and its site data in the same tab, separate other t
   const { page, app } = await launch(t);
   const address = page.getByLabel('アドレス', { exact: true });
   await configureVault(page);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(930, 620));
   const workspace = 'https://workspace.example.test/';
   const popup = page.locator('#closePopup');
   async function visit(url) {
@@ -214,15 +215,19 @@ test('popup: keep the opener and its site data in the same tab, separate other t
   await active(page, 'Workspace');
   const parent = app.context().pages().find((p) => p.url() === workspace);
   async function open() {
-    await parent.locator('#signin').click();
+    const [child] = await Promise.all([
+      app.context().waitForEvent('page', { timeout: 12000 }),
+      parent.locator('#signin').click(),
+    ]);
+    await child.waitForURL(origin + 'authorize?state=test-only');
     await popup.waitFor();
     await page.waitForFunction(
       (url) => document.querySelector('#address').value === url,
-      origin + 'authorize',
+      new URL(origin).origin,
     );
     assert.equal(await page.locator('#tabs .opened').count(), 2);
     assert.ok(await page.locator('#keep').isHidden());
-    const child = app.context().pages().find((p) => p.url() === origin + 'authorize');
+    assert.equal(await address.evaluate((el) => el.readOnly && el.scrollWidth <= el.clientWidth), true);
     await child.locator('#complete').waitFor();
     assert.equal(await child.title(), 'account=alice / alice');
     assert.equal(await child.evaluate(() => !!window.opener), true);

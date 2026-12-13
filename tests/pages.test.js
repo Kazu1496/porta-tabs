@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { opening, preferences } = require('../desktop/pages');
+const { opening, preferences, displayAddress } = require('../desktop/pages');
 
 const request = {
   url: 'https://accounts.example.test/signin',
@@ -34,3 +34,18 @@ test('child uses the same restricted web preferences as the parent', () => {
     assert.equal(settings[property], true);
   for (const property of ['nodeIntegration', 'webviewTag']) assert.equal(settings[property], false);
 });
+
+for (const [raw, expected] of [
+  ['https://auth.example.test/return?state=demo#done', 'https://auth.example.test'],
+  ['https://auth.example.test:8443/start', 'https://auth.example.test:8443'],
+  ['about:blank', 'about:blank'],
+  ['http://localhost:9999/test?temp=1', 'http://localhost:9999'],
+]) {
+  test('popup toolbar only shows the origin: ' + expected, () => {
+    const popup = { wc: { getURL: () => raw } };
+    const tab = { wc: { getURL: () => request.url }, popup };
+    assert.equal(displayAddress(tab), expected);
+    delete tab.popup;
+    assert.equal(displayAddress(tab), request.url);
+  });
+}

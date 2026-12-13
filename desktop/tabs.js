@@ -2,7 +2,7 @@
 const { WebContentsView, session, Menu } = require('electron');
 const { join } = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { visiblePage, preferences, opening, address, safe, destination } = require('./pages');
+const { visiblePage, displayAddress, preferences, opening, address, safe, destination } = require('./pages');
 const { bindPasskeys } = require('./onepassword');
 const { observe } = require('./favicon');
 const height = 58,
@@ -76,7 +76,7 @@ class Tabs {
           icon: t.icon,
           title: t.wc.getTitle().slice(0, 200),
           popup: !!t.popup,
-          url: page.wc.getURL() || page.initial,
+          url: displayAddress(t),
           loading: page.wc.isLoading(),
           back: page.wc.navigationHistory.canGoBack(),
           forward: page.wc.navigationHistory.canGoForward(),

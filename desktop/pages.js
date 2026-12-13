@@ -40,6 +40,16 @@ function visiblePage(tab) {
   return tab?.popup || tab;
 }
 
+// Callback URLs can include one-time state. Keep it out of the application
+// toolbar and tab search. The browser itself navigates to the complete URL.
+function displayAddress(tab) {
+  const page = visiblePage(tab);
+  const url = page.wc.getURL() || page.initial;
+  if (!tab.popup) return url;
+  if (!safe(url)) return 'about:blank';
+  return new URL(url).origin;
+}
+
 function preferences(session) {
   return {
     session,
@@ -65,4 +75,4 @@ function opening({ url, disposition, features = '', postBody }) {
   return safe(url) && !postBody ? 'independent' : 'deny';
 }
 
-module.exports = { visiblePage, preferences, opening, address, safe, destination };
+module.exports = { visiblePage, displayAddress, preferences, opening, address, safe, destination };
