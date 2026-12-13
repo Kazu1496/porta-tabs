@@ -1,0 +1,136 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdtemp, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { _electron: electron } = require('playwright-core');
+const origin = 'https://accounts.example.test/';
+const empty = 'no cookie / no storage';
+
+async function launch(t) {
+  const profile = await mkdtemp(join(tmpdir(), 'porta-e2e-'));
+  let app;
+  const errors = [];
+  async function start() {
+    app = await electron.launch({
+      executablePath: require('electron'),
+      args: ['--user-data-dir=' + profile, join(__dirname, 'fixture.cjs')],
+      timeout: 25000,
+    });
+    app.context().setDefaultTimeout(12000);
+    app.context().on('weberror', (error) => errors.push(error.error().message));
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(10000);
+    await page.locator('#home').waitFor();
+    return { app, page };
+  }
+  t.after(async () => {
+    try {
+      await app?.close();
+    } finally {
+      await rm(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 });
+    }
+    assert.deepEqual(errors, []);
+  });
+  const first = await start();
+  return {
+    ...first,
+    restart: async () => {
+      await app.close();
+      app = null;
+      return start();
+    },
+  };
+}
+async function search(page, url) {
+  const input = page.getByLabel('ウェブ検索または URL');
+  await input.fill(url);
+  await input.press('Enter');
+}
+async function active(page, title) {
+  await page.locator('#tabs .chosen .siteName').filter({ hasText: title }).waitFor();
+}
+
+test('bookmarks: reject invalid URLs, persist a bookmark and delete it after restart', async (t) => {
+  const { page, restart } = await launch(t);
+  await page.locator('#welcome').waitFor();
+  await page.locator('#add').click();
+  await page.locator('#name').fill('Finance');
+  await page.locator('#url').fill('http://example.org');
+  await page.locator('#form .primary').click();
+  await page.locator('#form .error').filter({ hasText: 'https://' }).waitFor();
+  assert.equal(await page.locator('#cards article').count(), 0);
+  await page.locator('#url').fill(origin);
+  await page.locator('#form .primary').click();
+  await page.locator('#tabs').getByText('Finance', { exact: true }).waitFor();
+  const { page: reopened } = await restart();
+  const card = reopened.locator('#cards article').filter({ hasText: 'Finance' });
+  await card.locator('.more').click();
+  await card.locator('.remove').click();
+  await reopened.locator('#confirm').click();
+  await reopened.locator('#welcome').waitFor();
+  assert.equal(await reopened.locator('#tabs .siteName').count(), 0);
+});
+
+test('same site: isolated cookies and local storage, only saved sessions survive restart', async (t) => {
+  const { page, restart } = await launch(t);
+  await search(page, origin + 'alice');
+  await active(page, 'account=alice / alice');
+  await page.locator('#keep').click();
+  await page.locator('#name').fill('Alice');
+  await page.locator('#url').fill(origin);
+  await page.locator('#groupName').fill('Work');
+  await page.locator('#form .primary').click();
+  await active(page, 'Alice');
+  await page.locator('#plus').click();
+  const address = page.getByLabel('アドレス', { exact: true });
+  await address.fill(origin);
+  await address.press('Enter');
+  await active(page, empty);
+  await address.fill(origin + 'bob');
+  await address.press('Enter');
+  await active(page, 'account=bob / bob');
+  await page.locator('#tabs .siteName').filter({ hasText: 'Alice' }).click();
+  await active(page, 'Alice');
+  await page.locator('#tabs .chosen .dismiss').click();
+  await active(page, 'account=bob / bob');
+  const { page: reopened } = await restart();
+  const sites = reopened.locator('#tabs .siteName');
+  await sites.filter({ hasText: 'Alice' }).click();
+  await reopened.getByTitle('Alice · account=alice / alice', { exact: true }).waitFor();
+  assert.equal(await sites.count(), 1);
+});
+
+test('1Password: configure a vault, cancel, filter matching accounts and confirm an in-tab fill', async (t) => {
+  const { page, app } = await launch(t);
+  await page.locator('#preferences').click();
+  await page.locator('#useFill').check();
+  await page.locator('#account').fill('Demo');
+  await page.locator('#connectVaults').click();
+  await page.locator('#vault').selectOption({ label: 'Test vault' });
+  await page.locator('#apply').click();
+  await page.locator('#setup').waitFor({ state: 'hidden' });
+  await search(page, origin);
+  await active(page, empty);
+  async function choose() {
+    const [picker] = await Promise.all([
+      app.waitForEvent('window', { timeout: 12000 }),
+      page.locator('#key').click(),
+    ]);
+    await picker.getByText('accounts.example.test', { exact: true }).waitFor();
+    assert.equal(await picker.getByRole('radio').count(), 5);
+    assert.equal(await picker.getByText('Other site').count(), 0);
+    assert.equal(await picker.locator('#confirm').isDisabled(), true);
+    return picker;
+  }
+  const cancelled = await choose();
+  await Promise.all([cancelled.waitForEvent('close'), cancelled.locator('#cancel').click()]);
+  await active(page, empty);
+  const picker = await choose();
+  await picker.getByLabel('候補を検索').fill('stud');
+  const row = picker.getByRole('radio', { name: 'Studio' });
+  await row.click();
+  assert.equal(await row.getAttribute('aria-checked'), 'true');
+  await picker.locator('#confirm').click();
+  await active(page, 'Studio filled');
+});

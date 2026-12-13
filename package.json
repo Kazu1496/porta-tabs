@@ -7,13 +7,16 @@
   "main": "desktop/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/*.test.js",
+    "test": "npm run test:unit",
     "smoke": "electron tests/desktop.cjs",
-    "package": "node desktop/package.mjs"
+    "package": "node desktop/package.mjs",
+    "test:unit": "node --test tests/*.test.js",
+    "test:e2e": "node --test --test-concurrency=1 tests/e2e/*.test.cjs"
   },
   "devDependencies": {
     "@electron/packager": "20.3.1",
-    "electron": "45.7.0"
+    "electron": "45.7.0",
+    "playwright-core": "1.66.0"
   },
   "dependencies": {
     "@1password/sdk": "0.6.0"

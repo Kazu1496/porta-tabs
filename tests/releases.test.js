@@ -13,21 +13,59 @@ const tmp = (t) => {
   t.after(() => rmSync(dir, { force: true, recursive: true }));
   return join(dir, 'payload.zip');
 };
-test('only select stable, newer releases with a matching asset and sha256', () => {
-  assert.equal(release(info, '0.9.9', 'win32').version, '0.10.1');
-  for (const current of ['0.10.1', '0.11.0', '1.0.0'])
-    assert.equal(release(info, current, 'win32'), null);
-  for (const alt of [
-    { tag_name: 'v0.11.0-beta' },
-    { draft: true },
-    { prerelease: true },
-    { assets: [{ ...asset, digest: null }] },
-    { assets: [{ ...asset, id: '../other' }] },
-  ]) {
-    assert.throws(() => release({ ...info, ...alt }, '0.4.0', 'win32'));
-  }
-  assert.throws(() => release(info, '0.4.0', 'darwin'));
-});
+for (const [platform, name] of [
+  ['darwin', 'Porta-macOS-arm64.zip'],
+  ['win32', 'Porta-Windows-x64.zip'],
+]) {
+  test('select correct newer artifact on ' + platform, () => {
+    const next = release(
+      {
+        ...info,
+        assets: [
+          { ...asset, name: 'other.zip' },
+          { ...asset, name },
+        ],
+      },
+      '0.9.9',
+      platform,
+    );
+    assert.deepEqual(next, { version: '0.10.1', id: 7, size: 3, digest });
+  });
+}
+for (const current of ['0.10.1', '0.11.0', '1.0.0']) {
+  test('do not downgrade or reinstall ' + current, () =>
+    assert.equal(release(info, current, 'win32'), null),
+  );
+}
+for (const [label, change] of [
+  ['unstable tag', { tag_name: 'v0.11.0-beta' }],
+  ['missing prefix', { tag_name: '0.10.1' }],
+  ['leading zero', { tag_name: 'v0.010.1' }],
+  ['draft', { draft: true }],
+  ['prerelease', { prerelease: true }],
+  ['missing artifact', { assets: [] }],
+])
+  test('release rejects ' + label, () =>
+    assert.throws(() => release({ ...info, ...change }, '0.4.0', 'win32')),
+  );
+for (const [label, change] of [
+  ['wrong OS', { name: 'Porta-macOS-arm64.zip' }],
+  ['partial upload', { state: 'new' }],
+  ['missing digest', { digest: null }],
+  ['wrong algorithm', { digest: 'sha1:' + digest.slice(7) }],
+  ['truncated digest', { digest: digest.slice(0, -1) }],
+  ['non-numeric ID', { id: '../other' }],
+  ['zero ID', { id: 0 }],
+  ['unsafe ID', { id: Number.MAX_SAFE_INTEGER + 1 }],
+  ['empty', { size: 0 }],
+  ['oversize', { size: 400 * 1024 * 1024 + 1 }],
+])
+  test('release artifact rejects ' + label, () => {
+    assert.throws(
+      () => release({ ...info, assets: [{ ...asset, ...change }] }, '0.4.0', 'win32'),
+      /更新ファイル/,
+    );
+  });
 test('private release API uses fixed URLs and strips authentication on redirect', async (t) => {
   const file = tmp(t);
   const visited = [];
@@ -53,18 +91,41 @@ test('private release API uses fixed URLs and strips authentication on redirect'
     'https://release-assets.githubusercontent.com/file',
   ]);
 });
-test('reject invalid authentication, redirects, corruption, truncated and oversized files', async (t) => {
-  await assert.rejects(
-    latest('test', '0.4.0', 'darwin', async () => new Response('', { status: 404 })),
-    /GitHub/,
-  );
-  await assert.rejects(
-    download(asset, 'test', tmp(t), async () => Response.redirect('https://example.org/')),
-    /配布元/,
-  );
-  for (const data of ['z', 'bad', 'oversize'])
+for (const status of [401, 403, 404]) {
+  test('private release handles HTTP ' + status, async () => {
+    await assert.rejects(
+      latest('test', '0.4.0', 'darwin', async () => new Response('', { status })),
+      /GitHub/,
+    );
+  });
+}
+for (const target of [
+  'https://example.org/',
+  'http://objects.githubusercontent.com/file',
+  'https://objects.githubusercontent.com.evil.test/',
+  'https://user@objects.githubusercontent.com/',
+]) {
+  test('refuses untrusted redirect ' + target, async (t) => {
+    let calls = 0;
+    await assert.rejects(
+      download(asset, 'test', tmp(t), async () => {
+        calls++;
+        return Response.redirect(target);
+      }),
+      /配布元/,
+    );
+    assert.equal(calls, 1);
+  });
+}
+for (const [label, data, message] of [
+  ['truncated', 'z', /検証/],
+  ['corrupted', 'bad', /検証/],
+  ['oversized', 'oversize', /サイズ/],
+]) {
+  test('download rejects ' + label + ' files', async (t) => {
     await assert.rejects(
       download(asset, 'test', tmp(t), async () => new Response(data)),
-      /検証|サイズ/,
+      message,
     );
-});
+  });
+}

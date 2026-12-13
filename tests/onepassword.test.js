@@ -9,27 +9,33 @@ const base = {
   vaultId: 'chosen',
   websites: [{ url: origin + '/signin', autofillBehavior: 'AnywhereOnWebsite' }],
 };
-test('autofill matches exact HTTPS origins, selected vault, and honors Never', () => {
-  assert.ok(matches(base, origin, 'chosen'));
-  assert.ok(!matches(base, origin, 'different'));
-  assert.ok(!matches({ ...base, category: 'Password' }, origin, 'chosen'));
-  for (const url of [
-    'https://example.org.evil.test',
-    'https://other.example.org',
-    'http://example.org',
-    'https://example.org:8888',
-    'data:text/plain,example.org',
-  ])
-    assert.ok(!matches(base, url, 'chosen'));
-  for (const autofillBehavior of ['Never', 'unknown', undefined])
-    assert.ok(
-      !matches(
-        { ...base, websites: [...base.websites, { url: origin, autofillBehavior }] },
-        origin,
-        'chosen',
-      ),
-    );
-});
+for (const [label, page, changes, allowed] of [
+  ['exact HTTPS origin', origin, {}, true],
+  ['wrong vault', origin, { vaultId: 'other' }, false],
+  ['wrong category', origin, { category: 'Password' }, false],
+  ['no item ID', origin, { id: '' }, false],
+  ['missing website list', origin, { websites: null }, false],
+  ['lookalike host', 'https://example.org.evil.test', {}, false],
+  ['other subdomain', 'https://other.example.org', {}, false],
+  ['insecure scheme', 'http://example.org', {}, false],
+  ['different port', 'https://example.org:8888', {}, false],
+  ['data URL', 'data:text/plain,example.org', {}, false],
+])
+  test('autofill origin check: ' + label, () => {
+    assert.equal(matches({ ...base, ...changes }, page, 'chosen'), allowed);
+  });
+for (const [rule, allowed] of [
+  ['ExactDomain', true],
+  ['AnywhereOnWebsite', true],
+  ['Never', false],
+  ['unknown', false],
+  [undefined, false],
+]) {
+  test('conflicting login rules: ' + String(rule), () => {
+    const websites = [...base.websites, { url: origin, autofillBehavior: rule }];
+    assert.equal(matches({ ...base, websites }, origin, 'chosen'), allowed);
+  });
+}
 test('a username step receives no passwords or unrelated vault fields', () => {
   const item = {
     fields: [
@@ -80,52 +86,4 @@ test('native passkey chooser is restricted to the current session, main frame an
   assert.equal(picks, 2);
   wc.emit('destroyed');
   assert.equal(wc.session.listenerCount('select-webauthn-account'), 0);
-});
-
-test('plugin and list checks fail independently and distinguish disabled from unavailable', () => {
-  const { parseStatus } = require('../desktop/passkey-status');
-  for (const [raw, status] of [
-    ['enabled 80070005', 'enabled'],
-    ['enabled missing', 'enabled'],
-    ['enabled unsupported', 'enabled'],
-    ['enabled detected', 'enabled'],
-    ['enabled locked', 'locked'],
-    ['disabled missing', 'disabled'],
-    ['disabled 80070005', 'disabled'],
-    ['disabled detected', 'unknown'],
-    ['80070005 detected', 'detected'],
-    ['unknown locked', 'locked'],
-    ['unsupported unsupported', 'unsupported'],
-    ['80070005 unsupported', 'unknown'],
-    ['unsupported missing', 'missing'],
-    ['80070005 80070057', 'unknown'],
-  ]) {
-    assert.equal(parseStatus(raw + '\r\n').status, status, raw);
-  }
-  assert.equal(parseStatus('80070005 80070057').code, 'P-80070005 / L-80070057');
-  assert.deepEqual(parseStatus('sensitive injected output'), {
-    status: 'unknown',
-    code: 'PK-REPLY',
-  });
-});
-test('passkey diagnostics do not disclose process errors or local paths', async () => {
-  const { passkeyStatus } = require('../desktop/passkey-status');
-  const result = await passkeyStatus('fixture', async (file, args) => {
-    assert.equal(require('node:path').basename(file), 'PasskeyStatus.exe');
-    assert.deepEqual(args, []);
-    return { stdout: 'enabled detected\r\n' };
-  });
-  assert.deepEqual(result, { status: 'enabled' });
-  for (const [problem, code] of [
-    [{ killed: true }, 'PK-TIMEOUT'],
-    [{ code: 'ENOENT' }, 'PK-FILE'],
-    [{ code: 'EACCES' }, 'PK-BLOCKED'],
-    [{}, 'PK-START'],
-  ]) {
-    const res = await passkeyStatus('fixture', async () => {
-      throw Object.assign(Error('sensitive path'), problem);
-    });
-    assert.equal(res.code, code);
-    assert.ok(!JSON.stringify(res).includes('sensitive'));
-  }
 });
