@@ -15,7 +15,7 @@ digest = "d4100ee3b68a85f0a8b31a90943c41e9ea76a073929c7bd4a466460242a96e65"
 
 with tempfile.TemporaryDirectory(prefix="porta-extension-") as directory:
     root = Path(directory)
-    for mode in ("control", "standard", "adapter"):
+    for mode in ("control", "standard", "adapter", "namespaces"):
         if mode == "standard":
             crx = root / "extension.crx"
             subprocess.run(["curl", "-fsSL", "--proto", "=https", "--max-time", "90",
@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory(prefix="porta-extension-") as directory:
         run = subprocess.run([str(electron), "--disable-background-networking",
                               "--host-resolver-rules=MAP * ~NOTFOUND", "--user-data-dir="+str(root/mode),
                               str(Path(__file__).with_name("probe.cjs").resolve())],
-                             cwd=repo, env=env, timeout=60, capture_output=True, text=True, errors="replace")
+                             cwd=repo, env=env, timeout=90, capture_output=True, text=True, errors="replace")
         for line in (run.stdout+"\n"+run.stderr).splitlines():
             if line.startswith(("CONTROL:", "OBSERVATION ")) or "Service worker registration failed" in line or "Permission '" in line:
                 print(line.strip())

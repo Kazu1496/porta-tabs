@@ -7,10 +7,19 @@ const { setTimeout: sleep } = require('node:timers/promises');
 const { boot } = require('../../desktop/main');
 const { mode, root } = JSON.parse(process.env.PORTA_EXTENSION_LAB);
 app.setPath('userData', join(root, mode));
+const fixture = 'https://passkey.example.test/';
 app.on('session-created', (ses) => {
+  ses.protocol.handle('https', (req) =>
+    req.url === fixture
+      ? new Response(
+          '<!doctype html><title>Passkey fixture</title><form><input autocomplete="username"></form>',
+          { headers: { 'Content-Type': 'text/html' } },
+        )
+      : new Response(null, { status: 403 }),
+  );
   ses.webRequest.onBeforeRequest(
     { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
-    (_, cb) => cb({ cancel: true }),
+    (req, cb) => cb({ cancel: req.url !== fixture }),
   );
 });
 app.on('web-contents-created', (_, wc) => wc.setWindowOpenHandler(() => ({ action: 'deny' })));
@@ -77,31 +86,87 @@ async function probe(tabs, win) {
   tabs.temp();
   const wc = tabs.items.get(tabs.current).wc;
   const ses = wc.session;
-  if (mode === 'adapter') {
+  if (mode === 'adapter' || mode === 'namespaces') {
     const { ElectronChromeExtensions } = require('electron-chrome-extensions');
     const extensions = new ElectronChromeExtensions({ session: ses });
     extensions.addTab(wc, win);
   }
+  if (mode === 'namespaces')
+    ses.registerPreloadScript({
+      type: 'service-worker',
+      filePath: join(__dirname, 'namespace.cjs'),
+    });
   const errors = new Set();
+  let initialized = false,
+    nativeDenied = false;
   const states = [];
   ses.serviceWorkers.on('running-status-changed', ({ runningStatus }) =>
     states.push(runningStatus),
   );
   ses.serviceWorkers.on('console-message', (_, d) => {
+    if (d.message.includes('Finished initializing 1Password')) initialized = true;
+    if (d.message.includes('Access to the native messaging host was disabled')) nativeDenied = true;
     if (d.message.includes('Uncaught TypeError'))
       errors.add(d.message.match(/reading '(\w+)'/)?.[1] || 'TypeError');
   });
   const ext = await ses.extensions.loadExtension(join(root, 'unpacked'));
   assert.equal(ext.version, '8.12.48.25');
+  await wc.loadURL(fixture);
+  assert.equal(wc.getTitle(), 'Passkey fixture');
   const popup = await extensionPage(ses, ext.url + ext.manifest.action.default_popup);
   // A loaded manifest alone does not establish worker readiness.
   for (let i = 0; i < 150 && !errors.size && !states.includes('running'); i++) await sleep(100);
-  await sleep(1500);
+  await sleep(3000);
+  const popupSignIn = await popup.webContents.executeJavaScript(
+    `/sign in|サインイン/i.test(document.body.innerText)`,
+  );
+  // No accounts or secrets. This distinguishes a working native fallback
+  // from a stalled WebAuthn request; it does not exercise an actual vault.
+  let virtualPasskey = 'not tested';
+  if (mode === 'namespaces' && states.includes('running')) {
+    const debug = wc.debugger;
+    debug.attach();
+    try {
+      await debug.sendCommand('WebAuthn.enable');
+      await debug.sendCommand('WebAuthn.addVirtualAuthenticator', {
+        options: {
+          protocol: 'ctap2',
+          transport: 'internal',
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      });
+      virtualPasskey = await wc.executeJavaScript(
+        `(async()=>{
+        const bytes=()=>crypto.getRandomValues(new Uint8Array(32));
+        const created=await navigator.credentials.create({publicKey:{
+          challenge:bytes(),rp:{id:location.hostname,name:'Test'},
+          user:{id:bytes(),name:'Fixture',displayName:'Fixture'},
+          pubKeyCredParams:[{type:'public-key',alg:-7}],timeout:10000
+        }});
+        const assertion=await navigator.credentials.get({publicKey:{
+          challenge:bytes(),rpId:location.hostname,
+          allowCredentials:[{type:'public-key',id:created.rawId}],timeout:10000
+        }});
+        return assertion.id===created.id?'passed':'failed';
+      })().catch(()=> 'failed')`,
+        true,
+      );
+    } finally {
+      debug.detach();
+    }
+  }
   const result = {
     mode,
     os: process.platform,
     electron: process.versions.electron,
     extension: ext.version,
+    initialized,
+    nativeDenied,
+    popupSignIn,
+    virtualPasskey,
     storeIdPreserved: ext.id === 'aeblfdkhhhdcdjpifhhbdiojplfjncoa',
     states,
     errors: [...errors],
