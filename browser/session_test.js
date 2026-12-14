@@ -23,11 +23,36 @@ async function checkSessions({tabs, active, until, click}, endpoint) {
     });
     return active();
   }
-  const add = tab => added(tab, async () => {
-    const selector = '.session:has([data-tab-id="' + tab.id + '"]) .addTab';
-    await until('session-lookup', () => document.querySelector(selector));
-    click(selector);
-  });
+  const channel = new BroadcastChannel('frame-test-' + fresh.windowId);
+  let serial = 0;
+  function checkBar(expected, add = false) {
+    const ticket = ++serial;
+    return new Promise(resolve => {
+      const timeout = setTimeout(() => resolve(null), 600);
+      channel.onmessage = ({data}) => {
+        if (data.serial !== ticket) return;
+        clearTimeout(timeout);
+        resolve(data.match ? data.ids : null);
+      };
+      channel.postMessage({serial:ticket, expected, add});
+    });
+  }
+  async function visible(tab) {
+    const expected = (await tabs()).filter(t => t.sessionId === tab.sessionId).map(t => t.id);
+    await until('session-bar', async () => {
+      const actual = await checkBar(tab.id);
+      return actual && actual.join(',') === expected.join(',') &&
+        document.querySelectorAll('.sessionRow').length === 3 &&
+        !document.querySelector('#tabs [data-tab-id], #tabs .addTab');
+    });
+  }
+  async function add(tab) {
+    await chrome.tabs.update(tab.id, {active:true});
+    await visible(tab);
+    const child = await added(tab, () => checkBar(tab.id, true));
+    await visible(child);
+    return child;
+  }
   await visit(personal, 1);
   await visit(work, 2);
   await visit(fresh, 3);
@@ -35,6 +60,10 @@ async function checkSessions({tabs, active, until, click}, endpoint) {
     throw Error('Expected the temporary session to stay active');
   }
   const sibling = await add(personal);
+  click('[data-slot="b"] .siteName');
+  await visible(work);
+  click('[data-slot="a"] .siteName');
+  await visible(sibling);
   await visit(sibling, 4);
   await visit(personal, 5);
   await visit(work, 6);
@@ -55,4 +84,5 @@ async function checkSessions({tabs, active, until, click}, endpoint) {
   });
   await visit(await active(), 12);
   await visit(work, 13);
+  channel.close();
 }

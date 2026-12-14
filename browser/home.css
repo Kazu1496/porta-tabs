@@ -152,3 +152,18 @@ dialog button { padding: 10px 14px }
 .compact .sessionHeading strong { display: none }
 .compact .sessionHeading:not(:has(button)) { min-height: 1px }
 .panel .sessionHeading strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+
+/* The horizontal tab bar owns individual pages on current shell builds. */
+.withBar #strip .sessionRow .mini { color: var(--accent); background: #ffffff10; border: 1px solid #ffffff12; border-radius: 8px }
+.withBar #strip .chosen .mini { background: var(--accent); color: #202239 }
+.withBar #strip .sessionRow .mini svg { width: 16px; height: 16px; stroke-width: 1.8 }
+.withBar #strip .sessionRow .tabCount { margin-left: auto; color: #cacde2; font: 12px system-ui; font-variant-numeric: tabular-nums }
+.withBar #strip .sessionRow .siteName { padding-left: 9px; gap: 9px }
+.withBar #strip .sessionRow .siteTitle { font-size: 13px }
+.withBar #strip .fold b, .withBar.compact #strip .tabCount { display: none }
+.withBar.compact #strip .sessionRow .siteName { padding: 0; gap: 0 }
+.withBar.compact #strip .sessionRow .mini { height: 30px; width: 30px }
+#savedList { display: grid; grid-template-columns: minmax(0,1fr) 30px; align-items: center; gap: 4px; margin: 12px 0 }
+#savedList p { font-size: 12px; grid-column: 1/-1 }
+#savedList button { text-align: left; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+#savedList svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2 }

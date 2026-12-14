@@ -8,6 +8,18 @@ from workspace import Probe, launch, serve
 
 
 class HomeTest(unittest.TestCase):
+    def test_only_packaged_bar_scripts_in_normal_profile(self):
+        import sidebar
+        with tempfile.TemporaryDirectory() as root:
+            folder = sidebar.prepare(Path(root) / 'profile', 'localhost:9091', True, shell=True)
+            bar = (folder / 'tabbar.html').read_text(encoding='utf8')
+            for name in ['tabbar.js', 'tabbar.css', 'sessions.js']:
+                with self.subTest(name=name):
+                    self.assertIn(name, bar)
+                    self.assertEqual((folder / name).read_bytes(), (sidebar.ROOT / name).read_bytes())
+            self.assertNotIn('tabbar_test', bar)
+            self.assertFalse((folder / 'tabbar_test.js').exists())
+
     def test_both_tabs_must_acknowledge_then_recheck(self):
         for order in ('ab', 'ba'):
             with self.subTest(order=order):

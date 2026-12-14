@@ -27,7 +27,7 @@ def await_result(proc, result, deadline, profile):
             session_test.press_ctrl_t(proc, profile)
             continue
         if status == 'pass':
-            print('PASS Porta native frame, wide/rail content resize, A/B routing, Ctrl+T and session HttpOnly cookies', flush=True)
+            print('PASS Porta native frame, session tab bar, wide/rail content resize, A/B routing, Ctrl+T and session HttpOnly cookies', flush=True)
             return
         if status.startswith('fail-'):
             raise RuntimeError('Native frame check failed at ' + status[5:])
@@ -78,6 +78,10 @@ def check(binary):
         profile = Path(tmp) / 'profile'
         folder = sidebar.prepare(profile, host, True, shell=True)
         # Only the disposable extension gets this driver. No CDP or real vault.
+        bar = folder / 'tabbar.html'
+        bar.write_bytes(bar.read_bytes().replace(
+            b'</head>', b'<script defer src="tabbar_test.js"></script></head>'))
+        (folder / 'tabbar_test.js').write_bytes(Path(__file__).with_name('tabbar_test.js').read_bytes())
         panel = folder / 'panel.html'
         panel.write_bytes(panel.read_bytes().replace(
             b'</head>', b'<script defer src="frame_test.js"></script></head>'))

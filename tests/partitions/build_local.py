@@ -179,21 +179,43 @@ def apply_before_links(src, name):
         apply_patch(src, HERE / name)
 
 
+# v6.2 changes three files from the earlier shell and session patches.
+# Only exempt those exact final files from the earlier reverse checks.
+BAR_FILES = {
+    FRAME: "cdce3fbf7bb11c747f7ed8d89554de7cf8b05be74bcf2f204b4b5defe5107f34",
+    FRAME.parent / "layout/browser_view_layout_delegate_impl.cc":
+        "cd37c78aa9eecd74619ce7fa389c0a3c6e1492debe5792c6b0fb7702375dc44b",
+    Path("chrome/browser/ui/browser_commands.cc"):
+        "bf306ccf07a5ad46720d8ce3973a73b096b540ed5950eef503c0275d43e749c4",
+}
+
+
 def apply_patches(src):
     frame = source_hash(src / FRAME)
     if frame in PREVIEW_SESSION_FRAMES:
         raise RuntimeError("旧試作版の session-tabs.patch が残っています。旧版のパッチを取り消してから再実行してください。")
+    has_bar = frame == BAR_FILES[FRAME]
+    if has_bar and any(source_hash(src / path) != digest for path, digest in BAR_FILES.items()):
+        raise RuntimeError("タブ列の変更ファイルが一致しません。上書きせず停止します。")
     apply_before_links(src, "chromium.patch")
     if source_hash(src / "chrome/browser/ui/browser_tabstrip.cc") != SESSION_STRIP:
         apply_patch(src, HERE / "independent-tabs.patch")
-    if frame == SESSION_FRAME:
+    if has_bar:
+        run(src, "git", "apply", "--reverse", "--check",
+            *("--exclude=" + path.as_posix() for path in BAR_FILES), HERE / "porta-shell.patch")
+    elif frame == SESSION_FRAME:
         run(src, "git", "apply", "--reverse", "--check", "--exclude=" + FRAME.as_posix(),
             HERE / "porta-shell.patch")
     else:
         apply_shell(src)
     apply_patch(src, HERE / "porta-window-controls.patch")
-    apply_before_links(src, "session-tabs.patch")
+    if has_bar:
+        run(src, "git", "apply", "--reverse", "--check",
+            *("--exclude=" + path.as_posix() for path in BAR_FILES), HERE / "session-tabs.patch")
+    else:
+        apply_before_links(src, "session-tabs.patch")
     apply_patch(src, HERE / "session-links.patch")
+    apply_patch(src, HERE / "session-bar.patch")
 
 
 def build(work, setup, jobs):

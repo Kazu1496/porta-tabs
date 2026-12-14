@@ -77,7 +77,8 @@ def check_patch(root):
         dest.parent.mkdir(parents=True, exist_ok=True)
         download(origin + path + "?format=TEXT", dest, digest, encoded=True)
     patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch", HERE / "porta-shell.patch",
-               HERE / "porta-window-controls.patch", HERE / "session-tabs.patch", HERE / "session-links.patch"]
+               HERE / "porta-window-controls.patch", HERE / "session-tabs.patch", HERE / "session-links.patch",
+               HERE / "session-bar.patch"]
     for patch in patches:
         subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
         subprocess.run(["git", "apply", patch], cwd=root, check=True)
@@ -100,12 +101,18 @@ def check_session_upgrade(root):
 
     apply_patches(root)
     expected = snapshot()
+    bar = HERE / "session-bar.patch"
+    subprocess.run(["git", "apply", "--reverse", bar], cwd=root, check=True)
+    apply_patches(root)
+    if snapshot() != expected:
+        raise RuntimeError("Upgrade from v6.1 differs from clean install")
+    subprocess.run(["git", "apply", "--reverse", bar], cwd=root, check=True)
     links = HERE / "session-links.patch"
     subprocess.run(["git", "apply", "--reverse", links], cwd=root, check=True)
     apply_patches(root)
     if snapshot() != expected:
         raise RuntimeError("Upgrade from v6 differs from clean install")
-    for name in ("session-links.patch", "session-tabs.patch"):
+    for name in ("session-bar.patch", "session-links.patch", "session-tabs.patch"):
         subprocess.run(["git", "apply", "--reverse", HERE / name], cwd=root, check=True)
     apply_patches(root)
     if snapshot() != expected:
@@ -114,14 +121,14 @@ def check_session_upgrade(root):
     if snapshot() != expected:
         raise RuntimeError("Session patch reapplication changed the source")
     # The first release had no window controls or shared sessions.
-    for name in ("session-links.patch", "session-tabs.patch", "porta-window-controls.patch", "porta-frame-upgrade.patch"):
+    for name in ("session-bar.patch", "session-links.patch", "session-tabs.patch", "porta-window-controls.patch", "porta-frame-upgrade.patch"):
         subprocess.run(["git", "apply", "--reverse", HERE / name], cwd=root, check=True)
     if hashlib.sha256((root / FRAME).read_bytes()).hexdigest() != FRAME_V1:
         raise RuntimeError("Unexpected original Porta frame")
     apply_patches(root)
     if snapshot() != expected:
         raise RuntimeError("Upgrade from original frame differs from clean install")
-    print("PASS original frame, session and v6 link upgrades and reapplication (source check only)", flush=True)
+    print("PASS original frame, session and v6 link and v6.1 tab bar upgrades and reapplication (source check only)", flush=True)
 
 
 def stock(root):

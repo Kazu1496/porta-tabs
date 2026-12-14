@@ -7,13 +7,15 @@ function createSectionEditor({layout, reveal, explain}) {
   const name = $('#sectionName');
   const position = $('#sectionPosition');
   const picker = $('#moveTab');
+  const sessionsOnly = document.documentElement.classList.contains('withBar');
   let dragged = null;
 
   // A second Porta window can edit the same layout. Read the latest version
   // inside the lock and only update the section data, never links or tab IDs.
   async function apply(action) {
     const destination = await navigator.locks.request('porta-sections', async () => {
-      const current = PortaSections.read((await chrome.storage.local.get('sections')).sections);
+      const saved = (await chrome.storage.local.get('sections')).sections;
+      const current = PortaSections.read(saved || (sessionsOnly && layout()));
       if (action.type === 'move' && !action.slot) {
         if (!current.list.some(s => s.id === action.id)) throw Error('移動先が見つかりません。');
         await chrome.storage.session.set({['section:' + action.tabId]: action.id});
@@ -37,7 +39,7 @@ function createSectionEditor({layout, reveal, explain}) {
     }
     position.selectedIndex = section ? list.findIndex(s => s.id === section.id) : list.length;
     const hint = $('#sectionHint');
-    hint.textContent = isDefault ? '新しいタブはここに入ります。' : '';
+    hint.textContent = isDefault ? (sessionsOnly ? '一時セッションはここに入ります。' : '新しいタブはここに入ります。') : '';
     const save = $('#commitSection');
     save.textContent = section ? '保存' : '追加';
     save.classList.remove('danger');

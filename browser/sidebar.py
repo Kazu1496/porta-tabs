@@ -62,7 +62,7 @@ def prepare(profile, host, temporary, *, shell=False):
         config['homeTitles'] = {slot: label + ' — Porta' for slot, label in SLOTS.items()}
     files = {name: path.read_bytes() for name, path in ASSETS.items()}
     files['config.js'] = ('const config = ' + json.dumps(config) + ';').encode()
-    for script in ('sections.js', 'section-editor.js', 'sessions.js'):
+    for script in ('sections.js', 'section-editor.js', 'sessions.js', 'tabbar.html', 'tabbar.css', 'tabbar.js'):
         files[script] = (ROOT / script).read_bytes()
     files['worker.js'] = (ROOT / 'worker.js').read_bytes()
     files['panel.html'] = template('panel.html', temporary).encode()

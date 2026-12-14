@@ -11,12 +11,16 @@
   // It is not a tab. getCurrent() could resolve a different focused window.
   const windowId = panel ? Number(new URLSearchParams(location.search).get('window')) : 0;
   const shell = native && panel && Number.isSafeInteger(windowId) && windowId > 0;
+  // Only the updated native frame supplies a separate tab bar. Earlier
+  // binaries must retain their vertical tabs until the incremental build.
+  const bar = shell && new URLSearchParams(location.search).get('bar') === '1';
+  const lastActive = new Map();
   let compact = false;
   let editor, layout, session;
   function setCompact(value) {
     compact = value;
     root.classList.toggle('compact', compact);
-    const label = compact ? 'タブ名を表示' : 'アイコン表示に切り替え';
+    const label = compact ? (bar ? 'セッション名を表示' : 'タブ名を表示') : 'アイコン表示に切り替え';
     $('#collapse').title = label;
     $('#collapse').setAttribute('aria-label', label);
     $('#showSearch').hidden = !compact;
@@ -29,6 +33,9 @@
     location.replace(compact ? '#rail' : '#wide');
   }
   const paths = {
+    work:'M3 7h18v13H3zM8 7V4h8v3M3 12q9 4 18 0M12 13v2',
+    person:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21a8 7 0 0 1 16 0',
+    session:'M12 3 2 8l10 5 10-5L12 3ZM2 12l10 5 10-5M2 16l10 5 10-5',
     folder:'M3 6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM9 13h6m-3-3v6',
     more:'M5 12h.1M12 12h.1M19 12h.1',
     pencil:'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1ZM14 6l4 4',
@@ -72,7 +79,7 @@
   function setSelection(slot) {
     active = slot;
     $('#home').disabled = !slot;
-    $('#newSite').disabled = !slot;
+    $('#newSite').disabled = !slot && !bar;
   }
   async function select(slot, url) {
     if (panel) {
@@ -131,9 +138,37 @@
     }
     return heading;
   }
+  function sessionRow(row, container, section) {
+    const current = row.tabs.find(t => t.active);
+    const target = current || row.tabs.find(t => t.id === lastActive.get(row.tabId)) ||
+      row.tabs.reduce((a,b) => b.lastAccessed > a.lastAccessed ? b : a);
+    const label = row.known ? row.label : '通常 · ' + target.id;
+    const line = element('div', 'sessionRow site opened' + (current ? ' chosen' : ''));
+    line.dataset.slot = row.slot || 'other';
+    const button = element('button', 'siteName');
+    button.title = label + '（' + row.tabs.length + ' タブ）';
+    button.setAttribute('aria-label', label);
+    if (current) button.setAttribute('aria-current', 'true');
+    const mini = element('span', 'mini');
+    mini.append(icon(row.slot === 'b' ? 'work' : row.slot === 'a' ? 'person' : 'session'));
+    button.append(mini, element('span', 'siteTitle', label.replace('一時セッション · ', '一時 · ')),
+      element('span', 'tabCount', String(row.tabs.length)));
+    button.onclick = async () => {
+      const list = PortaSessions.group(await chrome.tabs.query({windowId}), windowId);
+      const fresh = list.find(s => s.tabId === row.tabId);
+      const next = fresh?.tabs.find(t => t.id === target.id) || fresh?.tabs[0];
+      if (next) await chrome.tabs.update(next.id, {active:true}).catch(refresh);
+    };
+    line.append(button);
+    if (!compact && section) {
+      line.append(actionButton(label + 'のセクションを移動', 'more', () => editor.choose(row, section.id)));
+      editor.draggable(line, row);
+    }
+    container.append(line);
+  }
   function group(title, rows, section) {
     const q = $('#quick').value.trim().toLowerCase();
-    const items = rows.flatMap(row => row.tabs ? row.tabs.map(tab => ({
+    const items = bar ? rows : rows.flatMap(row => row.tabs ? row.tabs.map(tab => ({
       session:row, slot:row.slot, tabId:tab.id, label:tab.title || 'タブ', page:tab.url, active:tab.active,
       click:() => tabs.includes(tab) && chrome.tabs.update(tab.id, {active:true}),
       remove:shell ? () => tabs.includes(tab) && chrome.tabs.remove(tab.id) : undefined,
@@ -164,6 +199,10 @@
     if (folded.has(key)) return;
     let previous, parent = container;
     for (const item of matches) {
+      if (bar && item.tabs) {
+        sessionRow(item, container, section);
+        continue;
+      }
       if (item.session && previous !== item.session) {
         previous = item.session;
         parent = element('div', 'session');
@@ -217,11 +256,25 @@
     } else {
       drawLegacyTabs();
     }
-    group('保存したサイト', links.map(link => ({
+    if (bar) {
+      const list = $('#savedList');
+      list.replaceChildren();
+      for (const link of links) {
+        const open = element('button', 'savedLink', link.label);
+        open.title = link.url;
+        open.disabled = !active;
+        open.onclick = () => { $('#saved').close(); select(active, link.url); };
+        const remove = actionButton(link.label + 'を削除', 'close',
+          () => save(links.filter(other => other.url !== link.url)));
+        list.append(open, remove);
+      }
+      if (!links.length) list.append(element('p', '', '保存したサイトはありません'));
+      $('#newBookmark').disabled = !active;
+    } else group('保存したサイト', links.map(link => ({
       ...link, page:link.url, link:true, click:() => select(active, link.url),
       remove:() => save(links.filter(other => other.url !== link.url)),
     })));
-    if (!$('#tabs').children.length) $('#tabs').append(element('p','noMatch','該当するタブはありません'));
+    if (!$('#tabs').children.length) $('#tabs').append(element('p','noMatch',bar ? 'セッションが見つかりません' : '該当するタブはありません'));
   }
   function drawLegacyTabs() {
     const rows = [];
@@ -276,6 +329,7 @@
       if (revision !== ticket) return;
       // Both panels display the saved layout. Only the native frame edits it.
       layout = PortaSections.read(saved.sections);
+      if (bar && !saved.sections) layout.list.find(s => s.id === 'other').name = 'その他';
       session = state;
       tabs = current;
       const selected = tabs.find(t => t.active);
@@ -300,13 +354,19 @@
         }
       }
       const sessionBuild = current.some(t => t.sessionId?.startsWith('porta:'));
-      if (sessions || sessionBuild) {
+      if (bar || sessions || sessionBuild) {
         sessions = PortaSessions.group(current, id);
         // Keep the startup gate for the two home tabs. Live membership
         // comes from Chromium, never from a page title or saved tab order.
         if (config.homeTitles) {
           sessions = sessions.filter(row => !row.slot || ids[row.slot] ||
             !row.tabs.some(tab => tab.url === config.origin + '/' + row.slot));
+        }
+        if (bar) {
+          for (const [key, value] of lastActive)
+            if (!sessions.some(s => s.tabId === key && s.tabs.some(t => t.id === value)))
+              lastActive.delete(key);
+          for (const row of sessions) if (row.tabs.includes(selected)) lastActive.set(row.tabId, selected.id);
         }
         ids = {};
         const slot = sessions.find(row => row.tabs.includes(selected))?.slot;
@@ -353,6 +413,19 @@
       else if (!panel) select(from);
     };
     $('#newSite').onclick = add;
+    if (bar) {
+      root.classList.add('withBar');
+      $('#tabs').setAttribute('aria-label', 'セッション一覧');
+      $('#quick').placeholder = 'セッションを検索';
+      $('#quick').setAttribute('aria-label', 'セッションを検索');
+      $('#showSearch').setAttribute('aria-label', 'セッションを検索');
+      $('#newSite').lastChild.textContent = '保存したサイト';
+      $('#newSite').onclick = () => {
+        if (compact) setCompact(false);
+        $('#saved').showModal();
+      };
+      $('#newBookmark').onclick = () => { $('#saved').close(); add(); };
+    }
     $('#cancel').onclick = () => $('#bookmark').close();
     $('#saveSite').onsubmit = async event => {
       event.preventDefault();

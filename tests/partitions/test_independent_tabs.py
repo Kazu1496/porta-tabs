@@ -185,7 +185,7 @@ class IndependentTabsPatchTest(OfflineCase):
             self.assertTrue(downloads[0].kwargs["encoded"])
             commands = [list(c.args[0]) for c in execute.call_args_list]
             for name in ("chromium.patch", "independent-tabs.patch", "porta-shell.patch",
-                         "porta-frame-upgrade.patch", "porta-window-controls.patch", "session-tabs.patch", "session-links.patch"):
+                         "porta-frame-upgrade.patch", "porta-window-controls.patch", "session-tabs.patch", "session-links.patch", "session-bar.patch"):
                 file = probes.HERE / name
                 for options in (("--check",), (), ("--reverse", "--check"), ("--reverse",)):
                     self.assertIn(["git", "apply", *options, file], commands)
@@ -249,7 +249,8 @@ class IndependentTabsPatchTest(OfflineCase):
                                                    call(work / "src", probes.HERE / "porta-shell.patch"),
                                                    call(work / "src", probes.HERE / "porta-window-controls.patch"),
                                                    call(work / "src", probes.HERE / "session-tabs.patch"),
-                                                   call(work / "src", probes.HERE / "session-links.patch")])
+                                                   call(work / "src", probes.HERE / "session-links.patch"),
+                                                   call(work / "src", probes.HERE / "session-bar.patch")])
 
     def test_reapply_checks_earlier_patch_unless_overlapping_file_is_exact(self):
         for name, (path, digest) in builder.LINK_OVERLAPS.items():
@@ -264,6 +265,16 @@ class IndependentTabsPatchTest(OfflineCase):
                     else:
                         run.assert_not_called()
                         apply.assert_called_once_with(self.root, probes.HERE / name)
+
+    def test_partial_bar_stops_before_writing(self):
+        for edited in set(builder.BAR_FILES) - {builder.FRAME}:
+            def digest(path):
+                key = path.relative_to(self.root)
+                return "edited" if key == edited else builder.BAR_FILES[key]
+            with self.subTest(path=edited), patch.object(builder, "source_hash", side_effect=digest):
+                with self.assertRaisesRegex(RuntimeError, "タブ列"):
+                    builder.apply_patches(self.root)
+                self.execute_command.assert_not_called()
 
     def test_additional_patch_conflict_never_reaches_compiler(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \

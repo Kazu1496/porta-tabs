@@ -54,6 +54,8 @@ class FrameTest(unittest.TestCase):
             self.assertIn('--user-data-dir=' + str(profile), args)
             self.assertTrue(profile.parent.name.startswith('porta-tabs-'))
             folder = Path(next(arg.split('=', 1)[1] for arg in args[1:] if arg.startswith('--load-extension=')))
+            self.assertIn('tabbar_test.js', (folder / 'tabbar.html').read_text(encoding='utf8'))
+            self.assertTrue((folder / 'tabbar_test.js').is_file())
             driver = (folder / 'frame_test.js').read_text(encoding='utf8')
             self.assertIn('async function checkSessions', driver)
             self.assertIn('await checkSessions(', driver)
