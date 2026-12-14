@@ -1,4 +1,4 @@
-"""Send Ctrl+T only to the test browser on its private xvfb-run X11 server.
+"""Send Ctrl+T or select the first link menu item only to the test browser on its private xvfb-run X11 server.
 
 No desktop fallback. --check-only checks isolation without connecting to X11.
 The caller must be the Node test harness that directly spawned --browser-pid.
@@ -93,6 +93,10 @@ def browser_process(pid, profile):
 
 
 def send_ctrl_t(display_name, pid):
+    send_test_keys(display_name, pid, link_menu=False)
+
+
+def send_test_keys(display_name, pid, *, link_menu):
     x11 = C.CDLL('libX11.so.6')
     xtst = C.CDLL('libXtst.so.6')
     display_t, window_t = C.c_void_p, C.c_ulong
@@ -178,16 +182,26 @@ def send_ctrl_t(display_name, pid):
         get_focus(display, C.byref(focused), C.byref(revert))
         if focused.value != candidates[0]:
             raise RuntimeError('Test browser did not receive focus')
-        ctrl, t = keycode(display, keysym(b'Control_L')), keycode(display, keysym(b't'))
-        if not ctrl or not t:
-            raise RuntimeError('Private display has no Ctrl+T key mapping')
+        if link_menu:
+            events = [(b'Home', 1), (b'Home', 0), (b'Return', 1), (b'Return', 0)]
+        else:
+            events = [(b'Control_L', 1), (b't', 1), (b't', 0), (b'Control_L', 0)]
+        codes = {name: keycode(display, keysym(name)) for name, _ in events}
+        if not all(codes.values()):
+            raise RuntimeError('Private display lacks the required key mapping')
+        held = set()
         try:
-            for code, pressed in ((ctrl, 1), (t, 1), (t, 0), (ctrl, 0)):
+            for name, pressed in events:
+                code = codes[name]
                 if not key(display, code, pressed, 0):
                     raise RuntimeError('XTest key injection failed')
+                if pressed:
+                    held.add(code)
+                else:
+                    held.discard(code)
         finally:
-            key(display, t, 0, 0)
-            key(display, ctrl, 0, 0)
+            for code in held:
+                key(display, code, 0, 0)
             sync(display, 0)
     finally:
         close_display(display)
@@ -196,6 +210,7 @@ def send_ctrl_t(display_name, pid):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check-only', action='store_true')
+    parser.add_argument('--link-menu', action='store_true')
     parser.add_argument('--browser-pid', type=int)
     parser.add_argument('--profile')
     args = parser.parse_args()
@@ -204,7 +219,10 @@ def main():
         if not args.browser_pid or not args.profile:
             parser.error('--browser-pid and --profile are required')
         browser_process(args.browser_pid, args.profile)
-        send_ctrl_t(display, args.browser_pid)
+        if args.link_menu:
+            send_test_keys(display, args.browser_pid, link_menu=True)
+        else:
+            send_ctrl_t(display, args.browser_pid)
 
 
 if __name__ == '__main__':

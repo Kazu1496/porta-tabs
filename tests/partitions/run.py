@@ -16,6 +16,7 @@ VERSION = "156.0.8078.80"
 FRAME = Path("chrome/browser/ui/views/frame/browser_view.cc")
 FRAME_V1 = "973301492c0dd04a2cc22e3a19ab6bef077cd475022f80a88fc79901439b1801"
 SOURCES = {
+    "../../../content/browser/web_contents/web_contents_impl.cc": "e551b400ae68665f06ce6f00807728763192866024be92e1507370d0db0a4199",
     "views/frame/browser_native_widget_aura_linux.cc": "ca116fdc558d86c5e81b0e2597bffd49e16e331ba3097e57a1f331e227546263",
     "views/frame/browser_native_widget_aura_linux.h": "f79b2336c65f8dc0ededacd33af81eed44d51b08819bd2faa9158bb45f6ebec3",
     "views/frame/browser_frame_view_factory_views.cc": "5b397f16bd03755efb62e9c9470dba6655a6e3871aaed8faa62090e2be463c3b",
@@ -76,7 +77,7 @@ def check_patch(root):
         dest.parent.mkdir(parents=True, exist_ok=True)
         download(origin + path + "?format=TEXT", dest, digest, encoded=True)
     patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch", HERE / "porta-shell.patch",
-               HERE / "porta-window-controls.patch", HERE / "session-tabs.patch"]
+               HERE / "porta-window-controls.patch", HERE / "session-tabs.patch", HERE / "session-links.patch"]
     for patch in patches:
         subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
         subprocess.run(["git", "apply", patch], cwd=root, check=True)
@@ -99,7 +100,13 @@ def check_session_upgrade(root):
 
     apply_patches(root)
     expected = snapshot()
-    subprocess.run(["git", "apply", "--reverse", HERE / "session-tabs.patch"], cwd=root, check=True)
+    links = HERE / "session-links.patch"
+    subprocess.run(["git", "apply", "--reverse", links], cwd=root, check=True)
+    apply_patches(root)
+    if snapshot() != expected:
+        raise RuntimeError("Upgrade from v6 differs from clean install")
+    for name in ("session-links.patch", "session-tabs.patch"):
+        subprocess.run(["git", "apply", "--reverse", HERE / name], cwd=root, check=True)
     apply_patches(root)
     if snapshot() != expected:
         raise RuntimeError("Session upgrade differs from clean install")
@@ -107,14 +114,14 @@ def check_session_upgrade(root):
     if snapshot() != expected:
         raise RuntimeError("Session patch reapplication changed the source")
     # The first release had no window controls or shared sessions.
-    for name in ("session-tabs.patch", "porta-window-controls.patch", "porta-frame-upgrade.patch"):
+    for name in ("session-links.patch", "session-tabs.patch", "porta-window-controls.patch", "porta-frame-upgrade.patch"):
         subprocess.run(["git", "apply", "--reverse", HERE / name], cwd=root, check=True)
     if hashlib.sha256((root / FRAME).read_bytes()).hexdigest() != FRAME_V1:
         raise RuntimeError("Unexpected original Porta frame")
     apply_patches(root)
     if snapshot() != expected:
         raise RuntimeError("Upgrade from original frame differs from clean install")
-    print("PASS original frame upgrade, session upgrade and reapplication (source check only)", flush=True)
+    print("PASS original frame, session and v6 link upgrades and reapplication (source check only)", flush=True)
 
 
 def stock(root):

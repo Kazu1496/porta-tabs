@@ -185,7 +185,7 @@ class IndependentTabsPatchTest(OfflineCase):
             self.assertTrue(downloads[0].kwargs["encoded"])
             commands = [list(c.args[0]) for c in execute.call_args_list]
             for name in ("chromium.patch", "independent-tabs.patch", "porta-shell.patch",
-                         "porta-frame-upgrade.patch", "porta-window-controls.patch", "session-tabs.patch"):
+                         "porta-frame-upgrade.patch", "porta-window-controls.patch", "session-tabs.patch", "session-links.patch"):
                 file = probes.HERE / name
                 for options in (("--check",), (), ("--reverse", "--check"), ("--reverse",)):
                     self.assertIn(["git", "apply", *options, file], commands)
@@ -248,7 +248,22 @@ class IndependentTabsPatchTest(OfflineCase):
                                                    call(work / "src", probes.HERE / "independent-tabs.patch"),
                                                    call(work / "src", probes.HERE / "porta-shell.patch"),
                                                    call(work / "src", probes.HERE / "porta-window-controls.patch"),
-                                                   call(work / "src", probes.HERE / "session-tabs.patch")])
+                                                   call(work / "src", probes.HERE / "session-tabs.patch"),
+                                                   call(work / "src", probes.HERE / "session-links.patch")])
+
+    def test_reapply_checks_earlier_patch_unless_overlapping_file_is_exact(self):
+        for name, (path, digest) in builder.LINK_OVERLAPS.items():
+            for actual in (None, "edited", digest):
+                with self.subTest(name=name, actual=actual), patch.object(builder, "source_hash", return_value=actual), \
+                        patch.object(builder, "apply_patch") as apply, patch.object(builder, "run") as run:
+                    builder.apply_before_links(self.root, name)
+                    if actual == digest:
+                        apply.assert_not_called()
+                        run.assert_called_once_with(self.root, "git", "apply", "--reverse", "--check",
+                                                    "--exclude=" + path, probes.HERE / name)
+                    else:
+                        run.assert_not_called()
+                        apply.assert_called_once_with(self.root, probes.HERE / name)
 
     def test_additional_patch_conflict_never_reaches_compiler(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
@@ -286,6 +301,8 @@ class IndependentTabsPatchTest(OfflineCase):
             lab = self.real_prepare(work)
             self.assertEqual((lab / "tests/partitions/tab_key.py").read_bytes(),
                              (probes.HERE / "tab_key.py").read_bytes())
+            self.assertEqual((lab / "tests/partitions/link-tabs.cjs").read_bytes(),
+                             (probes.HERE / "link-tabs.cjs").read_bytes())
             download.assert_not_called()
 
 
@@ -415,6 +432,26 @@ class IndependentTabsInputSafetyTest(OfflineCase):
             with self.assertRaisesRegex(RuntimeError, "wrong browser"):
                 tab_key.main()
             send.assert_not_called()
+        self.library.assert_not_called()
+
+    def test_link_menu_checks_display_and_target_before_input(self):
+        self.isolated_display()
+        profile = "/tmp/porta-tabs-fixture/profile"
+        argv = ["tab_key", "--link-menu", "--browser-pid", "400", "--profile", profile]
+        with patch.object(tab_key, "send_test_keys") as send, patch.object(tab_key, "browser_process") as guard:
+            with patch.object(sys, "argv", argv + ["--check-only"]):
+                tab_key.main()
+                guard.assert_not_called()
+                send.assert_not_called()
+            with patch.object(sys, "argv", argv):
+                guard.side_effect = RuntimeError("wrong browser")
+                with self.assertRaisesRegex(RuntimeError, "wrong browser"):
+                    tab_key.main()
+                send.assert_not_called()
+                guard.side_effect = None
+                tab_key.main()
+                self.assertEqual(guard.call_args_list, [call(400, profile)] * 2)
+                send.assert_called_once_with(":99", 400, link_menu=True)
         self.library.assert_not_called()
 
     def test_native_connection_failure_never_emits_key_events(self):

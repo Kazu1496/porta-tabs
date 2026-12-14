@@ -161,11 +161,29 @@ def source_hash(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
+# The last patch touches two previously patched translation units. Validate
+# their exact final contents before checking the rest of each earlier patch.
+LINK_OVERLAPS = {
+    "chromium.patch": ("chrome/browser/ui/navigator/browser_navigator.cc",
+                       "c346495ceef6a4c3bd9d29b47fc01fed874c24c7e67396d7a1a6230259542e3a"),
+    "session-tabs.patch": ("chrome/browser/ui/browser_commands.cc",
+                           "16d96896ef187f710891d6308c085e7ff8318fee7766715cec85829b32631327"),
+}
+
+
+def apply_before_links(src, name):
+    path, final = LINK_OVERLAPS[name]
+    if source_hash(src / path) == final:
+        run(src, "git", "apply", "--reverse", "--check", "--exclude=" + path, HERE / name)
+    else:
+        apply_patch(src, HERE / name)
+
+
 def apply_patches(src):
     frame = source_hash(src / FRAME)
     if frame in PREVIEW_SESSION_FRAMES:
         raise RuntimeError("旧試作版の session-tabs.patch が残っています。旧版のパッチを取り消してから再実行してください。")
-    apply_patch(src, HERE / "chromium.patch")
+    apply_before_links(src, "chromium.patch")
     if source_hash(src / "chrome/browser/ui/browser_tabstrip.cc") != SESSION_STRIP:
         apply_patch(src, HERE / "independent-tabs.patch")
     if frame == SESSION_FRAME:
@@ -174,7 +192,8 @@ def apply_patches(src):
     else:
         apply_shell(src)
     apply_patch(src, HERE / "porta-window-controls.patch")
-    apply_patch(src, HERE / "session-tabs.patch")
+    apply_before_links(src, "session-tabs.patch")
+    apply_patch(src, HERE / "session-links.patch")
 
 
 def build(work, setup, jobs):
