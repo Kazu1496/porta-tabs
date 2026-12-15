@@ -113,7 +113,9 @@ class HomeTest(unittest.TestCase):
             prefs = profile / 'Default/Preferences'
             self.assertFalse(json.loads(prefs.read_text())['side_panel']['is_right_aligned'])
             prefs.write_text('{"existing":true}')
+            modified = (folder / 'strip.js').stat().st_mtime_ns
             self.assertEqual(folder, prepare(profile, 'localhost:12346', False))
+            self.assertEqual((folder / 'strip.js').stat().st_mtime_ns, modified)
             self.assertEqual(prefs.read_text(), '{"existing":true}')
             manifest = json.loads((folder / 'manifest.json').read_text())
             self.assertNotIn('externally_connectable', manifest)

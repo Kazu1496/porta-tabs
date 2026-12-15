@@ -14,11 +14,12 @@ WSLG = {"WSL_DISTRO_NAME": "Ubuntu", "DISPLAY": ":0", "WAYLAND_DISPLAY": "waylan
 
 
 class CursorTest(unittest.TestCase):
-    def launch_porta(self, environment, socket=True):
+    def launch_porta(self, environment, socket=True, wayland=False):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, environment, clear=True), \
                 patch("workspace.serve") as server, patch("workspace.subprocess.run") as run, \
                 patch.object(Path, "is_socket", autospec=True,
-                             side_effect=lambda p: socket and p == Path("/mnt/wslg/.X11-unix/X0")):
+                             side_effect=lambda p: (socket and p == Path("/mnt/wslg/.X11-unix/X0")) or
+                             (wayland and p == Path("/run/user/1000/wayland-0"))):
             binary = Path(tmp) / "chrome"
             binary.write_bytes(b"porta-lab-port porta-independent-tabs porta-shell-extension")
             profile = Path(tmp) / "tabs-profile"
@@ -37,6 +38,23 @@ class CursorTest(unittest.TestCase):
         command, child_env = self.launch_porta(WSLG)
         self.assertEqual(child_env, {**WSLG, "XCURSOR_SIZE": "18"})
         self.assertIn("--ozone-platform=x11", command)
+
+    def test_opt_in_wayland_requires_a_live_wslg_socket(self):
+        request = {**WSLG, "XDG_RUNTIME_DIR": "/run/user/1000", "PORTA_WSLG_WAYLAND": "1"}
+        for options, socket, backend in [
+            (request, True, "wayland"),
+            (request, False, "x11"),
+            ({**request, "WAYLAND_DISPLAY": "other"}, True, "x11"),
+            ({**request, "XDG_RUNTIME_DIR": ""}, True, "x11"),
+            ({**request, "PORTA_WSLG_WAYLAND": "0"}, True, "x11"),
+        ]:
+            with self.subTest(options=options, socket=socket):
+                command, child = self.launch_porta(options, wayland=socket)
+                self.assertEqual([a for a in command[1:] if a.startswith("--ozone-platform=")],
+                                 ["--ozone-platform=" + backend])
+                self.assertEqual(child["XCURSOR_SIZE"], "18")
+                self.assertNotIn("--disable-gpu", command)
+                self.assertNotIn("--no-sandbox", command)
 
     def test_custom_size(self):
         for size in ("1", "16", "24", "128"):

@@ -127,14 +127,23 @@ def launch(binary, profile):
         wslg = (os.getenv("WSL_DISTRO_NAME") and os.getenv("DISPLAY") in (":0", ":0.0")
                 and Path("/mnt/wslg/.X11-unix/X0").is_socket())
         env = None
+        backend = "x11"
         if wslg:
             size = os.getenv("PORTA_CURSOR_SIZE", "18")
             if not (len(size) <= 3 and size.isascii() and size.isdecimal() and 1 <= int(size) <= 128):
                 size = "18"
             env = {**os.environ, "XCURSOR_SIZE": size}
+            if os.getenv("PORTA_WSLG_WAYLAND") == "1":
+                runtime = Path(os.getenv("XDG_RUNTIME_DIR", ""))
+                if (os.getenv("WAYLAND_DISPLAY") == "wayland-0" and runtime.is_absolute()
+                        and (runtime / "wayland-0").is_socket()):
+                    backend = "wayland"
+                else:
+                    print("WSLg の Wayland ソケットが見つからないため X11 を使います。", flush=True)
+            print(f"Porta WSLg / {backend}", flush=True)
         subprocess.run([binary, "--load-extension=" + str(folder), "--user-data-dir=" + str(profile), "--no-first-run",
                         "--no-default-browser-check", "--disable-background-mode",
-                        *(["--ozone-platform=x11"] if wslg else []),
+                        *(["--ozone-platform=" + backend] if wslg else []),
                         "--porta-lab-port=" + host.split(":")[1],
                         *(["--porta-shell-extension=" + sidebar.extension_id(folder)] if shell else []),
                         *(["--porta-window-controls"] if controls else []),

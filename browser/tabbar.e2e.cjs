@@ -54,8 +54,13 @@ async function run() {
     await host.addInitScript(values => {
       if (!globalThis.chrome?.tabs) return;
       const query = chrome.tabs.query.bind(chrome.tabs);
-      chrome.tabs.query = async filter => (await query(filter)).map(t => ({...t,sessionId:values[t.id] || 'porta:other'}));
+      const get = chrome.tabs.get.bind(chrome.tabs);
+      const withSession = t => ({...t,sessionId:values[t.id] || 'porta:other'});
+      chrome.tabs.query = async filter => (await query(filter)).map(withSession);
+      chrome.tabs.get = async id => withSession(await get(id));
     }, sessions);
+    const cost = require('./view-cost.cjs');
+    await host.addInitScript(cost.instrument);
     await host.setViewportSize({width:1250,height:760});
     await host.goto(origin + '/fixture.html');
     await host.evaluate(id => {
@@ -81,6 +86,17 @@ async function run() {
     assert.equal(await side.locator('#tabs').getByText('資料').count(), 0);
     assert.equal(await side.locator('.chosen .tabCount').textContent(), '3');
     assert.equal(await side.locator('#tabs').getByText(titles[2]).count(), 0);
+    const {metadata, switches} = await cost.measure(host, pages, ids);
+    // Wall time is reported for diagnosis only. The contract is that the
+    // isolated workload does not scan all tabs or redraw unchanged rows.
+    for (const sample of [metadata, switches]) {
+      assert.equal(sample.queries, 0);
+      assert.equal(sample.reads, 0);
+      assert.equal(sample.rebuilds, 0);
+    }
+    assert.equal(switches.lookups, 24);
+    assert.equal(switches.labels, 0);
+    assert.equal(metadata.labels, 24);
     if (process.env.PORTA_BAR_PREVIEW) {
       await host.evaluate(() => {
         const main = document.createElement('main');

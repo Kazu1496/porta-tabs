@@ -8,8 +8,11 @@
   function group(tabs) {
     return PortaSessions.group(tabs, windowId).find(s => s.tabs.some(t => t.active));
   }
-  let revision = 0, sequence = 0, selected, dragging, ready = false, visible = [];
+  let sequence = 0, selected, dragging, ready = false, visible = [];
   const nodes = new Map();
+  // Bound detached DOM retention even if many sessions have been visited.
+  const inactive = new Map();
+  let membership = new Map();
   function svg(path) {
     const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     el.setAttribute('viewBox','0 0 16 16');
@@ -33,13 +36,22 @@
     img.alt = '';
     img.draggable = false;
     // Read from the local favicon cache. Never load an arbitrary site URL here.
-    img.onload = () => { if (target.key === key) target.replaceChildren(img); };
+    const favicon = tab.favIconUrl;
+    img.onload = () => {
+      if (target.key === key && target.favicon === favicon)
+        target.replaceChildren(img);
+    };
     if (/^https?:/.test(url)) {
       img.src = chrome.runtime.getURL('_favicon/') + '?size=32&pageUrl=' + encodeURIComponent(url);
     } else if (url.startsWith('data:text/html')) img.src = 'porta.svg';
   }
   // Recheck the active window/session after an async event, before acting on an ID.
   async function act(id, action, destination) {
+    const session = membership.get(id);
+    if (action === 'open' && session?.known && session.tabId === selected) {
+      return PortaSessions.focus(chrome.tabs, windowId, selected, id,
+        () => selected === session.tabId && membership.get(id) === session);
+    }
     const current = group(await query());
     if (!current || current.tabId !== selected) return;
     const tabs = current.tabs, i = tabs.findIndex(t => t.id === id);
@@ -58,7 +70,7 @@
         await chrome.tabs.move(id, {index:target.index});
     }
   }
-  const run = (...args) => act(...args).catch(refresh);
+  const run = (...args) => act(...args).catch(() => refresh());
   function create(id) {
     const wrap = document.createElement('div');
     wrap.className = 'tab';
@@ -138,40 +150,72 @@
     const tab = visible.find(t => t.active);
     if (tab) run(tab.id, 'add');
   };
-  async function refresh() {
-    const ticket = ++revision;
-    const current = group(await query());
-    if (ticket !== revision) return;
-    const old = visible.find(t => t.active)?.id;
-    selected = current?.tabId;
-    visible = current?.tabs || [];
-    row.style.width = (visible.length * 230 + 10) + 'px';
-    for (const [id, item] of nodes) {
-      if (!visible.some(t => t.id === id)) { item.wrap.remove(); nodes.delete(id); }
+  function renderTab(tab) {
+    const item = nodes.get(tab.id);
+    if (!item) return;
+    const {wrap, open, icon, label, close} = item;
+    const title = tab.title || (tab.url?.startsWith('http') ? tab.url : '新しいタブ');
+    if (item.title !== title) {
+      item.title = open.title = label.textContent = title;
+      close.setAttribute('aria-label', title + ' を閉じる');
     }
-    visible.forEach((tab,i) => {
-      if (!nodes.has(tab.id)) nodes.set(tab.id, create(tab.id));
-      const {wrap, open, icon, label, close} = nodes.get(tab.id);
-      const title = tab.title || (tab.url?.startsWith('http') ? tab.url : '新しいタブ');
+    if (item.active !== tab.active) {
+      item.active = tab.active;
       wrap.classList.toggle('active', tab.active);
-      wrap.classList.toggle('loading', tab.status === 'loading');
       open.setAttribute('aria-selected', String(tab.active));
       open.tabIndex = tab.active ? 0 : -1;
-      open.title = label.textContent = title;
-      close.setAttribute('aria-label', title + ' を閉じる');
-      showIcon(icon, tab);
+    }
+    wrap.classList.toggle('loading', tab.status === 'loading');
+    showIcon(icon, tab);
+  }
+  function render(current) {
+    const old = row.querySelector('.active')?.dataset.tabId;
+    selected = current?.tabId;
+    visible = current?.tabs || [];
+    const keep = new Set(visible.map(t => t.id));
+    for (const [id, item] of nodes) {
+      if (keep.has(id)) continue;
+      item.wrap.remove();
+      nodes.delete(id);
+      if (membership.has(id)) inactive.set(id, item);
+    }
+    for (const id of inactive.keys()) if (!membership.has(id)) inactive.delete(id);
+    row.style.width = (visible.length * 230 + 10) + 'px';
+    visible.forEach((tab, i) => {
+      if (!nodes.has(tab.id)) {
+        nodes.set(tab.id, inactive.get(tab.id) || create(tab.id));
+        inactive.delete(tab.id);
+      }
+      const {wrap} = nodes.get(tab.id);
+      renderTab(tab);
       if (row.children[i] !== wrap) row.insertBefore(wrap, row.children[i] || null);
     });
+    while (inactive.size > 64) inactive.delete(inactive.keys().next().value);
     row.setAttribute('aria-label', (current?.label || 'セッション') + 'のタブ');
     add.disabled = !current?.known;
     arrows();
-    if (old !== visible.find(t => t.active)?.id) reveal();
+    if (old !== String(visible.find(t => t.active)?.id)) reveal();
     if (!ready && current) {
       ready = true;
       location.replace('#ready');
     }
   }
-  for (const event of ['onActivated','onCreated','onRemoved','onUpdated','onMoved','onReplaced','onAttached','onDetached'])
-    chrome.tabs[event].addListener(refresh);
+  const refresh = PortaSessions.watch(chrome.tabs, windowId, {
+    replace(tabs) {
+      const groups = PortaSessions.group(tabs, windowId);
+      membership = new Map();
+      for (const session of groups)
+        for (const tab of session.tabs) membership.set(tab.id, session);
+      render(membership.get(tabs.find(tab => tab.active)?.id));
+    },
+    update:renderTab,
+    activate(next, previous) {
+      const session = membership.get(next.id);
+      if (!session || session.tabId !== selected) return render(session);
+      if (previous) renderTab(previous);
+      renderTab(next);
+      if (!prev.hidden) reveal();
+    },
+  });
   refresh();
 })();

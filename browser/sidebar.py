@@ -71,7 +71,9 @@ def prepare(profile, host, temporary, *, shell=False):
         target = folder / name
         if target.is_symlink():
             raise RuntimeError('サイドバーの保存先を確認してください。')
-        target.write_bytes(data)
+        # Avoid dirtying unchanged extension files on the WSL virtual disk.
+        if not target.is_file() or target.read_bytes() != data:
+            target.write_bytes(data)
     # Don't rewrite a user's existing Chromium preferences.
     if not profile.exists():
         default = profile / 'Default'
