@@ -1,7 +1,7 @@
 'use strict';
 (() => {
   const root = document.documentElement;
-  const newTabKey = navigator.platform.startsWith('Mac') ? '⌘T' : 'Ctrl+T';
+  const newTabKey = globalThis.navigator?.platform?.startsWith('Mac') ? '⌘T' : 'Ctrl+T';
   const panel = root.classList.contains('panel');
   const native = !!globalThis.chrome?.runtime?.id;
   if (!panel && root.classList.contains('framed')) return;

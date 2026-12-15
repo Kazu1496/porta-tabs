@@ -8,9 +8,11 @@ Windows x64 と Apple シリコン Mac を対象に、各 OS 上で独自 Chromi
 
 Linux でコンパイルした chrome やオブジェクトファイルは流用できません。各 OS 用の初回ビルドには大きなダウンロードと長時間のコンパイルが必要です。空き容量は最初に 100 GB 以上を確認し、余裕をみて 250 GB 以上を推奨します。利用中のドライブと空き容量を確認し、既存の WSL 環境や Docker の領域は残してください。
 
+**Node.js と npm の事前インストールは不要です。** 既存の Node.js 24 と npm が利用できる場合はそのまま使用します。見つからない場合は、メニュー 2・3・5・6 の初回実行時に [公式配布元](https://nodejs.org/dist/v24.22.3/) から対象 OS 用の Node.js 24.22.3（npm 同梱）を取得し、SHA-256 を照合して専用フォルダー内に展開します。次回からはそのコピーを再利用します。npm のキャッシュ先は環境変数で指定済みの場合を除き、作業先の `npm-cache` です。システムの PATH や他のプロジェクトの Node.js は変更しません。メニュー 1 はダウンロードを行わず、4 の通常起動には Node.js を使用しません。
+
 ### Windows 11 x64
 
-1. Git for Windows、64 ビット版 Python 3.12（py ランチャー付き）、Node.js 24 を用意します。
+1. Git for Windows、64 ビット版 Python 3.12（py ランチャー付き）を用意します。
 2. [Chromium の対象リビジョンの要件](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/windows_build_instructions.md) に沿って Visual Studio 2026 の「C++ によるデスクトップ開発」と x64/x86 用 MFC・ATL、Windows 11 SDK 10.0.28000.2270、Debugging Tools for Windows 10.0.26100.3323 以降を用意します。事前チェックは主なコンポーネントの有無を確認します。SDK とデバッガーの細かな更新番号はインストーラーで確認してください。
 3. ソース ZIP を展開して **Porta-Native.cmd** を開き、最初は **1** を選択します。F ドライブがあれば `F:\PortaNative`、なければユーザーのホーム直下の `PortaNative` を使います。作業先にはローカルの NTFS ボリュームを選んでください。HDD はビルドに時間がかかります。
 
@@ -25,7 +27,7 @@ py -3 -B native\build.py run
 
 ### Mac（Apple シリコン）
 
-1. [対象の Chromium が要求する Xcode と macOS SDK](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/mac_build_instructions.md)、Git、arm64 版 Python 3.12 と Node.js 24 を用意します。公式ビルドの SDK は 26.5 です。Xcode を一度起動して初期設定を完了してください。
+1. [対象の Chromium が要求する Xcode と macOS SDK](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/mac_build_instructions.md)、Git、arm64 版 Python 3.12 を用意します。公式ビルドの SDK は 26.5 です。Xcode を一度起動して初期設定を完了してください。
 2. APFS の作業先を使用します。標準は `~/PortaNative` です。Rosetta を使用しないターミナルで、展開したフォルダーから **Porta-Native.command** を開いて **1** を選択します。以下のコマンドでも操作できます。
 
 ```bash

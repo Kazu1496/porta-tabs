@@ -3,7 +3,7 @@
   const windowId = Number(new URLSearchParams(location.search).get('window'));
   if (!Number.isSafeInteger(windowId) || windowId < 1) return;
   const row = document.querySelector('#row'), add = document.querySelector('#add');
-  if (navigator.platform.startsWith('Mac')) add.title = '新しいタブ（⌘T）';
+  if (globalThis.navigator?.platform?.startsWith('Mac')) add.title = '新しいタブ（⌘T）';
   const prev = document.querySelector('#prev'), next = document.querySelector('#next');
   const query = () => chrome.tabs.query({windowId});
   function group(tabs) {

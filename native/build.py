@@ -1,6 +1,7 @@
 """Build Porta on the target desktop, without WSL or cross-compilation."""
 import argparse
 from contextlib import contextmanager
+from functools import partial
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests/partitions"))
 import build_local as common
 import launcher
+import node_tools
 import sources
 from run import VERSION
 
@@ -54,29 +56,34 @@ def claim(work, system):
             file.write(identity(system))
 
 
-def node(system):
-    npm = shutil.which("npm.cmd" if system == "win32" else "npm")
-    if not npm or not shutil.which("node") or not subprocess.check_output(
-            ["node", "--version"], text=True).startswith("v24."):
-        raise RuntimeError("テストには Node.js 24 と npm が必要です。")
-    return npm
+def windows_kits(base):
+    import winreg
+    for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows Kits\Installed Roots",
+                                0, winreg.KEY_READ | view) as key:
+                return Path(winreg.QueryValueEx(key, "KitsRoot10")[0])
+        except FileNotFoundError:
+            continue
+    return base / "Windows Kits/10"
 
 
 def windows_tools():
+    missing = []
     base = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
     vs = base / "Microsoft Visual Studio/Installer/vswhere.exe"
     if not vs.is_file() or not subprocess.check_output([
             vs, "-latest", "-products", "*", "-version", "[18.0,19.0)", "-requires",
             "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "Microsoft.VisualStudio.Component.VC.ATLMFC",
             "-property", "installationPath"]).strip():
-        raise RuntimeError("Visual Studio 2026 の C++ デスクトップ開発と MFC/ATL が必要です。")
-    import winreg
-    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows Kits\Installed Roots",
-                        0, winreg.KEY_READ | winreg.KEY_WOW64_32KEY) as key:
-        kits = Path(winreg.QueryValueEx(key, "KitsRoot10")[0])
-    if not any((kits / "Include").glob("10.0.28000.*/um/Windows.h")) or not (
-            kits / "Debuggers/x64/cdb.exe").is_file():
-        raise RuntimeError("Windows 11 SDK 10.0.28000.2270 と Debugging Tools for Windows を確認してください。")
+        missing.append("Visual Studio 2026 の「C++ によるデスクトップ開発」と x64/x86 用 MFC・ATL")
+    kits = windows_kits(base)
+    if not any((kits / "Include").glob("10.0.28000.*/um/Windows.h")):
+        missing.append("Windows 11 SDK 10.0.28000.2270")
+    if not (kits / "Debuggers/x64/cdb.exe").is_file():
+        missing.append("Debugging Tools for Windows（Windows SDK の追加機能）")
+    if missing:
+        raise RuntimeError("次の開発ツールが見つかりません。\n・" + "\n・".join(missing))
 
 
 def doctor(work, system):
@@ -90,7 +97,11 @@ def doctor(work, system):
         print("大規模ビルドのため残容量に注意してください。")
     if not shutil.which("git"):
         raise RuntimeError("Git をインストールしてください。")
-    node(system)
+    tools = node_tools.find(work, system)
+    if tools:
+        print(f"テスト用 Node.js 24 と npm を確認しました。{tools[0]}")
+    else:
+        print(f"利用できる Node.js 24 と npm がないため、ビルド時に自動取得します。{node_tools.folder(work, system)}")
     if system == "win32":
         windows_tools()
     else:
@@ -168,9 +179,9 @@ def verify_browser(binary, system):
     launcher.workspace.capabilities(binary, system)
 
 
-def check(work, binary, system):
+def check(work, binary, system, *, npm):
     verify_browser(binary, system)
-    lab = common.copy_lab(work, node(system))
+    lab = common.copy_lab(work, npm)
     common.run(ROOT, sys.executable, "-B", ROOT / "browser/frame_test.py", binary)
     common.run(lab, sys.executable, "-B", "tests/partitions/run.py", "--isolated", binary)
 
@@ -196,18 +207,19 @@ def main():
     elif not owned(work, system):
         raise RuntimeError(f"ビルドがありません。先に build を実行してください。{work}")
     with launcher.exclusive(work / ".build.lock"):
-        if args.action == "build":
-            compile_browser(work, system, args.jobs)
-        elif args.action == "run":
+        if args.action == "run":
             return launcher.start(binary)
-        elif args.action == "passkey":
-            verify_browser(binary, system)
-            lab = common.copy_lab(work, node(system))
-            return common.run(lab, "node", "tests/partitions/manual.cjs", binary, work / "manual-profile")
-        elif args.action == "package":
-            import bundle
-            return bundle.package(work, system, LABEL[system], check)
-        check(work, binary, system)
+        with node_tools.use(work, system) as npm:
+            if args.action == "build":
+                compile_browser(work, system, args.jobs)
+            elif args.action == "passkey":
+                verify_browser(binary, system)
+                lab = common.copy_lab(work, npm)
+                return common.run(lab, "node", "tests/partitions/manual.cjs", binary, work / "manual-profile")
+            elif args.action == "package":
+                import bundle
+                return bundle.package(work, system, LABEL[system], partial(check, npm=npm))
+            check(work, binary, system, npm=npm)
 
 
 if __name__ == "__main__":
