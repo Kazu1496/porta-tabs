@@ -108,7 +108,7 @@ class TestNodeTools(unittest.TestCase):
             return "v24.22.3" if Path(args[0]).name == "node.exe" else "11.19.1"
         output = io.StringIO()
         with patch.object(build.launcher, "host", return_value="win32"), \
-                patch.object(build, "location", return_value=work), patch.object(build, "windows_tools"), \
+                patch.object(build, "location", return_value=work), patch.object(build, "windows_tools", return_value={}), \
                 patch("shutil.which", side_effect=which), patch("shutil.disk_usage", return_value=Mock(free=667*build.GB)), \
                 patch.object(node_tools, "download", side_effect=self.archive) as get, \
                 patch.object(subprocess, "check_output", side_effect=version), \
@@ -122,12 +122,12 @@ class TestNodeTools(unittest.TestCase):
             with patch.object(sys, "argv", ["build.py", "build", "--jobs", "4"]):
                 build.main()
             get.assert_called_once()
-            compile_browser.assert_called_once_with(work, "win32", 4)
+            compile_browser.assert_called_once_with(work, "win32", 4, {})
             self.assertEqual(check.call_args.kwargs["npm"], node_tools.folder(work, "win32") / "npm.cmd")
 
     def test_windows_reports_all_missing_components(self):
         with patch.dict(os.environ, {"ProgramFiles(x86)": str(self.work)}), \
-                patch.object(build, "windows_kits", return_value=self.work), self.assertRaises(RuntimeError) as error:
+                patch("win_tools.windows_kits", return_value=self.work), self.assertRaises(RuntimeError) as error:
             build.windows_tools()
         for name in ("Visual Studio 2026", "MFC", "Windows 11 SDK", "Debugging Tools"):
             self.assertIn(name, str(error.exception))

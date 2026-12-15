@@ -16,6 +16,7 @@ import launcher
 import node_tools
 import sources
 from run import VERSION
+from win_tools import windows_tools
 
 TARGET = {"win32": "x64", "darwin": "arm64"}
 LABEL = {"win32": "Windows-x64", "darwin": "macOS-arm64"}
@@ -56,36 +57,6 @@ def claim(work, system):
             file.write(identity(system))
 
 
-def windows_kits(base):
-    import winreg
-    for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
-        try:
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows Kits\Installed Roots",
-                                0, winreg.KEY_READ | view) as key:
-                return Path(winreg.QueryValueEx(key, "KitsRoot10")[0])
-        except FileNotFoundError:
-            continue
-    return base / "Windows Kits/10"
-
-
-def windows_tools():
-    missing = []
-    base = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
-    vs = base / "Microsoft Visual Studio/Installer/vswhere.exe"
-    if not vs.is_file() or not subprocess.check_output([
-            vs, "-latest", "-products", "*", "-version", "[18.0,19.0)", "-requires",
-            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "Microsoft.VisualStudio.Component.VC.ATLMFC",
-            "-property", "installationPath"]).strip():
-        missing.append("Visual Studio 2026 の「C++ によるデスクトップ開発」と x64/x86 用 MFC・ATL")
-    kits = windows_kits(base)
-    if not any((kits / "Include").glob("10.0.28000.*/um/Windows.h")):
-        missing.append("Windows 11 SDK 10.0.28000.2270")
-    if not (kits / "Debuggers/x64/cdb.exe").is_file():
-        missing.append("Debugging Tools for Windows（Windows SDK の追加機能）")
-    if missing:
-        raise RuntimeError("次の開発ツールが見つかりません。\n・" + "\n・".join(missing))
-
-
 def doctor(work, system):
     existing = owned(work, system)
     disk = next(p for p in [work, *work.parents] if p.exists())
@@ -102,21 +73,24 @@ def doctor(work, system):
         print(f"テスト用 Node.js 24 と npm を確認しました。{tools[0]}")
     else:
         print(f"利用できる Node.js 24 と npm がないため、ビルド時に自動取得します。{node_tools.folder(work, system)}")
+    paths = {}
     if system == "win32":
-        windows_tools()
+        paths = windows_tools()
     else:
         common.run(work if existing else disk, "xcodebuild", "-version")
         common.run(work if existing else disk, "xcrun", "--sdk", "macosx", "--show-sdk-version")
     print("PASS 基本環境の確認。ビルドや実行の検証はこれからです。")
+    return paths
 
 
 @contextmanager
-def build_environment(work, system):
+def build_environment(work, system, paths=None):
     original = dict(os.environ)
     try:
         os.environ.update(DEPOT_TOOLS_UPDATE="0", PATH=str(work / "depot_tools") + os.pathsep + original["PATH"])
         if system == "win32":
             os.environ["DEPOT_TOOLS_WIN_TOOLCHAIN"] = "0"
+            os.environ.update(paths or {})
         count = int(original.get("GIT_CONFIG_COUNT", "0"))
         for key, value in (("core.autocrlf", "false"), ("core.longpaths", "true")):
             os.environ[f"GIT_CONFIG_KEY_{count}"] = key
@@ -134,14 +108,14 @@ def gn_args(system):
             'use_thin_lto = false\ntarget_cpu = "' + TARGET[system] + '"\n')
 
 
-def compile_browser(work, system, jobs):
+def compile_browser(work, system, jobs, paths=None):
     depot, src = work / "depot_tools", work / "src"
     win = system == "win32"
     def tool(name):
         return depot / (name + (".bat" if win else ""))
 
     common.checkout(depot, common.UPSTREAM + "tools/depot_tools.git", common.DEPOT, common.DEPOT)
-    with build_environment(work, system):
+    with build_environment(work, system, paths):
         # A fixed depot_tools checkout skips its normal self-update and bootstrap.
         if win:
             common.run(depot, tool("cipd_bin_setup"))
@@ -200,7 +174,7 @@ def main():
     work = location(system, args.home)
     binary = launcher.browser(work / "src/out/Porta", system)
     if args.action in ("doctor", "build"):
-        doctor(work, system)
+        paths = doctor(work, system)
         if args.action == "doctor":
             return
         claim(work, system)
@@ -211,7 +185,7 @@ def main():
             return launcher.start(binary)
         with node_tools.use(work, system) as npm:
             if args.action == "build":
-                compile_browser(work, system, args.jobs)
+                compile_browser(work, system, args.jobs, paths)
             elif args.action == "passkey":
                 verify_browser(binary, system)
                 lab = common.copy_lab(work, npm)

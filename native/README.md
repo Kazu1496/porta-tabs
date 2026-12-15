@@ -12,9 +12,13 @@ Linux でコンパイルした chrome やオブジェクトファイルは流用
 
 ### Windows 11 x64
 
-1. Git for Windows、64 ビット版 Python 3.12（py ランチャー付き）を用意します。
-2. [Chromium の対象リビジョンの要件](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/windows_build_instructions.md) に沿って Visual Studio 2026 の「C++ によるデスクトップ開発」と x64/x86 用 MFC・ATL、Windows 11 SDK 10.0.28000.2270、Debugging Tools for Windows 10.0.26100.3323 以降を用意します。事前チェックは主なコンポーネントの有無を確認します。SDK とデバッガーの細かな更新番号はインストーラーで確認してください。
-3. ソース ZIP を展開して **Porta-Native.cmd** を開き、最初は **1** を選択します。F ドライブがあれば `F:\PortaNative`、なければユーザーのホーム直下の `PortaNative` を使います。作業先にはローカルの NTFS ボリュームを選んでください。HDD はビルドに時間がかかります。
+1. Git for Windows、64 ビット版 Python 3.12（py ランチャー付き）を用意し、ソース ZIP を展開します。
+2. **Porta-Setup-Windows.cmd** を通常の権限で起動します。不足している項目について、表示される起動先を確認して **y** と Enter を押すと Microsoft のセットアップ画面を開きます。Enter のみで中止できます。Windows へのインストールには管理者権限が必要になる場合があります。署名を確認できない場合は停止します。
+3. Visual Studio 2026 のセットアップで、C++ の x64/x86 ビルドツール、ATL、MFC の選択と使用条件を確認します。既存の 2026 があれば変更画面を使用し、なければ Build Tools 2026 の新規セットアップを開きます。インストールが終わったらインストーラーを閉じます。
+4. Windows 11 SDK 10.0.28000.2270 のセットアップでは、この PC にインストールする項目を選びます。**Desktop C++ の x86・x64 と Debugging Tools for Windows** にチェックを入れてください。既に 28000 系 SDK がありデバッグツールだけ不足している場合は、「プログラムと機能」から Windows Software Development Kit の「変更」で追加します。再起動を求められたら、再起動後にもう一度手順 2 を実行します。
+5. **Porta-Native.cmd** の **1** で確認し、PASS 後にもう一度開いて **2** を選択します。F ドライブがあれば `F:\PortaNative`、なければユーザーのホーム直下の `PortaNative` を使います。作業先にはローカルの NTFS ボリュームを選んでください。HDD はビルドに時間がかかります。
+
+**手動で準備する場合** は [Build Tools 2026](https://aka.ms/vs/18/stable/vs_buildtools.exe) または既存の Visual Studio Installer で「C++ によるデスクトップ開発」と、最新の x64/x86 用 MSVC、ATL、MFC を選択します。続けて [Windows SDK 10.0.28000.2270](https://go.microsoft.com/fwlink/?linkid=2370315) を上記の手順 4 に従って導入します。[Chromium が指定する開発環境](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/windows_build_instructions.md) のデバッグツール要件は 10.0.26100.3323 以降です。事前チェックは 10.0.28000.0 フォルダー内のヘッダー・ライブラリ・リソースコンパイラーと、Debuggers 内の x64 用 dbghelp.dll を確認します。詳細な更新番号はインストーラーで確認してください。
 
 PowerShell で作業先と並列数を指定する場合は、展開したフォルダーから次のように実行できます。設定はその PowerShell の中で有効です。
 
