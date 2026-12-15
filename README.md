@@ -2,7 +2,13 @@
 
 **独自 Chromium 版を中心に開発しています。** ひとつのブラウザで個人用と仕事用のログイン状態を分け、同じプロファイルの 1Password 拡張を使うための開発プレビューです。
 
-## 独自 Chromium 版を開く
+## Windows x64・Mac（Apple シリコン）向けネイティブ版
+
+[ビルドと検証の手順](native/README.md) を用意しました。Windows は **Porta-Native.cmd**、Mac は **Porta-Native.command** で事前チェックを実行できます。初回は各 OS で独自 Chromium をビルドします。ソースには実行ファイルを含みません。
+
+左側でセッションを選び、上部の横タブでページを切り替えます。同じセッションのタブ間で Cookie を共有し、別のセッションとは分離します。1Password 拡張は同じプロファイル内のセッションで共用します。ネイティブの実機検証と署名済み配布はまだ完了していません。
+
+## 既存の Linux・WSL 版を開く
 
 1. Windows 11 と WSLg で [Linux x64 版をビルド](tests/partitions/WSL.md) します。以前に固定 A/B 版を作成済みならそのまま使えます。
 2. [ソース一式](https://github.com/Kazu1496/porta-tabs/archive/refs/heads/main.zip) を展開して **Porta.cmd** を開きます。個人用と仕事用の 2 枚が開きます。起動時の Cookie 検査が完了してから、両方で同じサイトを開いてみてください。

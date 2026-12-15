@@ -1,6 +1,7 @@
 'use strict';
 (() => {
   const root = document.documentElement;
+  const newTabKey = navigator.platform.startsWith('Mac') ? '⌘T' : 'Ctrl+T';
   const panel = root.classList.contains('panel');
   const native = !!globalThis.chrome?.runtime?.id;
   if (!panel && root.classList.contains('framed')) return;
@@ -421,7 +422,7 @@
         } else {
           plus.onclick = () => explain('新しいセッション',
             '別のログイン状態で開くには、常設サイドバーの「新しいセッション」を押してください。' +
-            'Ctrl+T は選択中のセッションでログイン状態を共有します。通常タブでは新しい一時セッションを開きます。');
+            newTabKey + ' は選択中のセッションでログイン状態を共有します。通常タブでは新しい一時セッションを開きます。');
         }
       }
       $('#plus').disabled = false;
@@ -509,9 +510,9 @@
     };
     $('#updates').onclick = () => explain('アップデート', 'Chromium 156.0.8078.80 開発版\nこの版の更新には新しいソースと差分ビルドが必要です。');
     $('#plus').onclick = () => explain('新しい独立タブ', root.dataset.temporary === 'yes'
-      ? 'セッション対応版の Ctrl+T は選択中のセッションでログイン状態を共有します。' +
+      ? 'セッション対応版の ' + newTabKey + ' は選択中のセッションでログイン状態を共有します。' +
         '別のログイン状態で開くには、常設サイドバーの「新しいセッション」を押してください。' +
-        (panel ? '旧版の Ctrl + T は一時タブを開きます。' : '')
+        (panel ? '旧版の ' + newTabKey.replace('+', ' + ') + ' は一時タブを開きます。' : '')
       : 'このビルドでは起動時の2枚だけが独立しています。新しい独立タブには、追加パッチを含む差分ビルドが必要です。');
     if (shell) {
       layout = PortaSections.defaults();

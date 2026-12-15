@@ -1,0 +1,83 @@
+# Porta ネイティブ開発版
+
+Windows x64 と Apple シリコン Mac を対象に、各 OS 上で独自 Chromium 156.0.8078.80 をビルドします。通常の操作には各 OS のウィンドウ、描画、入力機能を使います。左側のセッションと上部の横タブは従来の Porta と同じ構成です。WSL、Docker、Electron は不要です。
+
+現段階はソースと検証手順の提供です。Windows と Mac のフルビルド、実機のパスキー認証、速度改善は未確認です。開発版には発行元署名、Apple Developer ID 署名・公証、自動更新がありません。セキュリティ警告が出た場合は実行を中止し、保護機能は有効なままにしてください。
+
+## 初回の準備
+
+Linux でコンパイルした chrome やオブジェクトファイルは流用できません。各 OS 用の初回ビルドには大きなダウンロードと長時間のコンパイルが必要です。空き容量は最初に 100 GB 以上を確認し、余裕をみて 250 GB 以上を推奨します。利用中のドライブと空き容量を確認し、既存の WSL 環境や Docker の領域は残してください。
+
+### Windows 11 x64
+
+1. Git for Windows、64 ビット版 Python 3.12（py ランチャー付き）、Node.js 24 を用意します。
+2. [Chromium の対象リビジョンの要件](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/windows_build_instructions.md) に沿って Visual Studio 2026 の「C++ によるデスクトップ開発」と x64/x86 用 MFC・ATL、Windows 11 SDK 10.0.28000.2270、Debugging Tools for Windows 10.0.26100.3323 以降を用意します。事前チェックは主なコンポーネントの有無を確認します。SDK とデバッガーの細かな更新番号はインストーラーで確認してください。
+3. ソース ZIP を展開して **Porta-Native.cmd** を開き、最初は **1** を選択します。F ドライブがあれば `F:\PortaNative`、なければユーザーのホーム直下の `PortaNative` を使います。作業先にはローカルの NTFS ボリュームを選んでください。HDD はビルドに時間がかかります。
+
+PowerShell で作業先と並列数を指定する場合は、展開したフォルダーから次のように実行できます。設定はその PowerShell の中で有効です。
+
+```powershell
+$env:PORTA_NATIVE_HOME = 'F:\PortaNative'
+py -3 -B native\build.py doctor
+py -3 -B native\build.py build --jobs 4
+py -3 -B native\build.py run
+```
+
+### Mac（Apple シリコン）
+
+1. [対象の Chromium が要求する Xcode と macOS SDK](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/mac_build_instructions.md)、Git、arm64 版 Python 3.12 と Node.js 24 を用意します。公式ビルドの SDK は 26.5 です。Xcode を一度起動して初期設定を完了してください。
+2. APFS の作業先を使用します。標準は `~/PortaNative` です。Rosetta を使用しないターミナルで、展開したフォルダーから **Porta-Native.command** を開いて **1** を選択します。以下のコマンドでも操作できます。
+
+```bash
+python3 -B native/build.py doctor
+python3 -B native/build.py build --jobs 4
+python3 -B native/build.py run
+```
+
+作業先を変更する場合は `--home` または `PORTA_NATIVE_HOME` で、空白を含まない短い半角英数字の絶対パスを指定してください。OS・CPU と Chromium のバージョンごとの専用フォルダーに保存します。ビルド済みの環境では同じパスを使います。
+
+## メニュー
+
+| 番号 | コマンド | 内容 |
+| --- | --- | --- |
+| 1 | `doctor` | 作業先、空き容量、対象 CPU、開発ツールを確認。ダウンロードもビルドも行いません。 |
+| 2 | `build` | 固定した Chromium と depot_tools を取得してコンパイルし、3 のテストを実施。中断後と差分ビルドも同じ操作です。 |
+| 3 | `test` | ビルド済みのブラウザを一時プロファイルで検証。テスト用の npm 依存関係は専用フォルダー内に展開します。 |
+| 4 | `run` | 通常のプレビューを起動。初回は 2 の成功後に実行してください。 |
+| 5 | `passkey` | 別プロファイルとローカルの検証サイトで公式拡張のパスキーを手動確認します。 |
+| 6 | `package` | 下記のパッケージ作成用ツールを使い、同梱するブラウザでテストを再実行します。 |
+| 7 | | 終了 |
+
+専用フォルダーの `src/out/Porta` がビルド先です。ビルドと起動は一度に一つずつ実行してください。別の変更がパッチ対象のソースにある場合は上書きせず停止します。差分ビルドは同じパッチ内容での再開に対応します。独自の C++ パッチ内容を変更した場合は新しい作業先を指定してください。
+
+## 起動後の確認
+
+- ホームで Cookie 分離の確認が終わるまでログイン操作を待ちます。確認が失敗したら終了してください。同一セッションで上部の ＋、Ctrl+T（Mac は ⌘T）、リンクを新しいタブで開く操作を試します。ログイン状態が同じセッション内で共有され、左側の別セッションには引き継がれないことを確認します。
+- サイドバーを折りたたんで再度開き、ウィンドウボタンと横タブが重ならないこと、拡大・縮小時にも操作できることを確認します。
+- 通常のプレビュー用データは Windows の `%LOCALAPPDATA%\Porta\ChromiumPreview`、Mac の `~/Library/Application Support/Porta/ChromiumPreview` に保存します。WSL 版や Electron 版からの移行は行いません。1Password はプレビュー用プロファイルに一度設定すると全セッションで利用できます。
+- メニュー 5 は独立した `manual-profile` を使います。検証用の保管庫を使い、[公式拡張](https://chromewebstore.google.com/detail/aeblfdkhhhdcdjpifhhbdiojplfjncoa) を設定します。A で登録し B で認証した際に、両方で 1Password が表示されて署名が検証され、A の Cookie が B から見えないことを確認します。[確認手順](../tests/passkey-lab/README.md) に従ってテスト項目の削除とサインアウトを行います。サーバーは 15 分で停止します。
+- 自動検証は横タブの ＋、セッション内の HttpOnly Cookie 共有、セッション間分離、再起動、仮想 WebAuthn、公式拡張のワーカー起動を対象とします。Windows・Mac のキー操作や実際の保管庫認証は含みません。公式拡張の配布ファイルが変更されるとハッシュ検証で停止します。
+
+## 開発用 ZIP を作る
+
+ビルド済みの OS でのみ作成できます。最初にソース直下で仮想環境を作成し、パッケージ用の依存関係をインストールします。
+
+**Windows PowerShell**
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r native\requirements.txt
+.\.venv\Scripts\python.exe -B native\build.py package
+```
+
+**Mac**
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r native/requirements.txt
+.venv/bin/python -B native/build.py package
+```
+
+成功すると専用フォルダーに `Porta-Native-Windows-x64.zip` または `Porta-Native-macOS-arm64.zip` を出力します。Windows は ZIP をすべて展開し、フォルダー構成を保ったまま `Porta/Porta.exe` を使用します。Mac は `Porta.app` を使用します。起動用 Python は同梱します。ブラウザの一部には Chromium の名前とアイコンが残ります。
+
+通常の Porta Required では OS 別の単体テスト、起動アプリへの UI 同梱、Linux でのソース確認を実行します。フルビルドは GitHub Actions の **Native Porta Chromium build** から main を指定して手動起動する構成です。対象 OS と CPU、`porta-chromium` ラベルを備えた専用の一時ランナー、デスクトップのログインセッション、十分な一時領域が必要です。成果物は 3 日間保持し、リリース公開は行いません。

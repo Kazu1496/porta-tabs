@@ -11,7 +11,7 @@ import threading
 
 import sidebar
 
-ROOT = Path(__file__).resolve().parent
+ROOT = sidebar.ROOT
 SLOTS = sidebar.SLOTS
 
 
@@ -109,14 +109,40 @@ def serve(temporary=False, *, shell=False):
             thread.join()
 
 
-def launch(binary, profile):
-    # The original fixed-slot build can use both home tabs without recompiling.
-    with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+def engine_image(binary, system):
+    if system == "win32":
+        dll = binary.with_name("chrome.dll")
+        if dll.is_file():
+            return dll
+        # Chromium's mini_installer puts the DLL in a versioned subdirectory.
+        versions = list(binary.parent.glob("[0-9]*.*.*.*/chrome.dll"))
+        if len(versions) != 1:
+            raise RuntimeError("Porta の chrome.dll を特定できません。")
+        return versions[0]
+    if system == "darwin":
+        return binary.parents[1] / "Frameworks/Chromium Framework.framework/Chromium Framework"
+    return binary
+
+
+def capabilities(binary, system):
+    if not binary.is_file():
+        raise RuntimeError(f"ブラウザが見つかりません。{binary}")
+    native = system in ("win32", "darwin")
+    with engine_image(binary, system).open("rb") as stream, mmap.mmap(
+            stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
         if image.find(b"porta-lab-port") == -1:
             raise RuntimeError("Porta の固定タブ対応ビルドが必要です。")
         shell = image.find(b"porta-shell-extension") != -1
-        controls = shell and os.getenv("PORTA_SYSTEM_FRAME") != "1" and image.find(b"porta-window-controls") != -1
+        controls = (not native and shell and os.getenv("PORTA_SYSTEM_FRAME") != "1"
+                    and image.find(b"porta-window-controls") != -1)
         temporary = image.find(b"porta-independent-tabs") != -1
+        if native and not (shell and temporary and image.find(b"/tabbar.html?window=") != -1):
+            raise RuntimeError("セッションと横タブ対応の Porta ビルドが必要です。")
+        return shell, controls, temporary
+
+
+def launch(binary, profile):
+    shell, controls, temporary = capabilities(binary, sys.platform)
     with serve(temporary, shell=shell) as host:
         print("個人用・仕事用の両方で Cookie 分離を確認してから、テスト用アカウントでお試しください。", flush=True)
         folder = sidebar.prepare(profile, host, temporary, shell=shell)
@@ -124,7 +150,7 @@ def launch(binary, profile):
             print("Porta の常設サイドバーを起動します。", flush=True)
         else:
             print("旧ビルドのためホームとサイドパネルを使います。常設表示には差分ビルドが必要です。", flush=True)
-        wslg = (os.getenv("WSL_DISTRO_NAME") and os.getenv("DISPLAY") in (":0", ":0.0")
+        wslg = (sys.platform == "linux" and os.getenv("WSL_DISTRO_NAME") and os.getenv("DISPLAY") in (":0", ":0.0")
                 and Path("/mnt/wslg/.X11-unix/X0").is_socket())
         env = None
         backend = "x11"

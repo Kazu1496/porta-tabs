@@ -31,6 +31,14 @@ jobs:
       - run: npm run test:unit
       - run: npm ci --prefix tests/passkey-lab --ignore-scripts --no-audit --no-fund
       - run: npm test --prefix tests/passkey-lab
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Test native desktop launcher and bundled UI
+        run: |
+          python -B -m unittest discover -s native -b
+          python -m pip install -r native/requirements.txt
+          python -B native/bundle.py --smoke
 
   e2e:
     name: E2E (${{ matrix.name }})
@@ -83,7 +91,9 @@ jobs:
           xvfb-run -a node browser/sidebar.e2e.cjs "$browser"
           xvfb-run -a node browser/tabbar.e2e.cjs "$browser"
       - name: Apply and reverse all patches on pinned sources
-        run: python3 -B tests/partitions/run.py --check-patch
+        run: |
+          python3 -B tests/partitions/run.py --check-patch
+          python3 -B native/build.py check-patches
 
   required:
     name: Porta Required

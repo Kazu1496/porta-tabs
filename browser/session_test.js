@@ -67,7 +67,8 @@ async function checkSessions({tabs, active, until, click}, endpoint) {
   await visit(sibling, 4);
   await visit(personal, 5);
   await visit(work, 6);
-  const keyboard = await added(sibling, () => chrome.tabs.update(sibling.id, {url:endpoint + 'ctrl-t'}));
+  const keyboard = globalThis.portaUseTabButton ? await add(sibling) :
+    await added(sibling, () => chrome.tabs.update(sibling.id, {url:endpoint + 'ctrl-t'}));
   await visit(keyboard, 7);
   await chrome.tabs.remove(personal.id);
   const remaining = await add(keyboard);

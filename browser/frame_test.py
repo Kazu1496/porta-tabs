@@ -1,4 +1,4 @@
-"""Native shell smoke test. Only runs against a temporary profile on Xvfb."""
+"""Native shell smoke test. Uses only a disposable profile and extension."""
 from pathlib import Path
 import queue
 import re
@@ -27,7 +27,8 @@ def await_result(proc, result, deadline, profile):
             session_test.press_ctrl_t(proc, profile)
             continue
         if status == 'pass':
-            print('PASS Porta native frame, session tab bar, wide/rail content resize, A/B routing, Ctrl+T and session HttpOnly cookies', flush=True)
+            action = 'Ctrl+T' if sys.platform == 'linux' else 'tab button'
+            print(f'PASS Porta native frame, session tab bar, wide/rail content resize, A/B routing, {action} and session HttpOnly cookies', flush=True)
             return
         if status.startswith('fail-'):
             raise RuntimeError('Native frame check failed at ' + status[5:])
@@ -39,7 +40,8 @@ def await_result(proc, result, deadline, profile):
 
 def check(binary):
     result = queue.Queue()
-    sessions = session_test.SessionProbe()
+    keyboard = sys.platform == 'linux'
+    sessions = session_test.SessionProbe(keyboard=keyboard)
     prefix = '/frame-' + secrets.token_hex(16) + '/'
 
     class TestHome(workspace.Home):
@@ -75,7 +77,7 @@ def check(binary):
 
     with tempfile.TemporaryDirectory(prefix='porta-tabs-') as tmp, patch.object(workspace, 'Home', TestHome), \
             workspace.serve(True, shell=True) as host:
-        profile = Path(tmp) / 'profile'
+        profile = Path(tmp).resolve() / 'profile'
         folder = sidebar.prepare(profile, host, True, shell=True)
         # Only the disposable extension gets this driver. No CDP or real vault.
         bar = folder / 'tabbar.html'
@@ -87,16 +89,19 @@ def check(binary):
             b'</head>', b'<script defer src="frame_test.js"></script></head>'))
         driver = Path(__file__).with_suffix('.js').read_text(encoding='utf8')
         driver = Path(__file__).with_name('session_test.js').read_text(encoding='utf8') + '\n' + driver
+        if not keyboard:
+            # Never send system-wide keyboard events to a user's desktop.
+            driver = 'globalThis.portaUseTabButton = true;\n' + driver
         (folder / 'frame_test.js').write_text(driver.replace('@endpoint@', 'http://' + host + prefix), encoding='utf8')
         with (folder / 'worker.js').open('a', encoding='utf8') as worker:
             worker.write(f"\nfetch('http://{host}{prefix}step-worker', "
                          "{mode:'no-cors', credentials:'omit'}).catch(() => {});\n")
         command = [binary, '--no-first-run', '--no-default-browser-check', '--disable-background-mode',
-                   '--user-data-dir=' + str(profile), '--ozone-platform=x11', '--window-size=1280,820',
+                   '--user-data-dir=' + str(profile), '--window-size=1280,820',
                    '--disable-background-networking', '--proxy-server=http://127.0.0.1:1',
                    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
                    '--load-extension=' + str(folder), '--disable-extensions-except=' + str(folder),
-                   '--porta-window-controls',
+                   *(['--ozone-platform=x11', '--porta-window-controls'] if keyboard else []),
                    '--porta-lab-port=' + host.split(':')[1], '--porta-independent-tabs',
                    '--porta-frame-test', '--porta-shell-extension=' + sidebar.extension_id(folder),
                    f'http://{host}/a', f'http://{host}/b']

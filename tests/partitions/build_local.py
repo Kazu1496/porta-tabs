@@ -1,6 +1,5 @@
 """Build the Chromium partition experiment on Linux or WSL2."""
 import argparse
-import fcntl
 import hashlib
 import json
 import mmap
@@ -261,6 +260,10 @@ def prepare_tests(work):
             run(work, "tar", "-xJf", archive)
             (folder / ".installed").touch()
         os.environ["PATH"] = str(folder / "bin") + ":" + os.environ["PATH"]
+    return copy_lab(work)
+
+
+def copy_lab(work, npm="npm"):
     lab = work / "lab"
     for sub, patterns in {
         ".": ["package*.json"],
@@ -274,7 +277,7 @@ def prepare_tests(work):
             for source in (REPO / sub).glob(pattern):
                 shutil.copyfile(source, dest / source.name)
     for folder in (lab, lab / "tests/passkey-lab"):
-        run(folder, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+        run(folder, npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund")
     return lab
 
 
@@ -292,6 +295,7 @@ def require_independent_tabs(binary):
 
 
 def execute(work, action, jobs):
+    import fcntl
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (work / MARKER).open("a+") as lock:
         try:

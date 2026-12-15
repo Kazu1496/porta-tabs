@@ -196,15 +196,19 @@ async function run() {
       await page.locator('#status[data-ready]').waitFor();
       assert.match(await page.locator('#status').textContent(), /個人用と仕事用.*分離.*同じセッション.*共有/);
     }
-    const fallback = await context.newPage();
-    await fallback.route(origin + '/without-extension', async route => {
-      const response = await route.fetch({url:origin + '/a'});
-      await route.fulfill({response});
-    });
-    await fallback.goto(origin + '/without-extension');
-    await fallback.locator('html[data-strip="web"] #plus').click();
-    assert.match(await fallback.locator('#message').textContent(), /セッション対応版.*Ctrl\+T.*選択中.*共有/);
-    await fallback.close();
+    for (const [platform, guidance] of [['Win32', /セッション対応版.*Ctrl\+T.*選択中.*共有/],
+                                         ['MacIntel', /セッション対応版.*⌘T.*選択中.*共有/]]) {
+      const fallback = await context.newPage();
+      await fallback.addInitScript(value => Object.defineProperty(navigator, 'platform', {value}), platform);
+      await fallback.route(origin + '/without-extension', async route => {
+        const response = await route.fetch({url:origin + '/a'});
+        await route.fulfill({response});
+      });
+      await fallback.goto(origin + '/without-extension');
+      await fallback.locator('html[data-strip="web"] #plus').click();
+      assert.match(await fallback.locator('#message').textContent(), guidance);
+      await fallback.close();
+    }
     console.log('PASS Home sharing guidance without the extension content script');
     await a.bringToFront();
     if (process.env.PORTA_HOME_SCREENSHOT) await a.screenshot({path:process.env.PORTA_HOME_SCREENSHOT});
@@ -225,7 +229,8 @@ async function run() {
     await panel.goto('chrome-extension://' + extension + '/panel.html');
     await panel.locator('.siteTitle', {hasText:'資料'}).waitFor();
     await panel.locator('#plus').click();
-    assert.match(await panel.locator('#message').textContent(), /Ctrl .*一時タブ/);
+    assert.match(await panel.locator('#message').textContent(), process.platform === 'darwin'
+      ? /旧版の ⌘T .*一時タブ/ : /旧版の Ctrl \+ T .*一時タブ/);
     await panel.locator('#info .primary').click();
     await panel.locator('.site[data-slot="a"] button').click();
     await a.waitForFunction(() => document.visibilityState === 'visible');
@@ -357,7 +362,8 @@ async function run() {
     await panel.getByRole('group', {name:'個人用'}).locator('.siteName').waitFor();
     assert.equal(await panel.locator('.organizeAction,.addTab,.session .dismiss').count(), 0);
     await panel.getByRole('button', {name:'新しいセッション'}).click();
-    assert.match(await panel.locator('#message').textContent(), /常設サイドバー.*新しいセッション.*Ctrl\+T.*選択中.*共有/);
+    assert.match(await panel.locator('#message').textContent(), process.platform === 'darwin'
+      ? /常設サイドバー.*新しいセッション.*⌘T.*選択中.*共有/ : /常設サイドバー.*新しいセッション.*Ctrl\+T.*選択中.*共有/);
     await panel.goto('chrome-extension://' + extension + '/panel.html?window=' + windowId);
     await panel.waitForURL(/#wide$/);
     const child = await context.newPage();

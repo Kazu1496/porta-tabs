@@ -14,7 +14,8 @@ class SessionProbe:
         (None, 'fresh'), ('work', None),
     )
 
-    def __init__(self):
+    def __init__(self, *, keyboard=True):
+        self.keyboard = keyboard
         self.index = 0
         self.lock = threading.Lock()
         self.key_requested = False
@@ -22,6 +23,8 @@ class SessionProbe:
     def handle(self, handler, result, action):
         with self.lock:
             if action == 'ctrl-t':
+                if not self.keyboard:
+                    return handler.reply(400)
                 if self.index != 6 or self.key_requested:
                     return handler.reply(400)
                 self.key_requested = True
@@ -41,7 +44,7 @@ class SessionProbe:
                 body = f'<!doctype html><title>probe-{self.index}</title>'.encode()
                 cookie = f'probe={replacement}; Path=/; HttpOnly; SameSite=Lax' if replacement else None
                 return handler.reply(200, body, 'text/html', cookie)
-            if action == 'pass' and (self.index != len(self.checks) or not self.key_requested):
+            if action == 'pass' and (self.index != len(self.checks) or (self.keyboard and not self.key_requested)):
                 result.put('fail-incomplete-cookie-test')
                 return handler.reply(403)
             return False
