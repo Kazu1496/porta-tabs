@@ -108,6 +108,50 @@ def gn_args(system):
             'use_thin_lto = false\ntarget_cpu = "' + TARGET[system] + '"\n')
 
 
+def log_stamp(path):
+    try:
+        info = path.stat()
+        return info.st_mtime_ns, info.st_size
+    except OSError:
+        return None
+
+
+def failed_step(path):
+    # Siso separates commands with form feeds. Skip the full command lines,
+    # response files, successful steps and unrelated environment information.
+    try:
+        with path.open("rb") as stream:
+            stream.seek(max(0, os.fstat(stream.fileno()).st_size - 1024 * 1024))
+            data = stream.read(1024 * 1024)
+    except OSError:
+        return ""
+    for entry in reversed(data.split(b"\f")):
+        entry = entry.lstrip()
+        if not re.match(rb"FAILED(?:\[[^\]]*\])?:", entry):
+            continue
+        try:
+            text = entry.decode("utf-8")
+        except UnicodeDecodeError:
+            text = entry.decode("cp932", errors="replace")
+        lines = text.splitlines()
+        detail = []
+        output = False
+        for line in lines[1:]:
+            if line in ("stdout:", "stderr:"):
+                output = True
+            elif line == "auxiliary outputs:":
+                break
+            elif output and line.strip():
+                detail.append(line)
+        if not detail:
+            detail = [line for line in lines[1:] if line.startswith("err: ")]
+        if len(detail) > 20:
+            detail = detail[:6] + ["..."] + detail[-13:]
+        return "\n".join(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", line[:400])
+                         for line in [lines[0], *detail])
+    return ""
+
+
 def compile_browser(work, system, jobs, paths=None):
     depot, src = work / "depot_tools", work / "src"
     win = system == "win32"
@@ -134,7 +178,7 @@ def compile_browser(work, system, jobs, paths=None):
             common.check_revision(src, common.REVISION)
             common.run(work, tool("gclient"), "runhooks")
             synced.touch()
-        sources.patch_checkout(src)
+        sources.patch_checkout(src, system)
         out = src / "out/Porta"
         out.mkdir(parents=True, exist_ok=True)
         args = out / "args.gn"
@@ -143,8 +187,18 @@ def compile_browser(work, system, jobs, paths=None):
         elif args.read_text(encoding="ascii") != gn_args(system):
             raise RuntimeError(f"既存のビルド設定が異なります。{args}")
         common.run(src, tool("gn"), "gen", "out/Porta")
-        common.run(src, tool("autoninja"), "-C", "out/Porta", "-j", str(jobs),
-                   "mini_installer" if win else "chrome")
+        log = out / "siso_output"
+        previous = log_stamp(log)
+        try:
+            common.run(src, tool("autoninja"), "-C", "out/Porta", "-j", str(jobs),
+                       "mini_installer" if win else "chrome")
+        except subprocess.CalledProcessError:
+            if log_stamp(log) != previous:
+                excerpt = failed_step(log)
+                if excerpt:
+                    print("\nPorta ビルドで失敗した処理\n" + excerpt, file=sys.stderr)
+            print(f"ビルドログ  {log}", file=sys.stderr)
+            raise
         verify_browser(launcher.browser(out, system), system)
 
 

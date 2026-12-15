@@ -1,0 +1,20 @@
+diff --git a/testing/scripts/common.py b/testing/scripts/common.py
+--- a/testing/scripts/common.py
++++ b/testing/scripts/common.py
+@@ -84,6 +84,8 @@
+     return
+   try:
++    # icacls may emit localized OEM bytes even when Python is in UTF-8 mode.
++    # Only the known ASCII ACL entries are relevant to the comparison.
+     existing_acls = subprocess.check_output(
+-      ['icacls', acl_dir], stderr=subprocess.STDOUT, universal_newlines=True
++      ['icacls', acl_dir], stderr=subprocess.STDOUT
+     )
+   except subprocess.CalledProcessError as e:
+@@ -93,5 +95,5 @@
+   acls_correct = False
+   for acl in CORRECT_ACL_VARIANTS:
+-    if acl in existing_acls:
++    if acl.encode('ascii') in existing_acls:
+       acls_correct = True
+   if not acls_correct:
