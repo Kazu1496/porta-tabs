@@ -116,6 +116,16 @@ def log_stamp(path):
         return None
 
 
+# Match diagnostics only. Paths, commands and response files can contain
+# Chromium targets and switches that also mention out-of-memory conditions.
+MEMORY_ERROR = re.compile(
+    r"LLVM ERROR:\s*out of memory\b|(?:fatal )?error:\s*out of memory\b"
+    r"|\b(?:WinError 1455|ERROR_COMMITMENT_LIMIT|fatal error (?:C1060|LNK1102))\b"
+    r"|paging file is too small|ページング\s*ファイルが小さすぎ",
+    re.IGNORECASE,
+)
+
+
 def failed_step(path):
     # Siso separates commands with form feeds. Skip the full command lines,
     # response files, successful steps and unrelated environment information.
@@ -146,10 +156,47 @@ def failed_step(path):
         if not detail:
             detail = [line for line in lines[1:] if line.startswith("err: ")]
         if len(detail) > 20:
-            detail = detail[:6] + ["..."] + detail[-13:]
+            # Keep the cause even when a long clang stack trace surrounds it.
+            middle = next((line for line in detail[6:-13] if MEMORY_ERROR.search(line)), "...")
+            detail = detail[:6] + [middle] + detail[-13:]
         return "\n".join(re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", line[:400])
                          for line in [lines[0], *detail])
     return ""
+
+
+def memory_failure(excerpt):
+    # Skip the FAILED header, which includes the name of the build target.
+    return bool(MEMORY_ERROR.search(excerpt.partition("\n")[2]))
+
+
+def run_ninja(src, exe, system, jobs):
+    log = src / "out/Porta/siso_output"
+    win = system == "win32"
+    if jobs is None:
+        jobs = max(1, min(6, (os.cpu_count() or 2) - 1))
+        if win and jobs > 2 and memory_failure(failed_step(log)):
+            print("前回のビルドでメモリ不足を検出しました。並列数を 2 に抑えて再開します。", flush=True)
+            jobs = 2
+    while True:
+        previous = log_stamp(log)
+        try:
+            common.run(src, exe, "-C", "out/Porta", "-j", str(jobs),
+                       "mini_installer" if win else "chrome")
+            return
+        except subprocess.CalledProcessError as error:
+            excerpt = failed_step(log) if log_stamp(log) != previous else ""
+            if excerpt:
+                print("\nPorta ビルドで失敗した処理\n" + excerpt, file=sys.stderr)
+            print(f"ビルドログ  {log}", file=sys.stderr)
+            if not win or error.returncode != 1 or not memory_failure(excerpt):
+                raise
+            if jobs == 1:
+                print("並列数 1 でもメモリが不足しました。不要なアプリを閉じ、Windows の仮想メモリ"
+                      "（ページング ファイル）の設定を確認してください。", file=sys.stderr)
+                raise
+            # Retry only the incremental build, never checkout, GN or tests.
+            jobs = 2 if jobs > 2 else 1
+            print(f"Windows のメモリ不足を検出しました。並列数を {jobs} に下げて再開します。", flush=True)
 
 
 def compile_browser(work, system, jobs, paths=None):
@@ -187,18 +234,7 @@ def compile_browser(work, system, jobs, paths=None):
         elif args.read_text(encoding="ascii") != gn_args(system):
             raise RuntimeError(f"既存のビルド設定が異なります。{args}")
         common.run(src, tool("gn"), "gen", "out/Porta")
-        log = out / "siso_output"
-        previous = log_stamp(log)
-        try:
-            common.run(src, tool("autoninja"), "-C", "out/Porta", "-j", str(jobs),
-                       "mini_installer" if win else "chrome")
-        except subprocess.CalledProcessError:
-            if log_stamp(log) != previous:
-                excerpt = failed_step(log)
-                if excerpt:
-                    print("\nPorta ビルドで失敗した処理\n" + excerpt, file=sys.stderr)
-            print(f"ビルドログ  {log}", file=sys.stderr)
-            raise
+        run_ninja(src, tool("autoninja"), system, jobs)
         verify_browser(launcher.browser(out, system), system)
 
 
@@ -218,15 +254,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["doctor", "build", "test", "run", "passkey", "package", "check-patches"])
     parser.add_argument("--home", type=Path, default=os.environ.get("PORTA_NATIVE_HOME"))
-    parser.add_argument("--jobs", type=int, default=max(1, min(6, (os.cpu_count() or 2) - 1)))
+    parser.add_argument("--jobs", type=int, help="Maximum parallel build jobs")
+    parser.add_argument("--resume", action="store_true", help="Require an existing build directory")
     args = parser.parse_args()
     if args.action == "check-patches":
         return sources.verify()
-    if args.jobs < 1:
+    if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
     system = launcher.host()
     work = location(system, args.home)
     binary = launcher.browser(work / "src/out/Porta", system)
+    if args.resume:
+        if args.action != "build":
+            parser.error("--resume requires build")
+        if not owned(work, system) or not (work / "src/out/Porta/args.gn").is_file():
+            raise RuntimeError(f"再開できるビルドが見つかりません。以前の作業先を確認してください。{work}")
     if args.action in ("doctor", "build"):
         paths = doctor(work, system)
         if args.action == "doctor":

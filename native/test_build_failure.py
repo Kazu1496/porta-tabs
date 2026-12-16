@@ -63,3 +63,62 @@ class BuildFailureTest(unittest.TestCase):
         self.assertIn(name, sources.HASHES)
         self.assertNotIn(name, sources.files(sources.PATCHES))
         self.assertEqual(set(sources.files(sources.WINDOWS_PATCHES)) - set(sources.files()), {name})
+
+    def test_out_of_memory_diagnostics(self):
+        for text, expected in (
+            ('LLVM ERROR: out of memory\r\nAllocation failed\r\nStack dump:', True),
+            ('clang-cl: error: the paging file is too small for this operation to complete.', True),
+            ('ページング ファイルが小さすぎるため、この操作を完了できません。', True),
+            ('[WinError 1455] Windows error', True),
+            ('fatal error C1060: compiler is out of heap space', True),
+            ('frame\n' * 25 + 'LLVM ERROR: out of memory\n' + 'trace\n' * 35, True),
+            ('UnicodeDecodeError: invalid byte', False),
+            ('clang-cl: error: no such file: out_of_memory.cpp', False),
+            ('error: undefined symbol\nauxiliary outputs:\nLLVM ERROR: out of memory', False),
+        ):
+            for encoding in ('cp932', 'utf-8'):
+                with self.subTest(text=text[:30], encoding=encoding):
+                    self.log.write_bytes(('FAILED[local]: bp_video.obj\nclang "LLVM ERROR: out of memory"\n'
+                                          'stderr:\n' + text).encode(encoding))
+                    self.assertEqual(build.memory_failure(build.failed_step(self.log)), expected)
+
+    def test_parallelism_after_previous_failure(self):
+        for system, jobs, prior, expected in (
+            ('win32', None, 'LLVM ERROR: out of memory', '2'),
+            ('win32', None, 'compilation failed', '6'),
+            ('win32', 4, 'LLVM ERROR: out of memory', '4'),
+            ('win32', 1, 'LLVM ERROR: out of memory', '1'),
+            ('darwin', None, 'LLVM ERROR: out of memory', '6'),
+        ):
+            with self.subTest(system=system, jobs=jobs, prior=prior), \
+                    patch.object(build.os, 'cpu_count', return_value=16), patch.object(build.common, 'run') as run:
+                self.log.write_text('FAILED: old\nstderr:\n' + prior)
+                build.run_ninja(self.work / 'src', 'autoninja', system, jobs)
+                self.assertEqual(run.call_args.args[-2], expected)
+                run.assert_called_once()
+
+    def test_retry_only_fresh_windows_oom_and_only_until_one_job(self):
+        for system, jobs, fresh, code, expected in (
+            ('win32', 6, True, 1, ['6', '2', '1']),
+            ('win32', 2, True, 1, ['2', '1']),
+            ('win32', 1, True, 1, ['1']),
+            ('win32', 6, False, 1, ['6']),
+            ('win32', 6, True, 130, ['6']),
+            ('darwin', 6, True, 1, ['6']),
+        ):
+            attempts = []
+            self.log.write_text('FAILED: old\nstderr:\nLLVM ERROR: out of memory')
+            def fail(root, exe, *args):
+                attempts.append(args[-2])
+                if fresh:
+                    self.log.write_text('FAILED: bp_video.obj\nstderr:\nLLVM ERROR: out of memory\n'
+                                        + 'frame\n' * len(attempts))
+                raise subprocess.CalledProcessError(code, args)
+            output = io.StringIO()
+            with self.subTest(system=system, jobs=jobs, fresh=fresh, code=code), \
+                    patch.object(build.common, 'run', side_effect=fail), redirect_stderr(output), \
+                    self.assertRaises(subprocess.CalledProcessError):
+                build.run_ninja(self.work / 'src', 'autoninja', system, jobs)
+            self.assertEqual(attempts, expected)
+            self.assertEqual('仮想メモリ' in output.getvalue(), expected[-1] == '1')
+            self.assertNotIn('FAILED: old', output.getvalue())
