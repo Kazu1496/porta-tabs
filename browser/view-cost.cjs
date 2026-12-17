@@ -59,29 +59,53 @@ async function measure(host, pages, ids) {
         .querySelector('.active .label').textContent === t, title);
     }
   });
-  const switches = await batch('24 tab switches', () => host.evaluate(async ids => {
+  const repeat = (name, operation) => batch(name, () => host.evaluate(async ({ids, operation}) => {
     const bar = document.querySelector('[name=tabbar]').contentDocument;
+    const panel = document.querySelector('[name=panel]').contentDocument;
     const durations = [];
     for (let i=0; i<24; i++) {
-      const target = bar.querySelector('[data-tab-id="' + ids[i%2] + '"]');
+      const slot = i%2 ? 'b' : 'a';
+      const index = i%2 ? 0 : operation === 'session' ? 1 : 2;
+      const tab = '[data-tab-id="' + ids[index] + '"]';
+      const session = '.sessionRow[data-slot="' + slot + '"]';
+      const moved = i%2 ? ids[2] : ids[3];
+      const complete = () => operation === 'move'
+        ? Number(bar.querySelector('#row').children[1]?.dataset.tabId) === moved
+        : bar.querySelector(tab + '.active') &&
+          (operation !== 'session' || panel.querySelector(session + '.chosen'));
+      if (complete()) throw Error('Unexpected starting state for ' + operation);
       const start = performance.now();
       await new Promise((resolve,reject) => {
-        const timeout = setTimeout(() => reject(Error('Tab did not activate')), 3000);
-        const observer = new MutationObserver(() => {
-          if (!target.classList.contains('active')) return;
+        const finish = error => {
           clearTimeout(timeout);
           observer.disconnect();
-          resolve();
+          if (error) reject(error);
+          else resolve();
+        };
+        const timeout = setTimeout(() => finish(Error('Timed out waiting for ' + operation)), 3000);
+        const observer = new MutationObserver(() => {
+          if (complete()) finish();
         });
-        observer.observe(target, {attributes:true, attributeFilter:['class']});
-        target.querySelector('.open').click();
+        const options = {childList:true, subtree:true, attributes:true, attributeFilter:['class']};
+        observer.observe(bar.querySelector('#row'), options);
+        if (operation === 'session') {
+          observer.observe(panel.querySelector('#tabs'), options);
+          panel.querySelector(session + ' .siteName').click();
+        } else if (operation === 'move') {
+          // Issue actual Chrome moves from the fixture. This isolates both
+          // views' event handling from the drag handler's ownership check.
+          chrome.tabs.move(ids[3], {index:i%2 ? 3 : 2}).catch(finish);
+        } else bar.querySelector(tab + ' .open').click();
       });
       durations.push(performance.now()-start);
     }
     durations.sort((a,b) => a-b);
     return {medianMs:+durations[11].toFixed(1), p95Ms:+durations[22].toFixed(1)};
-  }, [ids[2],ids[0]]));
+  }, {ids, operation}));
+  const switches = await repeat('24 tab switches', 'tab');
+  const sessions = await repeat('24 session switches', 'session');
+  const moves = await repeat('24 tab moves', 'move');
   await sample.detach();
-  return {metadata,switches};
+  return {metadata,switches,sessions,moves};
 }
 module.exports = {instrument, measure};

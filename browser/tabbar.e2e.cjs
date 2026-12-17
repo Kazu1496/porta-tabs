@@ -106,15 +106,18 @@ async function run() {
     assert.equal(src.searchParams.get('pageUrl'), pages[0].url());
     assert.ok(await icon.evaluate(el => el.complete && el.naturalWidth > 0));
     console.log('PASS local favicon cache and matching page URL');
-    const {metadata, switches} = await cost.measure(host, pages, ids);
+    const {metadata, switches, sessions:sessionChanges, moves} = await cost.measure(host, pages, ids);
     // Wall time is reported for diagnosis only. The contract is that the
     // isolated workload does not scan all tabs or redraw unchanged rows.
-    for (const sample of [metadata, switches]) {
+    for (const sample of [metadata, switches, sessionChanges, moves]) {
       assert.equal(sample.queries, 0);
       assert.equal(sample.reads, 0);
       assert.equal(sample.rebuilds, 0);
     }
     assert.equal(switches.lookups, 24);
+    assert.equal(sessionChanges.lookups, 24);
+    assert.equal(moves.lookups, 0);
+    assert.deepEqual((await list()).map(t => t.id), ids);
     assert.equal(switches.labels, 0);
     assert.equal(metadata.labels, 24);
     const panel = host.locator('[name=panel]');
@@ -174,6 +177,16 @@ async function run() {
     await side.locator('#destinations').getByRole('button',{name:'プライベート'}).click();
     await side.locator('[data-section=private] .sessionRow[data-slot=b]').waitFor();
     await selected(titles[2]);
+    // When the first tab crosses another session in the same section, its
+    // position in the sidebar must follow the real order of the two groups.
+    const firstSession = slot => side.locator(
+      '[data-section=private] .groupHeader + .sessionRow[data-slot=' + slot + ']').waitFor();
+    await firstSession('b');
+    await worker.evaluate(id => chrome.tabs.move(id,{index:0}), ids[1]);
+    await firstSession('a');
+    await worker.evaluate(id => chrome.tabs.move(id,{index:1}), ids[1]);
+    await firstSession('b');
+    await selected(titles[2]);
     await side.locator('#collapse').click();
     await panelWidth(60);
     await side.locator('#updates').click();
@@ -191,9 +204,26 @@ async function run() {
     await panelWidth(206);
     await host.setViewportSize({width:490,height:760});
     await bar.locator('#next:visible').waitFor();
+    await session('個人用').click();
+    await selected(titles[1]);
+    await bar.locator('#next').waitFor({state:'hidden'});
+    // Reorder a hidden session and verify the latest order on its return.
+    await worker.evaluate(id => chrome.tabs.move(id,{index:2}), ids[3]);
+    await session('仕事用').click();
+    await selected(titles[2]);
+    await bar.locator('#next:visible').waitFor();
+    assert.deepEqual(await bar.getByRole('tab').allTextContents(), [titles[0], titles[3], titles[2]]);
+    await worker.evaluate(id => chrome.tabs.move(id,{index:3}), ids[3]);
+    await bar.locator('.tab:last-child[data-tab-id="' + ids[3] + '"]').waitFor();
     await bar.locator('#next').click();
     await host.setViewportSize({width:1250,height:760});
     await bar.locator('#next').waitFor({state:'hidden'});
+    await tab(titles[2]).focus();
+    await worker.evaluate(id => chrome.tabs.move(id,{index:3}), ids[2]);
+    await bar.locator('.tab:last-child[data-tab-id="' + ids[2] + '"]').waitFor();
+    assert.ok(await tab(titles[2]).evaluate(el => el === document.activeElement));
+    await worker.evaluate(id => chrome.tabs.move(id,{index:2}), ids[2]);
+    await bar.locator('.tab:last-child[data-tab-id="' + ids[3] + '"]').waitFor();
     await tab(titles[3]).dragTo(tab(titles[0]));
     await bar.locator('.tab:first-child[data-tab-id="' + ids[3] + '"]').waitFor();
     assert.deepEqual((await list()).filter(t => sessions[t.id] === 'porta:work').map(t => t.id), [ids[3],ids[0],ids[2]]);

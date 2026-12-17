@@ -582,6 +582,19 @@
       $('#home').disabled = true;
       reload = PortaSessions.watch(chrome.tabs, windowId, {
         replace:refresh, activate,
+        move(tab) {
+          const row = membership.get(tab.id);
+          if (!row) return;
+          row.tabs.sort((a, b) => a.index - b.index);
+          // Only moving the first tab past another session can change
+          // session order. Keep the focused button for ordinary reorders.
+          const index = sessions.indexOf(row);
+          if (sessions[index - 1]?.tabs[0].index > row.tabs[0].index ||
+              sessions[index + 1]?.tabs[0].index < row.tabs[0].index) {
+            sessions.sort((a, b) => a.tabs[0].index - b.tabs[0].index);
+            draw();
+          }
+        },
         invalidate() { ++revision; setSelection(); },
         update(tab, change) {
           // Home sets its title only after both Cookie probes succeeded.

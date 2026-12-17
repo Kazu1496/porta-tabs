@@ -132,10 +132,19 @@
     dragging = null;
     for (const {wrap} of nodes.values()) wrap.classList.remove('before','after');
   }
+  // All tabs use the same CSS minimum width regardless of their title.
+  // Remember how many fit until the viewport changes, so swapping a short
+  // session into the row doesn't force a synchronous layout on every click.
+  let fits = 0;
   function arrows() {
+    if (prev.hidden && visible.length <= fits) return;
     const overflow = visible.length > 1 && row.scrollWidth >
       row.clientWidth + (prev.hidden ? 0 : prev.offsetWidth + next.offsetWidth) + 1;
     prev.hidden = next.hidden = !overflow;
+    if (!overflow) {
+      fits = Math.max(fits, visible.length);
+      return;
+    }
     prev.disabled = row.scrollLeft <= 1;
     next.disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
   }
@@ -148,7 +157,11 @@
   next.onclick = () => row.scrollBy(Math.max(105,row.clientWidth * .7), 0);
   row.onscroll = arrows;
   row.onwheel = event => { if (!event.ctrlKey && event.deltaY) row.scrollLeft += event.deltaY; };
-  window.addEventListener('resize', () => { arrows(); reveal(); });
+  window.addEventListener('resize', () => {
+    fits = 0;
+    arrows();
+    if (!prev.hidden) reveal();
+  });
   add.onclick = () => {
     const tab = visible.find(t => t.active);
     if (tab) run(tab.id, 'add');
@@ -196,7 +209,7 @@
     row.setAttribute('aria-label', (current?.label || 'セッション') + 'のタブ');
     add.disabled = !current?.known;
     arrows();
-    if (old !== String(visible.find(t => t.active)?.id)) reveal();
+    if (!prev.hidden && old !== String(visible.find(t => t.active)?.id)) reveal();
     if (!ready && current) {
       ready = true;
       location.replace('#ready');
@@ -211,6 +224,19 @@
       render(membership.get(tabs.find(tab => tab.active)?.id));
     },
     update:renderTab,
+    move(tab) {
+      const session = membership.get(tab.id);
+      if (!session) return;
+      const tabs = session.tabs;
+      const before = tabs.indexOf(tab);
+      tabs.sort((a, b) => a.index - b.index);
+      if (session.tabId !== selected || tabs[before] === tab) return;
+      const after = tabs.indexOf(tab);
+      const nextTab = tabs[after + 1];
+      // Preserve keyboard focus on the active button while moving it.
+      row.moveBefore(nodes.get(tab.id).wrap, nextTab ? nodes.get(nextTab.id).wrap : null);
+      if (!prev.hidden) reveal();
+    },
     activate(next, previous) {
       const session = membership.get(next.id);
       if (!session || session.tabId !== selected) return render(session);

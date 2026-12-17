@@ -45,10 +45,26 @@ def render(data):
         detail.append(f'''<details><summary>{e(key)} ｜ {LABELS[s["status"]]} ｜ {seconds}</summary>
            <p>{e(s["test"])} · {e(s["note"])}</p><ul>{checks}</ul></details>''')
     performance = ""
-    metrics = suites.get("bar", {}).get("metrics", {}).get("24 tab switches", {})
-    if metrics and 'p95Ms' in metrics:
-        performance = f'''<p>模擬セッションの横タブ切替24回で、選択表示の更新は中央値 {metrics["medianMs"]} ms、
-        95パーセンタイル {metrics["p95Ms"]} ms でした。Windows のページ描画時間は含みません。</p>'''
+    metrics = suites.get("bar", {}).get("metrics", {})
+    if metrics:
+        samples = []
+        for key, label in (("24 tab switches", "横タブ切替"), ("24 session switches", "セッション切替"),
+                           ("24 tab moves", "並べ替え通知の反映")):
+            sample = metrics.get(key, {})
+            if "medianMs" in sample and "p95Ms" in sample:
+                samples.append(f'<li><b>{label}</b>　中央値 {sample["medianMs"]} ms　｜　'
+                               f'95 パーセンタイル {sample["p95Ms"]} ms</li>')
+        performance = f'''<h2>タブとセッションの応答時間</h2><ul>{"".join(samples)}</ul>
+        <p>Linux の Chrome for Testing でセッション ID を模擬し、各 24 回計測しました。
+        切替はクリック、並べ替えは移動要求から表示要素の更新までを計測し、ページの描画時間は含めていません。</p>'''
+    startup = suites.get("frame", {}).get("startup_ms", {})
+    if native and startup:
+        times = "".join(f'<li>{label}まで　<b>{startup[key]:,} ms</b></li>'
+                        for key, label in (("cookies-ready", "Cookie 分離確認の完了"),
+                                           ("step-layout", "保存済みセッション 2 行の検出")) if key in startup)
+        performance = f'''<h2>起動時の計測</h2><ul>{times}</ul>
+        <p>一時プロファイルでブラウザの起動を要求してから、各通知を受け取るまでの時間です。
+        試験の待機時間を含みます。通常利用時の描画完了時間は計測していません。</p>'''
     scope = ("独自ビルドの AC07 を対象にしました。他環境で実施する試験はこの結果に含めません。" if native else
              "共通UI 22件、標準Chromeの対照試験6件、旧Electron版の回帰9件が自動試験の対象です。"
              "独自ブラウザでの分離と実際の1Password認証は別に確認します。")

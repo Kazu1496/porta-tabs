@@ -9,6 +9,15 @@ import frame_test
 
 
 class FrameTest(unittest.TestCase):
+    def test_observe_only_the_first_cookie_and_session_row_events(self):
+        proc = Mock(**{'poll.return_value': None})
+        events = queue.Queue()
+        for value in ('step-binding', 'cookies-ready', 'cookies-ready', 'step-layout', 'step-work', 'pass'):
+            events.put(value)
+        with patch.object(frame_test.time, 'monotonic', side_effect=range(1, 10)):
+            observed = frame_test.await_result(proc, events, 100, Path('profile'))
+        self.assertEqual(observed, {'cookies-ready': 3, 'step-layout': 6})
+
     def test_old_binary_explains_how_to_upgrade_without_waiting_for_timeout(self):
         events = queue.Queue()
         events.put('fail-old-frame')
@@ -37,7 +46,7 @@ class FrameTest(unittest.TestCase):
         events = queue.Queue()
         events.put('step-rail')
         events.put('cookies-ready')
-        with patch.object(frame_test.time, 'monotonic', side_effect=[1, 2, 3]), \
+        with patch.object(frame_test.time, 'monotonic', side_effect=[1, 2, 2.5, 3]), \
                 self.assertRaisesRegex(RuntimeError, 'timeout at rail'):
             frame_test.await_result(proc, events, 3, Path('profile'))
 
@@ -86,6 +95,7 @@ class FrameTest(unittest.TestCase):
                     client.close()
                 self.assertEqual(events.get(timeout=1), 'fail-isolation')
             self.assertTrue(events.empty())
+            return {}
 
         with patch.object(frame_test.subprocess, 'Popen') as start, \
                 patch.object(frame_test, 'await_result', side_effect=verify):

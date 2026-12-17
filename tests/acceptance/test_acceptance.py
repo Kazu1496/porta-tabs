@@ -45,13 +45,24 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertEqual(run.verdict("electron", 0, bad, 1)["status"], "FAIL")
 
     def test_measurement_requires_zero_full_refreshes(self):
-        for payload, expected in (("{}", "FAIL"), ("bad", "FAIL"),
-                                  ('{"queries":1,"reads":0,"rebuilds":0}', "FAIL"),
-                                  ('{"queries":0,"reads":0,"rebuilds":0}', "PASS")):
-            with self.subTest(payload=payload):
-                output = "\n".join(p if p.startswith("PASS") else p + " " + payload
-                                   for p in run.PROOFS["bar"])
-                self.assertEqual(run.verdict("bar", 0, output, 1)["status"], expected)
+        sample = dict(queries=0, reads=0, rebuilds=0, medianMs=2, p95Ms=4, unwanted=99)
+        def output_for(batch=None, payload=None):
+            return "\n".join(p if p.startswith("PASS") else p + " " +
+                             (payload if p == batch else json.dumps(sample)) for p in run.PROOFS["bar"])
+        valid = run.verdict("bar", 0, output_for(), 1)
+        self.assertEqual(valid["status"], "PASS")
+        self.assertEqual(set(valid["metrics"]), set(run.BAR_BATCHES))
+        for batch in run.BAR_BATCHES:
+            self.assertNotIn("unwanted", valid["metrics"][batch])
+            for payload in ("{}", "bad", *(json.dumps({**sample, k: v}) for k, v in
+                                         (("queries", 1), ("reads", False), ("rebuilds", 1)))):
+                with self.subTest(batch=batch, payload=payload):
+                    self.assertEqual(run.verdict("bar", 0, output_for(batch, payload), 1)["status"], "FAIL")
+            if batch != "24 title updates":
+                for value in (None, True, -1, 1, float("nan"), float("inf")):
+                    with self.subTest(batch=batch, p95=value):
+                        bad = output_for(batch, json.dumps(dict(sample, p95Ms=value)))
+                        self.assertEqual(run.verdict("bar", 0, bad, 1)["status"], "FAIL")
 
     def test_native_stages(self):
         frame, core, worker = run.NATIVE.values()
@@ -68,6 +79,21 @@ class AcceptanceTests(unittest.TestCase):
                 actual = dict(run.native_results(code, "\n".join(markers), 2))
                 self.assertEqual([v["status"] for v in actual.values()], expected)
 
+    def test_native_timing_diagnostics_cannot_replace_or_leak_into_other_checks(self):
+        lines = ["Porta startup cookies-ready 700 ms", "Porta startup step-layout 1000 ms",
+                 "Porta startup step-layout 2000 ms", "Porta startup step-layout 34 ms PRIVATE",
+                 "Porta startup other 9 ms"]
+        for code, markers, retry, measured in ((0, [], False, False), (0, [*run.NATIVE.values()], False, True),
+                                               (1, [run.NATIVE["frame"]], False, True),
+                                               (0, [run.NATIVE["native-worker"]], True, False)):
+            with self.subTest(code=code, retry=retry, markers=markers):
+                output = "\n".join(markers + lines)
+                stages = dict(run.native_results(code, output, 4, worker_only=retry))
+                self.assertEqual(stages["frame"].get("startup_ms"),
+                                 {"cookies-ready": 700, "step-layout": 1000} if measured else None)
+                self.assertNotIn("PRIVATE", json.dumps(stages))
+                self.assertNotIn("startup_ms", stages["native-worker"])
+
     def test_incremental_update_only_uses_the_current_test_phase(self):
         frame, core, worker = run.NATIVE.values()
         begin = 'Porta AC07 BEGIN'
@@ -78,7 +104,8 @@ class AcceptanceTests(unittest.TestCase):
             (1, [begin, 'frame_test.py failed'], 0, 5),
             (1, [begin, frame, core, 'Unreviewed Web Store download'], 6, 1),
             (1, [begin, frame, core, worker], 6, 0),
-            (0, [begin, frame, core, verified, worker], 7, 0),
+            (0, ["Porta startup step-layout 1 ms", begin, frame, "Porta startup step-layout 1234 ms",
+                 core, verified, worker], 7, 0),
         ):
             with self.subTest(code=code, lines=lines), tempfile.TemporaryDirectory() as tmp, \
                     patch.object(run, 'ROOT', Path(tmp)), patch.object(sys, 'platform', 'win32'), \
@@ -104,6 +131,9 @@ class AcceptanceTests(unittest.TestCase):
                 html = (out / 'index.html').read_text(encoding='utf8')
                 self.assertNotIn('PRIVATE_BUILD_OUTPUT', report + html)
                 self.assertIn(f'対象 7 件中 {passed} 件合格', html)
+                if passed == 7:
+                    self.assertIn('保存済みセッション 2 行の検出', html)
+                    self.assertIn('1,234 ms', html)
                 result = json.loads(report)
                 self.assertTrue(result['update'])
                 self.assertEqual(result['counts'].get('PASS', 0), passed)
