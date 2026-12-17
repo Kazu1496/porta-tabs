@@ -81,16 +81,21 @@ jobs:
           python-version: '3.12'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: python3 -B -m unittest discover -s browser -b
+      - name: Validate acceptance case mapping and reporting
+        run: python3 -B -m unittest discover -s tests/acceptance -b
       - run: python3 -B tools/local-cleanup/tests/test_audit.py
       - run: python3 -B tools/local-cleanup/tests/test_check.py
       - name: Test home with shared and separate contexts in stock Chrome
         run: node browser/home.e2e.cjs "$(command -v google-chrome)"
-      - name: Exercise the Porta sidebar in pinned Chrome for Testing
+      - run: npm ci --prefix tests/passkey-lab --ignore-scripts --no-audit --no-fund
+      - name: Exercise the sidebar, address bar and storage controls in pinned Chrome for Testing
         run: |
           browser=$(python3 -B -c 'import sys, pathlib, os; sys.path.insert(0, "tests/partitions"); from run import stock; print(stock(pathlib.Path(os.environ["RUNNER_TEMP"])))')
           xvfb-run -a node browser/sidebar.e2e.cjs "$browser"
           xvfb-run -a node browser/tabbar.e2e.cjs "$browser"
           xvfb-run -a env PORTA_LIVE_TABS=1 python3 -B browser/omnibox_test.py "$browser"
+          node tests/passkey-lab/ui-test.cjs "$browser"
+          xvfb-run -a env PORTA_LIVE_TABS=1 node tests/partitions/check.cjs stock "$browser" --core-only
       - name: Apply and reverse all patches on pinned sources
         run: |
           python3 -B tests/partitions/run.py --check-patch

@@ -1,0 +1,234 @@
+"""Run Porta acceptance suites and join their evidence to docs/acceptance.md."""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import runpy
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+from render import write_report
+
+ROOT = Path(__file__).resolve().parents[2]
+CRITERIA = ROOT / "docs/acceptance.md"
+PIN = runpy.run_path(str(ROOT / "tests/partitions/run.py"))["VERSION"]
+
+# A zero exit without the expected final postconditions is not a pass.
+PROOFS = {
+    "home": [f"PASS home {mode} template {outcome}" for mode in ("native", "legacy")
+             for outcome in ("shared context blocked", "separate contexts, reload, address and search")],
+    "omnibox": ["PASS stock Chrome: edit, Escape, Ctrl+T, switch with Ctrl+1, navigate in the intended tab"],
+    "sidebar": ["PASS 1Password setup", "PASS session grouping", "PASS section controls, tab identity and drag",
+                "PASS section controls, tab identity and restart", "routing homes first", "routing panel first"],
+    "bar": ["PASS local favicon cache", "24 title updates", "24 tab switches", "PASS horizontal session tabs"],
+    "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state
+            for state in ("isolated", "shared", "unknown")],
+    "stock": [f"PASS stock {PIN} restart", 'site markers (A,B,default) ["b","b","b"]',
+              "PASS stock popup redirect", "PASS saved context-menu", "PASS virtual CTAP2 simulated sync",
+              "shared storage observed (stock control)"],
+    "worker": [f"PASS stock {PIN} {stage} 3 standard tabs, 1 window, shared control extension 1 official worker"
+               for stage in ("fresh", "restart")] + ["PASS virtual CTAP2 simulated sync"],
+    "electron": ["ok 1 - bookmarks:", "ok 2 - same site:", "ok 3 - 1Password:", "ok 4 - local passkey kit:",
+                 "ok 5 - popup:", "# pass 5", "# fail 0", "# skipped 0", "# cancelled 0", "# todo 0"],
+    "desktop": ["Tab UI, cookie and storage isolation", "global 1Password controls passed"],
+    "credentials": ["Settings, private one-shot fill", "authentication passed with a virtual authenticator"],
+    "chooser": ["Modal selection, search, cancellation, navigation guard and provider status passed"],
+    "external": ["Browser cookie isolation and reuse passed"],
+}
+NATIVE = {"frame": "PASS Porta native frame,", "isolated": "PASS isolated core (1Password not loaded)",
+          "native-worker": "PASS isolated with 1Password worker (vault authentication not tested)"}
+OPEN = {"device": ("MANUAL", "実機操作・実アカウントの確認が必要"),
+        "release": ("GAP", "独自版ではアプリ内更新が未実装")}
+
+
+# Keep the IDs stable. Removing a single row from a multi-case suite must fail CI.
+GROUP_KEYS = (
+    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 6, ("sidebar",) * 4, ("sidebar",),
+    ("stock",) * 3 + ("worker", "kit", "kit"),
+    ("frame",) * 2 + ("isolated",) * 4 + ("native-worker",),
+    ("device",) * 5, ("release",),
+    ("electron",) * 5 + ("desktop", "credentials", "chooser", "external"),
+)
+CASE_KEYS = {f"AC{group:02}-{i:02}": key for group, keys in enumerate(GROUP_KEYS, 1)
+             for i, key in enumerate(keys, 1)}
+
+
+def scenarios(source):
+    cases = []
+    for line in source.splitlines():
+        if not line.startswith("| AC"):
+            continue
+        cid, priority, label, action, expect, key = (part.strip() for part in line.strip("|").split("|"))
+        if (not re.fullmatch(r"AC\d\d-\d\d", cid) or priority not in ("P0", "P1")
+                or not all([label, action, expect]) or cid in {row["id"] for row in cases}):
+            raise ValueError(f"Invalid acceptance case {cid}")
+        cases.append(dict(id=cid, priority=priority, label=label, action=action, expect=expect, suite=key))
+    if ({c["id"]: c["suite"] for c in cases} != CASE_KEYS or
+            set(CASE_KEYS.values()) != set(PROOFS) | set(NATIVE) | set(OPEN)):
+        raise ValueError("Acceptance table and test suites do not match")
+    return cases
+
+
+def result(status, note, duration=0, **extra):
+    return dict(status=status, note=note, seconds=round(duration, 1), **extra)
+
+
+def execute(cmd, timeout, env):
+    start = time.monotonic()
+    try:
+        proc = subprocess.run(cmd, cwd=ROOT, env=env, timeout=timeout, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        return proc.returncode, proc.stdout, time.monotonic() - start
+    except subprocess.TimeoutExpired:
+        return 124, "timeout", time.monotonic() - start
+
+
+def verdict(key, code, output, elapsed):
+    missing = [part for part in PROOFS[key] if part not in output]
+    if key == "electron":
+        missing.extend(part for part in PROOFS[key] if part.startswith("# ") and
+                       part not in output.splitlines() and part not in missing)
+    if code or missing:
+        print(output[-1800:], file=sys.stderr, flush=True)
+        reason = f"終了コード {code}" if code else "完了条件を確認できません"
+        return result("FAIL", reason, elapsed, missing=missing)
+    metrics = {}
+    if key == "bar":
+        for title in ("24 title updates", "24 tab switches"):
+            try:
+                line = next(line for line in output.splitlines() if line.startswith(title + " "))
+                raw = json.loads(line[len(title):])
+            except (StopIteration, ValueError):
+                return result("FAIL", "計測結果を読み取れません", elapsed)
+            if not isinstance(raw, dict) or any(raw.get(k) != 0 for k in ("queries", "reads", "rebuilds")):
+                return result("FAIL", "全件照会・設定再読込・一覧再構築を検出または計測値なし", elapsed)
+            metrics[title] = {k: v for k, v in raw.items() if isinstance(v, (float, int))}
+    return result("PASS", "正常終了・完了条件を確認", elapsed, checks=PROOFS[key], metrics=metrics)
+
+
+def linux_suites(binary, crx, directory):
+    version = subprocess.check_output([binary, "--version"], text=True).split()
+    if version[-1] != PIN:
+        raise ValueError(f"Chrome for Testing {PIN} required")
+    extension = directory / "extension"
+    for key, command in [
+        ("home", ["node", "browser/home.e2e.cjs", binary]),
+        ("omnibox", [sys.executable, "-B", "browser/omnibox_test.py", binary]),
+        ("sidebar", ["node", "browser/sidebar.e2e.cjs", binary]),
+        ("bar", ["node", "browser/tabbar.e2e.cjs", binary]),
+        ("kit", ["node", "tests/passkey-lab/ui-test.cjs", binary]),
+        ("stock", ["node", "tests/partitions/check.cjs", "stock", binary, "--core-only"]),
+        ("worker", ["node", "tests/partitions/check.cjs", "stock", binary, extension / "unpacked"]),
+        ("electron", ["node", "--test", "--test-reporter=tap", "--test-concurrency=1", "tests/e2e/porta.test.cjs"]),
+        ("desktop", ["electron", "tests/desktop.cjs"]),
+        ("credentials", ["electron", "tests/credentials.cjs"]),
+        ("chooser", ["electron", "tests/chooser.cjs"]),
+        ("external", ["node", "tests/browser.cjs"]),
+    ]:
+        print(f"RUN {key}", flush=True)
+        try:
+            if key == "worker":
+                verifier = runpy.run_path(str(ROOT / "tests/extension/run.py"))
+                extension.mkdir()
+                if crx:
+                    if hashlib.sha256(crx.read_bytes()).hexdigest() != verifier["DIGEST"]:
+                        raise RuntimeError("1Password CRX digest mismatch")
+                    with zipfile.ZipFile(crx) as archive:
+                        archive.extractall(extension / "unpacked")
+                else:
+                    verifier["unpack"](extension)
+            # A separate X server, home directory and disposable profiles for each suite.
+            home = directory / key
+            home.mkdir()
+            env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+                   "XDG_CACHE_HOME": str(home / ".cache"), "PYTHON": sys.executable,
+                   "PATH": str(ROOT / "node_modules/.bin") + os.pathsep + os.environ["PATH"]}
+            prefix = ["xvfb-run", "-a"]
+            if key in {"stock", "omnibox"}:
+                prefix += ["env", "PORTA_LIVE_TABS=1"]
+            outcome = verdict(key, *execute([*prefix, *command], 240, env))
+        except (OSError, subprocess.CalledProcessError, RuntimeError, zipfile.BadZipFile) as exc:
+            print(str(exc), file=sys.stderr)
+            outcome = result("BLOCKED", "依存ツールまたは検証済み拡張を利用できません")
+        outcome["test"] = next((str(arg) for arg in command if str(arg).endswith((".cjs", ".py"))), key)
+        yield key, outcome
+
+
+def native_results(code, output, duration):
+    # The native runner is sequential. Keep completed stages if, for example,
+    # the Web Store changes its signed package after core verification.
+    stopped = False
+    position = 0
+    for key, marker in NATIVE.items():
+        found = output.find(marker, position)
+        if stopped:
+            stage = result("BLOCKED", "前段で停止")
+        elif key == "frame" and found < 0 and code and "frame_test.py" not in output:
+            stopped = True
+            stage = result("BLOCKED", "試験開始を確認できません。端末でビルドと依存関係を確認してください")
+        elif found < 0 or (key == "native-worker" and code):
+            stopped = True
+            stage = result("FAIL", f"完了未確認・終了コード {code}")
+        else:
+            position = found + len(marker)
+            stage = result("PASS", "完了条件を確認", checks=[marker])
+        stage.update(test="native/build.py test", total_seconds=round(duration, 1))
+        yield key, stage
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--stock", type=Path, help="Pinned Chrome for Testing on Linux")
+    mode.add_argument("--native", action="store_true", help="Test the installed Windows or Mac build")
+    mode.add_argument("--check", action="store_true", help="Validate case and suite IDs only")
+    parser.add_argument("--crx", type=Path, help="Optional cached 1Password CRX for the Linux control")
+    parser.add_argument("--out", type=Path, default=ROOT / "out/acceptance")
+    args = parser.parse_args()
+    cases = scenarios(CRITERIA.read_text(encoding="utf8"))
+    if args.check:
+        print(f"PASS {len(cases)} case definitions; all suite keys accounted for")
+        return
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONUNBUFFERED="1")
+    suites = {key: result(*info) for key, info in OPEN.items()}
+    started = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    if args.native:
+        if sys.platform not in ("win32", "darwin"):
+            parser.error("--native requires the Windows or Apple silicon build")
+        print("既存ビルドで専用の一時プロファイルを検証します。再ビルドは行いません。", flush=True)
+        code, output, duration = execute([sys.executable, "-B", "native/build.py", "test"], 1200, env)
+        if code:
+            print(output[-1800:], file=sys.stderr)
+        suites.update(native_results(code, output, duration))
+        target = "native"
+    else:
+        if sys.platform != "linux":
+            parser.error("--stock requires Linux and Xvfb")
+        with tempfile.TemporaryDirectory(prefix="porta-acceptance-") as tmp:
+            for key, outcome in linux_suites(args.stock.resolve(strict=True), args.crx, Path(tmp)):
+                suites[key] = outcome
+                print(outcome["status"], key, outcome["seconds"], flush=True)
+        target = "stock"
+    applicable = NATIVE if args.native else PROOFS
+    failed = any(suites[k]["status"] != "PASS" for k in applicable)
+    for key in (PROOFS if args.native else NATIVE):
+        suites[key] = result("BLOCKED", "別環境の試験です" if args.native else "Windows・Mac の独自ビルドが必要")
+    data = dict(started=started, host=f"{platform.system()} {platform.machine()}", version=PIN,
+                target=target, suites=suites, cases=cases)
+    write_report(args.out, data)
+    for key in applicable:
+        if args.native:
+            print(suites[key]["status"], key, suites[key]["note"])
+    print(args.out / "index.html", flush=True)
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -40,6 +40,15 @@ async function scenario(browser, separate, shell = false) {
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.equal(await p.evaluate(() => document.cookie), '');
     }
+    if (separate) {
+      for (const input of ['javascript:alert(0)', 'https://reader:dummy@example.com', 'file:///test', 'http://example.com']) {
+        await a.locator('#destination').fill(input);
+        await a.locator('#entry button').click();
+        await a.locator('#error').waitFor();
+        assert.match(await a.locator('#error').innerText(), /HTTPS/);
+        assert.equal(a.url(), origin + '/a');
+      }
+    }
     if (separate && !shell) {
       await a.locator('html[data-strip]').waitFor({state:'attached'});
       await a.locator('#quick').fill('仕事');
@@ -78,13 +87,6 @@ async function scenario(browser, separate, shell = false) {
       if (process.env.PORTA_HOME_SCREENSHOT) await a.screenshot({path:process.env.PORTA_HOME_SCREENSHOT});
       await b.reload();
       await b.locator('#status[data-ready]').waitFor();
-      for (const input of ['javascript:alert(0)', 'https://reader:dummy@example.com', 'file:///test', 'http://example.com']) {
-        await a.locator('#destination').fill(input);
-        await a.locator('#entry button').click();
-        await a.locator('#error').waitFor();
-        assert.match(await a.locator('#error').innerText(), /HTTPS/);
-        assert.equal(a.url(), origin + '/a');
-      }
       for (const [p, input, url] of [[a, 'example.org/path','https://example.org/path'],
                                     [b, 'タブ 分離','https://www.google.com/search?q='+encodeURIComponent('タブ 分離')]]) {
         const selector = p === a ? '#address' : '#destination';
@@ -101,6 +103,13 @@ async function scenario(browser, separate, shell = false) {
       await a.reload();
       await a.locator('#status[data-ready]').waitFor();
       assert.equal(await a.locator('#strip,#controls').count(), 0);
+      await b.locator('#destination').fill('タブ 分離');
+      const [search] = await Promise.all([
+        b.waitForRequest(req => req.isNavigationRequest()),
+        b.locator('#destination').press('Enter'),
+      ]);
+      assert.equal(search.url(), 'https://www.google.com/search?q=' + encodeURIComponent('タブ 分離'));
+      assert.equal(search.headers().referer, undefined);
       await a.locator('#destination').fill('example.org/path');
       const [request] = await Promise.all([
         a.waitForRequest(req => req.isNavigationRequest()),

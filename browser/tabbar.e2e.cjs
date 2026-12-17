@@ -86,6 +86,14 @@ async function run() {
     assert.equal(await side.locator('#tabs').getByText('資料').count(), 0);
     assert.equal(await side.locator('.chosen .tabCount').textContent(), '3');
     assert.equal(await side.locator('#tabs').getByText(titles[2]).count(), 0);
+    const icon = tab(titles[0]).locator('img');
+    await icon.waitFor();
+    const src = new URL(await icon.getAttribute('src'));
+    assert.equal(src.protocol + '//' + src.host, origin);
+    assert.equal(src.pathname, '/_favicon/');
+    assert.equal(src.searchParams.get('pageUrl'), pages[0].url());
+    assert.ok(await icon.evaluate(el => el.complete && el.naturalWidth > 0));
+    console.log('PASS local favicon cache and matching page URL');
     const {metadata, switches} = await cost.measure(host, pages, ids);
     // Wall time is reported for diagnosis only. The contract is that the
     // isolated workload does not scan all tabs or redraw unchanged rows.

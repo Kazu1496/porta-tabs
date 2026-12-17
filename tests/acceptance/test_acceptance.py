@@ -1,0 +1,91 @@
+"""The report should never promote controls or unfinished tests to native passes."""
+from contextlib import redirect_stderr
+from io import StringIO
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import run
+
+
+class AcceptanceTests(unittest.TestCase):
+    def setUp(self):
+        self.source = run.CRITERIA.read_text(encoding="utf8")
+        self.cases = run.scenarios(self.source)
+
+    def test_scope(self):
+        self.assertEqual(len(self.cases), 47)
+        for keys, count in ((run.PROOFS, 34), (run.NATIVE, 7), (run.OPEN, 6)):
+            with self.subTest(count=count):
+                self.assertEqual(sum(c["suite"] in keys for c in self.cases), count)
+
+    def test_broken_matrix(self):
+        row = next(line for line in self.source.splitlines() if line.startswith("| AC03-05 "))
+        for new in ("", row + "\n" + row, row.replace(" bar ", " sidebar "),
+                    row.replace("P1", "P2"), row.replace("AC03-05", "AC03-99")):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                run.scenarios(self.source.replace(row, new))
+
+    def test_incomplete_or_nonzero(self):
+        with redirect_stderr(StringIO()):
+            for key, proof in run.PROOFS.items():
+                with self.subTest(suite=key):
+                    self.assertEqual(run.verdict(key, 1, "\n".join(proof), 3)["status"], "FAIL")
+                    self.assertEqual(run.verdict(key, 0, "\n".join(proof[:-1]), 3)["status"], "FAIL")
+
+    def test_skipped_tap(self):
+        output = "\n".join(run.PROOFS["electron"])
+        self.assertEqual(run.verdict("electron", 0, output, 1)["status"], "PASS")
+        with redirect_stderr(StringIO()):
+            for bad in (output.replace("pass 5", "pass 50"), output.replace("skipped 0", "skipped 1")):
+                self.assertEqual(run.verdict("electron", 0, bad, 1)["status"], "FAIL")
+
+    def test_measurement_requires_zero_full_refreshes(self):
+        for payload, expected in (("{}", "FAIL"), ("bad", "FAIL"),
+                                  ('{"queries":1,"reads":0,"rebuilds":0}', "FAIL"),
+                                  ('{"queries":0,"reads":0,"rebuilds":0}', "PASS")):
+            with self.subTest(payload=payload):
+                output = "\n".join(p if p.startswith("PASS") else p + " " + payload
+                                   for p in run.PROOFS["bar"])
+                self.assertEqual(run.verdict("bar", 0, output, 1)["status"], expected)
+
+    def test_native_stages(self):
+        frame, core, worker = run.NATIVE.values()
+        for code, markers, expected in (
+            (0, [frame, core, worker], ["PASS"] * 3),
+            (1, [], ["BLOCKED"] * 3),
+            (0, [], ["FAIL", "BLOCKED", "BLOCKED"]),
+            (1, [frame], ["PASS", "FAIL", "BLOCKED"]),
+            (1, [frame, core], ["PASS", "PASS", "FAIL"]),
+            (1, [frame, core, worker], ["PASS", "PASS", "FAIL"]),
+            (0, [frame, worker, core], ["PASS", "PASS", "FAIL"]),
+        ):
+            with self.subTest(markers=markers, code=code):
+                actual = dict(run.native_results(code, "\n".join(markers), 2))
+                self.assertEqual([v["status"] for v in actual.values()], expected)
+
+    def test_report_excludes_browser_output_and_escapes_labels(self):
+        marker = "SYNTHETIC_RAW_BROWSER_OUTPUT"
+        suites = {k: run.result("BLOCKED", "未実行") for k in (*run.NATIVE, *run.PROOFS)}
+        suites.update({k: run.result(*v) for k, v in run.OPEN.items()})
+        suites["home"] = run.verdict("home", 0, marker + "\n" + "\n".join(run.PROOFS["home"]), 1)
+        self.cases[0]["label"] = "<script>example</script>"
+        data = dict(started="2026-12-17T00:00:00", host="Linux", version=run.PIN,
+                    target="stock", suites=suites, cases=self.cases)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            run.write_report(folder, data)
+            html = (folder / "index.html").read_text(encoding="utf8")
+            raw = (folder / "results.json").read_text(encoding="utf8")
+        self.assertNotIn(marker, html + raw)
+        self.assertNotIn("<script>example", html)
+        self.assertIn("&lt;script&gt;example", html)
+        report = json.loads(raw)
+        self.assertEqual(report["counts"], dict(PASS=5, BLOCKED=36, MANUAL=5, GAP=1))
+        self.assertEqual([c["status"] for c in report["cases"] if c["id"].startswith("AC07")],
+                         ["BLOCKED"] * 7)
+
+
+if __name__ == "__main__":
+    unittest.main()
