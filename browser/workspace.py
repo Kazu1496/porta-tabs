@@ -1,11 +1,12 @@
 """Start Porta's two persistent Chromium tabs. No CDP or access to site data."""
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import mmap
 import os
 from pathlib import Path
 import re
 import secrets
+import struct
 import subprocess
 import sys
 import tempfile
@@ -126,20 +127,58 @@ def engine_image(binary, system):
     return binary
 
 
-def capabilities(binary, system):
+NATIVE_MARKERS = (b"porta-lab-port", b"porta-shell-extension", b"porta-independent-tabs", b"/tabbar.html?window=")
+OFFSETS = struct.Struct("<4Q")
+
+
+def native_offsets(image, hint):
+    # Hints are byte positions, never a cached capability decision. Even if
+    # the file timestamp and size haven't changed, check every live marker.
+    with suppress(OSError, struct.error):
+        if hint is not None and not hint.is_symlink() and hint.is_file():
+            with hint.open("rb") as stream:
+                positions = OFFSETS.unpack(stream.read(OFFSETS.size + 1))
+            if all(pos + len(key) <= len(image) and image[pos:pos + len(key)] == key
+                   for key, pos in zip(NATIVE_MARKERS, positions)):
+                return
+    positions = []
+    for marker in NATIVE_MARKERS:
+        offset = image.find(marker)
+        if offset < 0:
+            if not positions:
+                raise RuntimeError("Porta の固定タブ対応ビルドが必要です。")
+            raise RuntimeError("セッションと横タブ対応の Porta ビルドが必要です。")
+        positions.append(offset)
+    # Cache failures should not prevent a valid browser from starting.
+    with suppress(OSError):
+        if hint is None or hint.is_symlink():
+            return
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=hint.parent, delete=False) as stream:
+                temp = Path(stream.name)
+                stream.write(OFFSETS.pack(*positions))
+            temp.replace(hint)
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+
+
+def capabilities(binary, system, *, hint=None):
     if not binary.is_file():
         raise RuntimeError(f"ブラウザが見つかりません。{binary}")
     native = system in ("win32", "darwin")
     with engine_image(binary, system).open("rb") as stream, mmap.mmap(
             stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        if native:
+            native_offsets(image, hint)
+            return True, False, True
         if image.find(b"porta-lab-port") == -1:
             raise RuntimeError("Porta の固定タブ対応ビルドが必要です。")
         shell = image.find(b"porta-shell-extension") != -1
-        controls = (not native and shell and os.getenv("PORTA_SYSTEM_FRAME") != "1"
+        controls = (shell and os.getenv("PORTA_SYSTEM_FRAME") != "1"
                     and image.find(b"porta-window-controls") != -1)
         temporary = image.find(b"porta-independent-tabs") != -1
-        if native and not (shell and temporary and image.find(b"/tabbar.html?window=") != -1):
-            raise RuntimeError("セッションと横タブ対応の Porta ビルドが必要です。")
         return shell, controls, temporary
 
 
@@ -184,7 +223,7 @@ def run_browser(command, env):
 
 
 def launch(binary, profile):
-    shell, controls, temporary = capabilities(binary, sys.platform)
+    shell, controls, temporary = capabilities(binary, sys.platform, hint=profile.parent / "engine-offsets.bin")
     with serve(temporary, shell=shell) as host:
         print("個人用・仕事用の両方で Cookie 分離を確認してから、テスト用アカウントでお試しください。", flush=True)
         folder = sidebar.prepare(profile, host, temporary, shell=shell)
