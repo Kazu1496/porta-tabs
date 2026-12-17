@@ -13,6 +13,8 @@ def render(data):
     status = lambda case: suites[case["suite"]]["status"]
     counts = Counter(map(status, cases))
     native = data["target"] == "native"
+    ui_id = suites.get("frame" if native else "bar", {}).get("ui_id")
+    ui_label = "　｜　UI ID " + e(ui_id) if ui_id else ""
     overall = "要調査" if counts["FAIL"] else "総合判定は保留"
     title = "独自版の自動試験" if native else "Linux の自動試験"
     if native:
@@ -95,7 +97,7 @@ td{{border:0;padding:5px 14px}}tr{{border-bottom:2px solid #e5e7f3;padding:10px 
 td:nth-child(3):before{{content:"合格条件　";font-weight:bold}}}}@media print{{nav{{display:none}}tr{{break-inside:avoid}}}}
 </style>
 <header><div><b>Porta　 /　受け入れ試験</b><h1>{title}　 · 　{overall}</h1>
-<span>{e(data["host"])}　｜　Chromium {e(data["version"])}　｜　{data["started"][:16].replace("T"," ")} UTC 開始</span></div></header>
+<span>{e(data["host"])}　｜　Chromium {e(data["version"])}{ui_label}　｜　{data["started"][:16].replace("T"," ")} UTC 開始</span></div></header>
 <main><p>{scope}</p><p>各行はシナリオです。同じ試験キーの行は一括実行し、すべての判定を通過したときに合格とします。P0 は継続利用の前提、P1 は日常操作・配布の要件です。</p>
 {performance}<nav><button value="" aria-pressed="true">すべて <b>{len(cases)}</b></button>{buttons}
 <input type="search" placeholder="ID・機能・条件で検索" aria-label="シナリオ検索"></nav>

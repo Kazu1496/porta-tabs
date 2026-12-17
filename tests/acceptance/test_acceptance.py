@@ -106,7 +106,8 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertEqual([v["status"] for v in actual.values()], expected)
 
     def test_native_timing_diagnostics_cannot_replace_or_leak_into_other_checks(self):
-        lines = ["Porta startup cookies-ready 700 ms", "Porta startup step-layout 1000 ms",
+        lines = ["Porta UI 123456789abc PRIVATE", "Porta UI f00000000001",
+                 "Porta startup cookies-ready 700 ms", "Porta startup step-layout 1000 ms",
                  "Porta startup step-layout 2000 ms", "Porta startup step-layout 34 ms PRIVATE",
                  "Porta startup other 9 ms"]
         for code, markers, retry, measured in ((0, [], False, False), (0, [*run.NATIVE.values()], False, True),
@@ -118,6 +119,7 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertEqual(stages["frame"].get("startup_ms"),
                                  {"cookies-ready": 700, "step-layout": 1000} if measured else None)
                 self.assertNotIn("PRIVATE", json.dumps(stages))
+                self.assertEqual(stages["frame"].get("ui_id"), "f00000000001" if measured else None)
                 self.assertNotIn("startup_ms", stages["native-worker"])
 
     def test_incremental_update_only_uses_the_current_test_phase(self):
@@ -131,7 +133,7 @@ class AcceptanceTests(unittest.TestCase):
             (1, [begin, frame, core, 'Unreviewed Web Store download'], 6, 1),
             (1, [begin, frame, core, worker], 6, 0),
             (0, ["Porta engine rebuilt", "Porta startup step-layout 1 ms", begin,
-                 "Porta engine reused", frame, "Porta startup step-layout 1234 ms",
+                 "Porta engine reused", "Porta UI abc123000000", frame, "Porta startup step-layout 1234 ms",
                  core, verified, worker], 7, 0),
         ):
             with self.subTest(code=code, lines=lines), tempfile.TemporaryDirectory() as tmp, \
@@ -160,6 +162,7 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertIn(f'対象 7 件中 {passed} 件合格', html)
                 if passed == 7:
                     self.assertIn('Chromium 本体を再利用', html)
+                    self.assertIn('UI ID abc123000000', html)
                     self.assertIn('"reused"', report)
                     self.assertIn('保存済みセッション 2 行の検出', html)
                     self.assertIn('1,234 ms', html)

@@ -33,6 +33,16 @@ def extension_id(folder):
     return path_id(str(folder.resolve()), sys.platform)
 
 
+def ui_id(files):
+    # Only the shipped sidebar and tab strip. Do not include the profile
+    # path, launch port, platform, or the synthetic test drivers.
+    digest = hashlib.sha256()
+    for name, data in sorted(files.items()):
+        digest.update(name.encode() + b'\0')
+        digest.update(hashlib.sha256(data.replace(b'\r\n', b'\n')).digest())
+    return digest.hexdigest()[:12]
+
+
 def path_id(path, platform):
     # crx_file::id_util::GenerateIdForPath hashes the native FilePath bytes.
     if platform == "win32" and len(path) >= 2 and path[1] == ":" and "a" <= path[0] <= "z":
@@ -70,12 +80,14 @@ def prepare(profile, host, temporary, *, shell=False):
         del manifest['content_scripts'], manifest['action']
         config['homeTitles'] = {slot: label + ' — Porta' for slot, label in SLOTS.items()}
     files = {name: path.read_bytes() for name, path in ASSETS.items()}
-    files['config.js'] = ('const config = ' + json.dumps(config) + ';').encode()
     for script in ('sections.js', 'section-editor.js', 'sessions.js', 'tabbar.html', 'tabbar.css', 'tabbar.js'):
         files[script] = (ROOT / script).read_bytes()
     files['worker.js'] = (ROOT / 'worker.js').read_bytes()
     files['panel.html'] = template('panel.html', temporary).encode()
     files['manifest.json'] = json.dumps(manifest).encode()
+    if shell:
+        config.update(uiId=ui_id(files), platform=sys.platform, packaged=bool(getattr(sys, 'frozen', False)))
+    files['config.js'] = ('const config = ' + json.dumps(config) + ';').encode()
     for name, data in files.items():
         target = folder / name
         if target.is_symlink():

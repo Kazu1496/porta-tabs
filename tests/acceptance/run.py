@@ -30,7 +30,8 @@ PROOFS = {
     "sidebar": ["PASS 1Password setup", "PASS session grouping", "PASS section controls, tab identity and drag",
                 "PASS section controls, tab identity and restart", "routing homes first", "routing panel first"],
     "bar": ["PASS local favicon cache", *BAR_BATCHES,
-            "PASS centered settings", "PASS section-local +", "PASS child request checks only the active tab",
+            "PASS centered settings", "PASS update instructions and version-only copy",
+            "PASS section-local +", "PASS child request checks only the active tab",
             "PASS horizontal session tabs"],
     "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state
             for state in ("isolated", "shared", "unknown")],
@@ -49,6 +50,7 @@ PROOFS = {
 NATIVE = {"frame": "PASS Porta native frame,", "isolated": "PASS isolated core (1Password not loaded)",
           "native-worker": "PASS isolated with 1Password worker (vault authentication not tested)"}
 STARTUP = re.compile(r"^Porta startup (cookies-ready|step-layout) ([0-9]{1,6}) ms$", re.MULTILINE)
+UI_ID = re.compile(r"^Porta UI ([0-9a-f]{12})$", re.MULTILINE)
 OPEN = {"device": ("MANUAL", "実機操作・実アカウントの確認が必要"),
         "release": ("GAP", "独自版ではアプリ内更新が未実装")}
 
@@ -121,7 +123,10 @@ def verdict(key, code, output, elapsed):
             if title != "24 title updates" and not (0 <= sample.get("medianMs", -1) <= sample.get("p95Ms", -1)):
                 return result("FAIL", f"{title} の応答時間を確認できません", elapsed)
             metrics[title] = sample
-    return result("PASS", "正常終了・完了条件を確認", elapsed, checks=PROOFS[key], metrics=metrics)
+    stage = result("PASS", "正常終了・完了条件を確認", elapsed, checks=PROOFS[key], metrics=metrics)
+    if key == "bar" and (match := UI_ID.search(output)):
+        stage["ui_id"] = match[1]
+    return stage
 
 
 def linux_suites(binary, crx, directory):
@@ -186,7 +191,8 @@ def execute_update(env):
             if line.strip() == "Porta AC07 BEGIN":
                 testing = True
             elif testing and (line.strip() in ("Porta engine reused", "Porta engine rebuilt") or
-                              line.startswith((*NATIVE.values(), "Verified 1Password CRX ")) or STARTUP.match(line) or
+                              line.startswith((*NATIVE.values(), "Verified 1Password CRX ")) or
+                              STARTUP.match(line) or UI_ID.match(line) or
                               "frame_test.py" in line or "Unreviewed Web Store download" in line):
                 evidence.append(line)
     return proc.returncode, "".join(evidence), time.monotonic() - started
@@ -217,6 +223,8 @@ def native_results(code, output, duration, *, worker_only=False, update=False):
             stage = result("PASS", "完了条件を確認", checks=[marker])
             if key == "frame":
                 # Timings are optional diagnostics, never evidence of a pass.
+                if match := UI_ID.search(output):
+                    stage["ui_id"] = match[1]
                 for name, ms in STARTUP.findall(output):
                     stage.setdefault("startup_ms", {}).setdefault(name, int(ms))
         if key == "native-worker":

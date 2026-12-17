@@ -1,5 +1,21 @@
 'use strict';
 
+function updateDetails({platform, packaged, uiId}) {
+  const os = platform === 'win32' ? 'Windows x64' : platform === 'darwin' ? 'macOS arm64' : 'Linux';
+  const version = /^[0-9a-f]{12}$/.test(uiId) ? uiId : '不明';
+  const info = 'Porta 開発版 · ' + os + ' · ' + (packaged ? 'パッケージ版' : 'ソース版') +
+    '\nChromium 156.0.8078.80\nUI ID ' + version;
+  if (packaged) return {info, intro:'自動更新は未対応です。Porta を終了し、新しい開発版を別のフォルダーに展開してください。',
+    note:'起動時にセキュリティ警告が出た場合は、実行を中止してください。'};
+  if (platform === 'linux') return {info, intro:'更新前に一時セッションの作業を保存し、Porta を終了してください。',
+    note:'WSL で更新する場合は、新しいソースの tests/partitions/WSL.md を確認してください。'};
+  return {info, intro:'一時セッションの作業を保存して Porta を終了し、新しいソースのフォルダーで次のファイルを開きます。',
+    file:platform === 'win32' ? 'Porta-Update-Windows.cmd' : 'Porta-Update-Mac.command',
+    note:'必要な場合のみ差分ビルドを行います。自動試験が全7件合格すると Porta が開きます。'};
+}
+
+if (typeof module !== 'undefined') module.exports = {updateDetails};
+
 // Only the BrowserView instance with layout=b supports expanding the panel.
 // Section names, URLs and account data never appear in the frame signals.
 function compactFrame({drawSaved, explain, move, reload}) {
@@ -14,6 +30,26 @@ function compactFrame({drawSaved, explain, move, reload}) {
   // Reuse the same actions/validation as the legacy shell.
   saved.append($('#savedList'), $('#newBookmark'));
   password.append($('#passwordStore'), $('#storeError'));
+  const info = $('#buildInfo'), status = $('#copyStatus');
+  function showUpdate() {
+    const update = updateDetails(config);
+    info.textContent = update.info;
+    $('#updateIntro').textContent = update.intro;
+    $('#updateFile').textContent = update.file || '';
+    $('#updateFile').hidden = !update.file;
+    $('#updateNote').textContent = update.note;
+    status.textContent = '';
+  }
+  $('#copyBuild').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(updateDetails(config).info);
+      status.textContent = 'コピーしました';
+    } catch {
+      if (!settings.open || $('#updatePane').hidden) return;
+      window.getSelection()?.selectAllChildren(info);
+      status.textContent = '選択範囲をコピーしてください';
+    }
+  };
 
   function open(key) {
     for (const pane of panes) pane.hidden = pane.dataset.pane !== key;
@@ -21,6 +57,7 @@ function compactFrame({drawSaved, explain, move, reload}) {
     settings.setAttribute('aria-labelledby', key + 'Heading');
     if (key === 'saved') drawSaved();
     if (key === 'password') $('#storeError').hidden = true;
+    if (key === 'update') showUpdate();
     if (!settings.open) settings.showModal();
     nav.find(item => item.dataset.settings === key).focus();
   }

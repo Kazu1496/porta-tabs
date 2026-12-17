@@ -8,6 +8,29 @@ from workspace import Probe, launch, serve
 
 
 class HomeTest(unittest.TestCase):
+    def test_ui_id_is_stable_across_launches_and_sensitive_to_assets(self):
+        import json
+        import sidebar
+
+        def version(profile, port):
+            profile.parent.mkdir(exist_ok=True)
+            folder = sidebar.prepare(profile, 'localhost:' + str(port), True, shell=True)
+            config = (folder / 'config.js').read_text()
+            return json.loads(config.removeprefix('const config = ').removesuffix(';'))['uiId']
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            initial = version(root / 'one/profile', 9091)
+            self.assertRegex(initial, '^[a-f0-9]{12}$')
+            self.assertEqual(initial, version(root / 'two/profile', 9092))
+            css = root / 'compact.css'
+            content = sidebar.ASSETS['compact.css'].read_text(encoding='utf-8')
+            css.write_bytes(content.replace('\n', '\r\n').encode())
+            with patch.dict(sidebar.ASSETS, {'compact.css': css}):
+                self.assertEqual(initial, version(root / 'one/profile', 9093))
+                css.write_bytes((content + '/* new */').encode())
+                self.assertNotEqual(initial, version(root / 'one/profile', 9094))
+
     def test_only_packaged_bar_scripts_in_normal_profile(self):
         import sidebar
         with tempfile.TemporaryDirectory() as root:

@@ -1,6 +1,8 @@
 **
 !package.json
 !Porta.cmd
+!Porta-Update-Windows.cmd
+!Porta-Update-Mac.command
 !package-lock.json
 !browser/
 !browser/**
