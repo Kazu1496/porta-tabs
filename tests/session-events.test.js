@@ -1,7 +1,7 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {watch, focus} = require('../browser/sessions.js');
+const {watch, focus, withTab} = require('../browser/sessions.js');
 
 function fixture() {
   const api = {}, fire = {};
@@ -131,4 +131,20 @@ for (const [changes, current, calls] of [
   await focus({get:async id => ({id,windowId:7,sessionId:'porta:work',...changes}),
     update:async id => updates.push(id)},7,'porta:work',2,()=>current);
   assert.deepEqual(updates, calls ? [2] : []);
+});
+
+for (const [changes, current, allowed] of [
+  [{}, true, true], [{id:3}, true, false], [{windowId:8}, true, false],
+  [{sessionId:'porta:personal'}, true, false], [{sessionId:undefined}, true, false],
+  [{sessionId:'porta:other'}, true, false], [{}, false, false],
+]) test('revalidate owner before acting ' + JSON.stringify(changes) + ' current=' + current, async () => {
+  const pending = Promise.withResolvers();
+  let selected = true;
+  const actions = [];
+  const request = withTab({get:id => { assert.equal(id, 2); return pending.promise; }},
+    7, 'porta:work', 2, () => selected, tab => actions.push(tab.id));
+  pending.resolve({id:2, windowId:7, sessionId:'porta:work', ...changes});
+  selected = current;
+  await request;
+  assert.deepEqual(actions, allowed ? [2] : []);
 });

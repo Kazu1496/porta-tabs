@@ -30,7 +30,8 @@ PROOFS = {
     "sidebar": ["PASS 1Password setup", "PASS session grouping", "PASS section controls, tab identity and drag",
                 "PASS section controls, tab identity and restart", "routing homes first", "routing panel first"],
     "bar": ["PASS local favicon cache", *BAR_BATCHES,
-            "PASS centered settings", "PASS section-local +", "PASS horizontal session tabs"],
+            "PASS centered settings", "PASS section-local +", "PASS child request checks only the active tab",
+            "PASS horizontal session tabs"],
     "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state
             for state in ("isolated", "shared", "unknown")],
     "stock": [f"PASS stock {PIN} restart", 'site markers (A,B,default) ["b","b","b"]',

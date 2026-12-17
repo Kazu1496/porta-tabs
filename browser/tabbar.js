@@ -59,9 +59,7 @@
     if (!current || current.tabId !== selected) return;
     const tabs = current.tabs, i = tabs.findIndex(t => t.id === id);
     if (i < 0) return;
-    if (action === 'add') {
-      if (current.known && tabs[i].active) location.replace('#child-' + id + '-' + ++sequence);
-    } else if (action === 'open') {
+    if (action === 'open') {
       await chrome.tabs.update(id, {active:true});
     } else if (action === 'close') {
       const neighbor = tabs[i + 1] || tabs[i - 1];
@@ -163,8 +161,15 @@
     if (!prev.hidden) reveal();
   });
   add.onclick = () => {
-    const tab = visible.find(t => t.active);
-    if (tab) run(tab.id, 'add');
+    const parent = visible.find(t => t.active);
+    const session = membership.get(parent?.id);
+    if (!session?.known || session.tabId !== selected) return;
+    // The active tab can change within the same session during get().
+    return PortaSessions.withTab(chrome.tabs, windowId, selected, parent.id,
+      () => parent.active && selected === session.tabId && membership.get(parent.id) === session,
+      target => {
+        if (target.active) location.replace('#child-' + target.id + '-' + ++sequence);
+      }).catch(() => refresh());
   };
   function renderTab(tab) {
     const item = nodes.get(tab.id);

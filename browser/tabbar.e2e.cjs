@@ -170,8 +170,37 @@ async function run() {
     assert.equal(await bar.getByRole('tab').count(), 1);
     await session('仕事用').click();
     await selected(titles[2]);
+    const tabWindow = host.locator('[name=tabbar]');
+    const stats = () => tabWindow.evaluate(el => el.contentWindow.viewStats);
+    const beforeAdd = await stats();
     await bar.locator('#add').click();
     await host.waitForFunction(id => document.querySelector('[name=tabbar]').contentWindow.location.hash === '#child-' + id + '-1',ids[2]);
+    const afterAdd = await stats();
+    assert.equal(afterAdd.queries, beforeAdd.queries);
+    assert.equal(afterAdd.lookups, beforeAdd.lookups + 1);
+    // Hold a live response across another activation in the same session.
+    // Even an originally active parent must not receive this stale request.
+    await tabWindow.evaluate(el => {
+      const win = el.contentWindow, api = win.chrome.tabs, get = api.get;
+      const held = Promise.withResolvers();
+      api.get = async id => {
+        const tab = await get(id);
+        win.addPending = true;
+        await held.promise;
+        return tab;
+      };
+      const request = win.document.querySelector('#add').onclick();
+      win.finishAdd = async () => { held.resolve(); await request; api.get = get; };
+    });
+    await host.waitForFunction(() => document.querySelector('[name=tabbar]').contentWindow.addPending, null,
+      {timeout:3000});
+    await worker.evaluate(id => chrome.tabs.update(id, {active:true}), ids[0]);
+    await selected(titles[0]);
+    await tabWindow.evaluate(el => el.contentWindow.finishAdd());
+    assert.equal(await tabWindow.evaluate(el => el.contentWindow.location.hash), '#child-' + ids[2] + '-1');
+    await tab(titles[2]).click();
+    await selected(titles[2]);
+    console.log('PASS child request checks only the active tab and rejects stale replies');
     await side.getByRole('button',{name:'仕事用のセクションを移動'}).click();
     await modal('#moveTab');
     await side.locator('#destinations').getByRole('button',{name:'プライベート'}).click();

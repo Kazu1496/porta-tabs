@@ -117,12 +117,17 @@ const PortaSessions = (() => {
   }
   // A tab ID is stable across moves. Check its current owner in Chromium,
   // without serializing every other page's URL, title and favicon on a click.
-  async function focus(api, windowId, session, id, stillSelected) {
+  async function withTab(api, windowId, session, id, stillSelected, action) {
     const target = await api.get(id);
     if (target.windowId !== windowId || target.id !== id ||
         target.sessionId !== session || !stillSelected()) return;
-    if (!target.active) await api.update(id, {active:true});
+    return action(target);
   }
-  return {group, watch, focus};
+  function focus(api, windowId, session, id, stillSelected) {
+    return withTab(api, windowId, session, id, stillSelected, target => {
+      if (!target.active) return api.update(id, {active:true});
+    });
+  }
+  return {group, watch, focus, withTab};
 })();
 if (typeof module !== 'undefined') module.exports = PortaSessions;
