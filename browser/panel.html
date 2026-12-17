@@ -10,6 +10,8 @@
   <script defer src="sections.js"></script>
   <script defer src="section-editor.js"></script>
   <script defer src="sessions.js"></script>
+  <link rel="stylesheet" href="compact.css">
+  <script defer src="compact.js"></script>
   <script defer src="strip.js"></script>
 </head>
 <body>
@@ -38,6 +40,37 @@
   <p id="movingTab"></p>
   <div id="destinations"></div>
   <button id="cancelMove">キャンセル</button>
+</dialog>
+<dialog id="settings" aria-labelledby="passwordHeading">
+  <nav aria-label="設定">
+    <h2>設定</h2>
+    <button data-settings="password" aria-controls="passwordPane"><img src="key.svg" alt="">1Password 設定</button>
+    <button data-settings="update" aria-controls="updatePane"><img src="porta.svg" alt="">アップデート</button>
+    <button data-settings="saved" aria-controls="savedPane" data-i="save">保存したサイト</button>
+  </nav>
+  <div class="panes">
+    <button id="settingsClose" data-i="close" aria-label="閉じる" title="閉じる（Esc）"></button>
+    <section id="passwordPane" data-pane="password">
+      <h2 id="passwordHeading">1Password 設定</h2>
+      <p>すべてのセッションで同じ 1Password 拡張機能を使います。</p>
+      <div class="help">
+        <h3 data-i="shield">自動入力とパスキー</h3>
+        <p>追加済みの方はツールバーの「拡張機能」から 1Password を開き、公式画面でサインインまたはロック解除してください。</p>
+      </div>
+      <p>初めて使う方は公式ストアで「Chrome に追加」を選び、権限を確認してください。</p>
+    </section>
+    <section id="updatePane" data-pane="update" hidden>
+      <h2 id="updateHeading">アップデート</h2>
+      <div class="help">
+        <h3><img src="porta.svg" alt="">Porta 開発版</h3>
+        <p>Chromium 156.0.8078.80</p>
+      </div>
+      <p>この開発版の更新には、新しいソースと差分ビルドが必要です。ビルドを始める前に Porta を終了してください。</p>
+    </section>
+    <section id="savedPane" data-pane="saved" hidden>
+      <h2 id="savedHeading">保存したサイト</h2>
+    </section>
+  </div>
 </dialog>
 </body>
 </html>

@@ -2,6 +2,8 @@
 (() => {
   const windowId = Number(new URLSearchParams(location.search).get('window'));
   if (!Number.isSafeInteger(windowId) || windowId < 1) return;
+  if (new URLSearchParams(location.search).get('layout') === 'b')
+    document.documentElement.classList.add('nativeBar');
   const row = document.querySelector('#row'), add = document.querySelector('#add');
   if (globalThis.navigator?.platform?.startsWith('Mac')) add.title = '新しいタブ（⌘T）';
   const prev = document.querySelector('#prev'), next = document.querySelector('#next');
@@ -181,7 +183,6 @@
       if (membership.has(id)) inactive.set(id, item);
     }
     for (const id of inactive.keys()) if (!membership.has(id)) inactive.delete(id);
-    row.style.width = (visible.length * 230 + 10) + 'px';
     visible.forEach((tab, i) => {
       if (!nodes.has(tab.id)) {
         nodes.set(tab.id, inactive.get(tab.id) || create(tab.id));

@@ -26,7 +26,8 @@ PROOFS = {
     "omnibox": ["PASS stock Chrome: edit, Escape, Ctrl+T, switch with Ctrl+1, navigate in the intended tab"],
     "sidebar": ["PASS 1Password setup", "PASS session grouping", "PASS section controls, tab identity and drag",
                 "PASS section controls, tab identity and restart", "routing homes first", "routing panel first"],
-    "bar": ["PASS local favicon cache", "24 title updates", "24 tab switches", "PASS horizontal session tabs"],
+    "bar": ["PASS local favicon cache", "24 title updates", "24 tab switches",
+            "PASS centered settings", "PASS section-local +", "PASS horizontal session tabs"],
     "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state
             for state in ("isolated", "shared", "unknown")],
     "stock": [f"PASS stock {PIN} restart", 'site markers (A,B,default) ["b","b","b"]',
@@ -49,7 +50,7 @@ OPEN = {"device": ("MANUAL", "実機操作・実アカウントの確認が必�
 
 # Keep the IDs stable. Removing a single row from a multi-case suite must fail CI.
 GROUP_KEYS = (
-    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 6, ("sidebar",) * 4, ("sidebar",),
+    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 9, ("sidebar",) * 4, ("sidebar",),
     ("stock",) * 3 + ("worker", "kit", "kit"),
     ("frame",) * 2 + ("isolated",) * 4 + ("native-worker",),
     ("device",) * 5, ("release",),

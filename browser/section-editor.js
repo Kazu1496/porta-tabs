@@ -39,7 +39,7 @@ function createSectionEditor({layout, reveal, explain}) {
     }
     position.selectedIndex = section ? list.findIndex(s => s.id === section.id) : list.length;
     const hint = $('#sectionHint');
-    hint.textContent = isDefault ? (sessionsOnly ? '一時セッションはここに入ります。' : '新しいタブはここに入ります。') : '';
+    hint.textContent = isDefault ? (sessionsOnly ? '移動先のないセッションはここに入ります。' : '新しいタブはここに入ります。') : '';
     const save = $('#commitSection');
     save.textContent = section ? '保存' : '追加';
     save.classList.remove('danger');
@@ -139,5 +139,5 @@ function createSectionEditor({layout, reveal, explain}) {
   $('#cancelSection').onclick = () => dialog.close();
   $('#addSection').hidden = false;
   $('#addSection').onclick = () => edit(null);
-  return {edit, choose, draggable, dropTarget};
+  return {edit, choose, move, draggable, dropTarget};
 }

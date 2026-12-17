@@ -42,26 +42,42 @@
     });
     await until('saved-tabs', () =>
       [...document.querySelectorAll('.site.opened')].map(row => row.dataset.slot).sort().join(',') === 'a,b');
-    await until('layout', () => innerWidth === 252);
+    await until('layout', () => innerWidth === 206);
     click('[data-slot="b"] .siteName');
     await until('work', async () => (await active())?.url === config.origin + '/b');
     const work = await active();
     await chrome.tabs.update(work.id, {url:config.origin + '/home.css'});
     await until('navigation', async () => (await active())?.url === config.origin + '/home.css');
     click('#collapse');
-    await until('rail', async () => innerWidth === 74 && (await active())?.width >= work.width + 170);
+    await until('rail', async () => innerWidth === 60 && (await active())?.width >= work.width + 140);
     click('[data-slot="a"] .siteName');
     await until('personal', async () => (await active())?.url === config.origin + '/a');
     click('#collapse');
-    await until('wide', async () => innerWidth === 252 && (await active())?.width === work.width);
+    await until('wide', async () => innerWidth === 206 && (await active())?.width === work.width);
     const before = await tabs();
-    click('#plus');
+    if (document.querySelector('#plus') || document.querySelectorAll('.addSession').length !== 3)
+      throw Error('section-actions');
+    click('#preferences');
+    await until('modal', async () => {
+      const box = document.querySelector('#settings').getBoundingClientRect();
+      return innerWidth >= work.width && box.width > 206 &&
+        Math.abs(box.x + box.width / 2 - innerWidth / 2) < 1 &&
+        Math.abs(box.y + box.height / 2 - innerHeight / 2) < 1 &&
+        (await active())?.width === work.width;
+    });
+    click('[data-settings=update]');
+    await until('updates', () => !document.querySelector('#updatePane').hidden);
+    click('#settingsClose');
+    await until('modal-closed', () => innerWidth === 206);
+    click('[data-section=work] .addSession');
     await until('independent', async () => {
       const current = await tabs();
       const added = current.find(t => !before.some(old => old.id === t.id));
       return before.length === 2 && current.length === 3 && added?.active &&
         added.url?.startsWith('data:text/html;charset=utf-8;base64,');
     });
+    await until('section-work', () =>
+      document.querySelector('[data-section=work] .sessionRow[data-slot=other].chosen'));
     phase = 'session-metadata';
     await checkSessions({tabs, active, until, click}, endpoint);
     await report('pass', true);

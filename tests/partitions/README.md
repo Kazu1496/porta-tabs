@@ -8,7 +8,7 @@
 
 ## 常設サイドバーでのセッション継承
 
-常設版では画面上部の横タブ列の ＋ や Ctrl+T、Web ページ内で新しいタブに開く HTTP / HTTPS リンクは元のセッションの保存領域を使います。リンク元のタブが「仕事用」なら新しいタブも「仕事用」です。リンク先の URL が「個人用」で開いているページと一致しても所属は変わりません。「新しいセッション」ボタンは独立した一時セッションを作ります。
+常設版では画面上部の横タブ列の ＋ や Ctrl+T、Web ページ内で新しいタブに開く HTTP / HTTPS リンクは元のセッションの保存領域を使います。リンク元のタブが「仕事用」なら新しいタブも「仕事用」です。リンク先の URL が「個人用」で開いているページと一致しても所属は変わりません。各セクションの「＋」はそのセクションに独立した一時セッションを作ります。
 
 [横タブ列のパッチ](session-bar.patch) は常設サイドバーと同じ拡張の別ビューをアドレスバー上に配置します。表示対象は現在のウィンドウで選択中のタブとセッション ID が同じタブです。標準版での `xvfb-run -a node browser/tabbar.e2e.cjs "$BROWSER"` はテスト用のセッション ID を割り当てて表示と操作を検査します。実際のセッション ID、ネイティブの配置と Cookie は変更版の `frame_test.py` で検査します。
 
@@ -86,6 +86,10 @@ git apply --check "$PORTA/tests/partitions/session-links.patch"
 git apply "$PORTA/tests/partitions/session-links.patch"
 git apply --check "$PORTA/tests/partitions/session-bar.patch"
 git apply "$PORTA/tests/partitions/session-bar.patch"
+git apply --check "$PORTA/tests/partitions/caption.patch"
+git apply "$PORTA/tests/partitions/caption.patch"
+git apply --check "$PORTA/tests/partitions/compact-frame.patch"
+git apply "$PORTA/tests/partitions/compact-frame.patch"
 gn gen out/Porta --args='is_debug=false symbol_level=0'
 autoninja -C out/Porta chrome
 xvfb-run -a env PORTA_LIVE_TABS=1 python3 -B "$PORTA/browser/frame_test.py" "$PWD/out/Porta/chrome"

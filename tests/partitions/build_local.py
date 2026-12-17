@@ -189,12 +189,25 @@ BAR_FILES = {
 }
 
 
+CAPTION_FRAME = "41afd7d010734e2a38829e34885b9d49ac04ee89e5214677853c005bf275f0c8"
+COMPACT_FILES = {
+    **BAR_FILES,
+    FRAME: "5609b698a144d6d3d46ddb5475264ee95d16c1c1c7f717f3260aeccb490490ad",
+    FRAME.parent / "layout/browser_view_layout_delegate_impl.cc":
+        "e432256711b9be96bd44e959de715332625420d8bf1a8a5c312cbd3ec946fb45",
+}
+
+
 def apply_patches(src):
     frame = source_hash(src / FRAME)
     if frame in PREVIEW_SESSION_FRAMES:
         raise RuntimeError("旧試作版の session-tabs.patch が残っています。旧版のパッチを取り消してから再実行してください。")
-    has_bar = frame == BAR_FILES[FRAME]
-    if has_bar and any(source_hash(src / path) != digest for path, digest in BAR_FILES.items()):
+    # A stopped upgrade can also leave the caption patch installed alone.
+    has_compact = frame == COMPACT_FILES[FRAME]
+    has_caption = has_compact or frame == CAPTION_FRAME
+    has_bar = has_caption or frame == BAR_FILES[FRAME]
+    expected = COMPACT_FILES if has_compact else {**BAR_FILES, FRAME: frame}
+    if has_bar and any(source_hash(src / path) != digest for path, digest in expected.items()):
         raise RuntimeError("タブ列の変更ファイルが一致しません。上書きせず停止します。")
     apply_before_links(src, "chromium.patch")
     if source_hash(src / "chrome/browser/ui/browser_tabstrip.cc") != SESSION_STRIP:
@@ -214,7 +227,10 @@ def apply_patches(src):
     else:
         apply_before_links(src, "session-tabs.patch")
     apply_patch(src, HERE / "session-links.patch")
-    apply_patch(src, HERE / "session-bar.patch")
+    if not has_caption:
+        apply_patch(src, HERE / "session-bar.patch")
+        apply_patch(src, HERE / "caption.patch")
+    apply_patch(src, HERE / "compact-frame.patch")
 
 
 def build(work, setup, jobs):

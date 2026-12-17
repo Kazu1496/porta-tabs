@@ -42,7 +42,7 @@ def render(data):
         performance = f'''<p>模擬セッションの横タブ切替24回で、選択表示の更新は中央値 {metrics["medianMs"]} ms、
         95パーセンタイル {metrics["p95Ms"]} ms でした。Windows のページ描画時間は含みません。</p>'''
     scope = ("独自ビルドの AC07 を対象にしました。他環境で実施する試験はこの結果に含めません。" if native else
-             "共通UI 19件、標準Chromeの対照試験6件、旧Electron版の回帰9件が自動試験の対象です。"
+             "共通UI 22件、標準Chromeの対照試験6件、旧Electron版の回帰9件が自動試験の対象です。"
              "独自ブラウザでの分離と実際の1Password認証は別に確認します。")
     if data.get("worker_only"):
         title = "AC07-07　公式拡張の再試験"

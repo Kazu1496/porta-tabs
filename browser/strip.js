@@ -15,6 +15,8 @@
   // Only the updated native frame supplies a separate tab bar. Earlier
   // binaries must retain their vertical tabs until the incremental build.
   const bar = shell && new URLSearchParams(location.search).get('bar') === '1';
+  const dense = bar && new URLSearchParams(location.search).get('layout') === 'b';
+  let frame;
   const lastActive = new Map();
   const sessionLines = new Map();
   const membership = new Map();
@@ -34,7 +36,8 @@
     }
     draw();
     // Same-document signals carry no URL, account details or partition ID.
-    location.replace(compact ? '#rail' : '#wide');
+    if (frame) frame.signal();
+    else location.replace(compact ? '#rail' : '#wide');
   }
   const paths = {
     work:'M3 7h18v13H3zM8 7V4h8v3M3 12q9 4 18 0M12 13v2',
@@ -68,7 +71,7 @@
     return node;
   }
   function explain(title, message) {
-    if (compact) setCompact(false);
+    if (compact && !dense) setCompact(false);
     $('#heading').textContent = title;
     $('#message').textContent = message;
     $('#info').showModal();
@@ -186,7 +189,7 @@
     })) : [row]);
     const matches = items.filter(row =>
       [title, row.session?.label, row.label, row.url, row.page].join(' ').toLowerCase().includes(q));
-    if (!matches.length && (!section || compact || q)) return;
+    if (!matches.length && (!section || (compact && !dense) || q)) return;
     const key = section?.id || title;
     const container = element('div', 'tabGroup');
     const header = element('div', 'groupHeader');
@@ -207,6 +210,16 @@
     toggle.title = title;
     header.append(toggle);
     if (section) header.append(actionButton(title + 'を編集', 'pencil', () => editor.edit(section)));
+    if (section && frame && root.dataset.temporary === 'yes') {
+      const add = actionButton(title + 'に新しいセッションを追加', 'plus', () => {
+        $('#quick').value = '';
+        folded.delete(section.id);
+        frame.create(section.id);
+      });
+      add.classList.add('addSession');
+      add.disabled = frame.busy();
+      header.append(add);
+    }
     if (folded.has(key)) return;
     let previous, parent = container;
     for (const item of matches) {
@@ -268,12 +281,18 @@
     } else {
       drawLegacyTabs();
     }
-    if (bar && $('#saved').open) drawSaved();
+    if (bar && savedVisible()) drawSaved();
     if (!bar) group('保存したサイト', links.map(link => ({
       ...link, page:link.url, link:true, click:() => select(active, link.url),
       remove:() => save(links.filter(other => other.url !== link.url)),
     })));
     if (!$('#tabs').children.length) $('#tabs').append(element('p','noMatch',bar ? 'セッションが見つかりません' : '該当するタブはありません'));
+  }
+  function savedVisible() {
+    return dense ? $('#settings').open && !$('#savedPane').hidden : $('#saved').open;
+  }
+  function closePanel(id) {
+    $(dense ? '#settings' : id).close();
   }
   function drawSaved() {
     const list = $('#savedList');
@@ -282,7 +301,7 @@
       const open = element('button', 'savedLink', link.label);
       open.title = link.url;
       open.disabled = !active;
-      open.onclick = () => { $('#saved').close(); select(active, link.url); };
+      open.onclick = () => { closePanel('#saved'); select(active, link.url); };
       const remove = actionButton(link.label + 'を削除', 'close',
         () => save(links.filter(other => other.url !== link.url)));
       list.append(open, remove);
@@ -323,7 +342,7 @@
     }
   }
   function add() {
-    if (compact) setCompact(false);
+    if (compact && !dense) setCompact(false);
     $('#saveError').textContent = '';
     $('#siteName').value = '';
     const current = panel ? tabs.find(t => t.active) : null;
@@ -352,7 +371,7 @@
       if (chosen) button.setAttribute('aria-current', 'true');
       else button.removeAttribute('aria-current');
     }
-    if ($('#saved').open) drawSaved();
+    if (savedVisible()) drawSaved();
   }
   let revision = 0;
   async function refresh(snapshot) {
@@ -414,6 +433,9 @@
         ids = {};
         const slot = sessions.find(row => row.tabs.includes(selected))?.slot;
         if (slot && state[id + ':' + slot]) ids[slot] = selected.id;
+        if (frame) frame.reconcile(sessions);
+      }
+      if (sessions && !dense) {
         const plus = $('#plus');
         plus.lastChild.textContent = '新しいセッション';
         if (shell) {
@@ -425,7 +447,7 @@
             newTabKey + ' は選択中のセッションでログイン状態を共有します。通常タブでは新しい一時セッションを開きます。');
         }
       }
-      $('#plus').disabled = false;
+      if (!dense) $('#plus').disabled = false;
       setSelection(selected?.id && Object.keys(ids).find(slot => ids[slot] === selected.id));
     }
     if (revision !== ticket) return;
@@ -464,11 +486,11 @@
       $('#showSearch').setAttribute('aria-label', 'セッションを検索');
       $('#newSite').lastChild.textContent = '保存したサイト';
       $('#newSite').onclick = () => {
-        if (compact) setCompact(false);
+        if (compact && !dense) setCompact(false);
         drawSaved();
         $('#saved').showModal();
       };
-      $('#newBookmark').onclick = () => { $('#saved').close(); add(); };
+      $('#newBookmark').onclick = () => { closePanel('#saved'); add(); };
     }
     $('#cancel').onclick = () => $('#bookmark').close();
     $('#saveSite').onsubmit = async event => {
@@ -485,7 +507,7 @@
     };
     if (!native) $('#saveTitle').textContent = 'サイトを追加（このページのみ）';
     $('#preferences').onclick = () => {
-      if (compact) setCompact(false);
+      if (compact && !dense) setCompact(false);
       $('#storeError').hidden = true;
       $('#onePassword').showModal();
     };
@@ -501,7 +523,7 @@
         } else {
           window.open(url, '_blank', 'noopener,noreferrer');
         }
-        $('#onePassword').close();
+        closePanel('#onePassword');
       } catch {
         $('#storeError').hidden = false;
       } finally {
@@ -552,7 +574,11 @@
       $('#passkeyButton').onclick = () => explain('パスキー設定', '1Password 拡張の設定でパスキーの保存・サインインを有効にし、サイトの「パスキーでログイン」から選択します。テスト用の保管庫で確認してください。');
     }
     if (bar) {
-      $('#plus').disabled = true;
+      if (dense) {
+        root.classList.add('dense');
+        $('#plus').remove();
+        frame = compactFrame({drawSaved, explain, move:editor.move, reload:() => reload()});
+      } else $('#plus').disabled = true;
       $('#home').disabled = true;
       reload = PortaSessions.watch(chrome.tabs, windowId, {
         replace:refresh, activate,

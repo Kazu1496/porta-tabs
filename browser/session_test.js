@@ -78,11 +78,13 @@ async function checkSessions({tabs, active, until, click}, endpoint) {
   await visit(child, 10);
   await visit(fresh, 11);
   await chrome.tabs.remove([fresh.id, child.id]);
-  click('#plus');
+  click('[data-section=private] .addSession');
   await until('replacement', async () => {
     const tab = await active();
     return tab?.sessionId?.startsWith('porta:temporary:') && tab.sessionId !== fresh.sessionId;
   });
+  await until('section-private', () =>
+    document.querySelector('[data-section=private] .sessionRow[data-slot=other].chosen'));
   await visit(await active(), 12);
   await visit(work, 13);
   channel.close();

@@ -1,5 +1,6 @@
 // Use real chrome.tabs events in one window. The second window hosts the
-// two extension views, outside that tab list. Only session IDs are simulated.
+// two extension views outside that tab list. Simulate native layout signals,
+// session IDs and acknowledgements. frame_test.py exercises the C++ side.
 'use strict';
 const {chromium} = require('playwright-core');
 const assert = require('node:assert/strict');
@@ -55,22 +56,33 @@ async function run() {
       if (!globalThis.chrome?.tabs) return;
       const query = chrome.tabs.query.bind(chrome.tabs);
       const get = chrome.tabs.get.bind(chrome.tabs);
+      window.fixtureSessions = values;
       const withSession = t => ({...t,sessionId:values[t.id] || 'porta:other'});
       chrome.tabs.query = async filter => (await query(filter)).map(withSession);
       chrome.tabs.get = async id => withSession(await get(id));
     }, sessions);
     const cost = require('./view-cost.cjs');
     await host.addInitScript(cost.instrument);
+    await host.emulateMedia({colorScheme:'dark'});
     await host.setViewportSize({width:1250,height:760});
     await host.goto(origin + '/fixture.html');
     await host.evaluate(id => {
-      document.body.style = 'margin:0;display:grid;grid-template-columns:252px minmax(0,1fr);grid-template-rows:42px 1fr;background:#e6e9f6';
+      document.body.style = 'margin:0;display:grid;grid-template-columns:206px minmax(0,1fr);grid-template-rows:36px 1fr;background:#2c2e32';
       for (const key of ['panel','tabbar']) {
         const frame = document.createElement('iframe');
         frame.name = key;
         frame.style = 'border:0;display:block;width:100%;height:100%;min-width:0';
-        if (key === 'panel') frame.style.cssText += ';height:100vh;grid-row:1/3';
-        frame.src = key + '.html?window=' + id + (key === 'panel' ? '&bar=1' : '');
+        if (key === 'panel') {
+          frame.style.cssText += ';height:100vh;grid-row:1/3;position:relative;z-index:2';
+          frame.onload = () => frame.contentWindow.addEventListener('hashchange', () => {
+            const hash = frame.contentWindow.location.hash;
+            if (hash === '#rail' || hash === '#wide') {
+              document.body.style.gridTemplateColumns = (hash === '#rail' ? '60px' : '206px') + ' minmax(0,1fr)';
+              frame.style.width = '100%';
+            } else if (hash === '#modal') frame.style.width = '100vw';
+          });
+        }
+        frame.src = key + '.html?window=' + id + '&layout=b' + (key === 'panel' ? '&bar=1' : '');
         document.body.append(frame);
       }
     }, windowId);
@@ -105,15 +117,49 @@ async function run() {
     assert.equal(switches.lookups, 24);
     assert.equal(switches.labels, 0);
     assert.equal(metadata.labels, 24);
+    const panel = host.locator('[name=panel]');
+    const panelWidth = width => host.waitForFunction(width =>
+      document.querySelector('[name=panel]').offsetWidth === width, width);
+    const modal = async selector => {
+      await panelWidth(1250);
+      const box = await side.locator(selector).boundingBox();
+      assert.ok(box.width > 206 && Math.abs(box.x + box.width / 2 - 625) < 1);
+      assert.ok(Math.abs(box.y + box.height / 2 - 380) < 1);
+    };
+    assert.equal(await side.locator('#plus').count(), 0);
+    assert.equal(await side.locator('.addSession:visible').count(), 3);
+    assert.equal(await bar.locator('#grip').evaluate(el => el.getBoundingClientRect().right === innerWidth), true);
+    assert.equal(await bar.locator('.active').evaluate(el => getComputedStyle(el).boxShadow.includes('inset')), true);
     if (process.env.PORTA_BAR_PREVIEW) {
       await host.evaluate(() => {
         const main = document.createElement('main');
-        main.style = 'background:#f6f7fc;font:14px system-ui;color:#222748;text-align:center';
-        main.innerHTML = '<div style="height:48px;display:flex;align-items:center;background:white;gap:19px;padding:0 19px;border-bottom:1px solid #dedff0"><span>←　→　↻</span><span style="flex:1;border-radius:20px;text-align:left;color:#78809f;background:#f0f3f9;padding:7px 16px">検索キーワードまたは URL を入力</span><span style="color:#5846cc">仕事用 ▾</span><span>☆　⋮</span></div><img src="porta.svg" width="60" style="margin-top:170px"><h1 style="font-size:26px;margin:18px 0 10px">仕事用のタブ</h1><div style="color:#6d7598">同じセッションのタブでログイン状態を共有します。</div><div style="margin:32px auto;padding:10px 10px 10px 20px;border:1px solid #dedff0;border-radius:16px;width:470px;background:white;box-shadow:0 6px 22px #2f306609;display:flex;align-items:center;justify-content:space-between;color:#7b84a1">検索キーワードまたは URL<span style="color:white;background:#5e50ed;padding:12px 22px;border-radius:10px">開く　↗</span></div>';
+        main.style = 'background:#15171b;font:14px system-ui;color:#e9ebf0;text-align:center';
+        main.innerHTML = '<div style="height:42px;display:flex;align-items:center;background:#2c2e32;gap:19px;padding:0 16px"><span>←　→　↻</span><span style="flex:1;border-radius:9px;text-align:left;color:#b1b9c9;background:#1d1f22;padding:7px 16px">検索キーワードまたは URL を入力</span><span style="color:#abd2ff">仕事用 ▾</span><img src="key.svg" width="18"><span>☆　⋮</span></div><img src="porta.svg" width="54" style="margin-top:170px"><h1 style="font-size:24px;margin:18px 0 10px">仕事用のタブ</h1><div style="color:#b1b9c9">同じセッションのタブでログイン状態を共有します。</div>';
         document.body.append(main);
       });
       await host.screenshot({path:process.env.PORTA_BAR_PREVIEW});
     }
+    await side.locator('#preferences').click();
+    await modal('#settings');
+    await side.locator('#passwordStore').waitFor();
+    if (process.env.PORTA_SETTINGS_PREVIEW) await host.screenshot({path:process.env.PORTA_SETTINGS_PREVIEW});
+    await side.locator('[data-settings=update]').click();
+    await side.locator('#updatePane').getByText(/Chromium 156/).waitFor();
+    await side.locator('[data-settings=saved]').click();
+    await side.getByText('資料').waitFor();
+    await side.locator('#newBookmark').click();
+    await modal('#bookmark');
+    await side.locator('#cancel').click();
+    await panelWidth(206);
+    await side.locator('#addSection').click();
+    await modal('#sectionEditor');
+    await side.locator('#sectionName').fill('制作');
+    await side.locator('#commitSection').click();
+    await panelWidth(206);
+    const custom = side.locator('.tabGroup').filter({hasText:'制作'});
+    await custom.locator('.fold').click();
+    await custom.locator('.addSession').waitFor();
+    console.log('PASS centered settings, section and saved-site dialogs over the entire test window');
     await tab(titles[2]).click();
     await selected(titles[2]);
     await session('個人用').click();
@@ -124,18 +170,25 @@ async function run() {
     await bar.locator('#add').click();
     await host.waitForFunction(id => document.querySelector('[name=tabbar]').contentWindow.location.hash === '#child-' + id + '-1',ids[2]);
     await side.getByRole('button',{name:'仕事用のセクションを移動'}).click();
+    await modal('#moveTab');
     await side.locator('#destinations').getByRole('button',{name:'プライベート'}).click();
     await side.locator('[data-section=private] .sessionRow[data-slot=b]').waitFor();
     await selected(titles[2]);
     await side.locator('#collapse').click();
-    await host.evaluate(() => { document.body.style.gridTemplateColumns = '74px minmax(0,1fr)'; });
+    await panelWidth(60);
+    await side.locator('#updates').click();
+    await modal('#settings');
+    await side.locator('#updatePane').waitFor();
+    await host.keyboard.press('Escape');
+    await panelWidth(60);
     await session('仕事用').waitFor();
     assert.equal(await side.locator('.sessionRow:visible').count(),3);
     await side.locator('#collapse').click();
-    await host.evaluate(() => { document.body.style.gridTemplateColumns = '252px minmax(0,1fr)'; });
+    await panelWidth(206);
     await side.locator('#newSite').click();
     await side.getByText('資料').waitFor();
     await side.getByRole('button',{name:'閉じる',exact:true}).click();
+    await panelWidth(206);
     await host.setViewportSize({width:490,height:760});
     await bar.locator('#next:visible').waitFor();
     await bar.locator('#next').click();
@@ -152,8 +205,36 @@ async function run() {
     await session('一時セッション · abcdef').click();
     await selected(titles[4]);
     assert.equal(await bar.getByRole('tab').count(), 1);
-    await side.locator('#plus').click();
-    await host.waitForFunction(() => document.querySelector('[name=panel]').contentWindow.location.hash.startsWith('#new-'));
+    const create = async (group, serial, suffix) => {
+      const add = group.locator('.addSession');
+      await add.click();
+      await host.waitForFunction(n => document.querySelector('[name=panel]').contentWindow.location.hash === '#new-' + n, serial);
+      assert.ok(await add.isDisabled());
+      // Simultaneous unrelated creation must not claim the requested section.
+      const [id, other] = await worker.evaluate(async windowId => {
+        const open = () => chrome.tabs.create({windowId, active:false, url:'about:blank'});
+        return [(await open()).id, (await open()).id];
+      }, windowId);
+      const sessionId = 'porta:temporary:12345678-1234-4567-89ab-123456' + suffix;
+      await panel.evaluate((el, {id, other, serial, sessionId}) => {
+        const win = el.contentWindow;
+        win.fixtureSessions[id] = sessionId;
+        win.fixtureSessions[other] = 'porta:temporary:12345678-1234-4567-89ab-123456aaa00' + serial;
+        win.location.hash = '#created-' + (serial + 10) + '-' + other;
+      }, {id, other, serial, sessionId});
+      await group.locator('.addSession:disabled').waitFor();
+      await panel.evaluate((el, hash) => { el.contentWindow.location.hash = hash; }, '#created-' + serial + '-' + id);
+      await group.locator('.sessionRow').filter({hasText:suffix}).waitFor();
+      const data = await worker.evaluate(() => chrome.storage.session.get(null));
+      assert.equal(data['section:' + sessionId], await group.getAttribute('data-section'));
+      assert.equal(data['section:porta:temporary:12345678-1234-4567-89ab-123456aaa00' + serial], undefined);
+      assert.ok(await add.isEnabled());
+    };
+    await create(custom, 1, 'aaaa01');
+    await create(side.locator('[data-section=work]'), 2, 'aaaa02');
+    await create(side.locator('[data-section=private]'), 3, 'aaaa03');
+    await create(side.locator('[data-section=other]'), 4, 'aaaa04');
+    console.log('PASS section-local +, empty/folded sections, mismatched replies and concurrent unrelated tabs');
     assert.deepEqual(errors, []);
     console.log('PASS horizontal session tabs, last active, scoped +, session moves, rail, overflow, reorder and close (simulated session IDs)');
   } finally {

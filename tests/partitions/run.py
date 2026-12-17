@@ -78,7 +78,7 @@ def check_patch(root):
         download(origin + path + "?format=TEXT", dest, digest, encoded=True)
     patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch", HERE / "porta-shell.patch",
                HERE / "porta-window-controls.patch", HERE / "session-tabs.patch", HERE / "session-links.patch",
-               HERE / "session-bar.patch"]
+               HERE / "session-bar.patch", HERE / "caption.patch", HERE / "compact-frame.patch"]
     for patch in patches:
         subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
         subprocess.run(["git", "apply", patch], cwd=root, check=True)
@@ -101,17 +101,29 @@ def check_session_upgrade(root):
 
     apply_patches(root)
     expected = snapshot()
+
+    def previous_frame():
+        for name in ("compact-frame.patch", "caption.patch"):
+            subprocess.run(["git", "apply", "--reverse", HERE / name], cwd=root, check=True)
+
+    previous_frame()
+    apply_patches(root)
+    if snapshot() != expected:
+        raise RuntimeError("Compact frame upgrade differs from clean install")
+    previous_frame()
     bar = HERE / "session-bar.patch"
     subprocess.run(["git", "apply", "--reverse", bar], cwd=root, check=True)
     apply_patches(root)
     if snapshot() != expected:
         raise RuntimeError("Upgrade from v6.1 differs from clean install")
+    previous_frame()
     subprocess.run(["git", "apply", "--reverse", bar], cwd=root, check=True)
     links = HERE / "session-links.patch"
     subprocess.run(["git", "apply", "--reverse", links], cwd=root, check=True)
     apply_patches(root)
     if snapshot() != expected:
         raise RuntimeError("Upgrade from v6 differs from clean install")
+    previous_frame()
     for name in ("session-bar.patch", "session-links.patch", "session-tabs.patch"):
         subprocess.run(["git", "apply", "--reverse", HERE / name], cwd=root, check=True)
     apply_patches(root)
@@ -121,6 +133,7 @@ def check_session_upgrade(root):
     if snapshot() != expected:
         raise RuntimeError("Session patch reapplication changed the source")
     # The first release had no window controls or shared sessions.
+    previous_frame()
     for name in ("session-bar.patch", "session-links.patch", "session-tabs.patch", "porta-window-controls.patch", "porta-frame-upgrade.patch"):
         subprocess.run(["git", "apply", "--reverse", HERE / name], cwd=root, check=True)
     if hashlib.sha256((root / FRAME).read_bytes()).hexdigest() != FRAME_V1:

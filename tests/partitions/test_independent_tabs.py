@@ -185,7 +185,8 @@ class IndependentTabsPatchTest(OfflineCase):
             self.assertTrue(downloads[0].kwargs["encoded"])
             commands = [list(c.args[0]) for c in execute.call_args_list]
             for name in ("chromium.patch", "independent-tabs.patch", "porta-shell.patch",
-                         "porta-frame-upgrade.patch", "porta-window-controls.patch", "session-tabs.patch", "session-links.patch", "session-bar.patch"):
+                         "porta-frame-upgrade.patch", "porta-window-controls.patch", "session-tabs.patch", "session-links.patch", "session-bar.patch",
+                         "caption.patch", "compact-frame.patch"):
                 file = probes.HERE / name
                 for options in (("--check",), (), ("--reverse", "--check"), ("--reverse",)):
                     self.assertIn(["git", "apply", *options, file], commands)
@@ -250,7 +251,9 @@ class IndependentTabsPatchTest(OfflineCase):
                                                    call(work / "src", probes.HERE / "porta-window-controls.patch"),
                                                    call(work / "src", probes.HERE / "session-tabs.patch"),
                                                    call(work / "src", probes.HERE / "session-links.patch"),
-                                                   call(work / "src", probes.HERE / "session-bar.patch")])
+                                                   call(work / "src", probes.HERE / "session-bar.patch"),
+                                                   call(work / "src", probes.HERE / "caption.patch"),
+                                                   call(work / "src", probes.HERE / "compact-frame.patch")])
 
     def test_reapply_checks_earlier_patch_unless_overlapping_file_is_exact(self):
         for name, (path, digest) in builder.LINK_OVERLAPS.items():
