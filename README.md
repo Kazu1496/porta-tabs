@@ -6,7 +6,7 @@
 
 [ビルドと検証の手順](native/README.md) を用意しました。Windows での初回準備は **Porta-Setup-Windows.cmd** を開いてください。Windows は **Porta-Native.cmd**、Mac は **Porta-Native.command** で事前チェックを実行できます。初回は各 OS で独自 Chromium をビルドします。ソースには実行ファイルを含みません。
 
-**コンパクト表示への更新**　横タブ版をビルド済みの端末で Porta を閉じ、新しいソースを別フォルダーに展開します。Windows は **Porta-Update-Windows.cmd**、Apple シリコン Mac は **Porta-Update-Mac.command** を開きます。差分ビルド後に自動試験の結果を `out/acceptance-update` に保存し、7件すべて合格すると Porta が開きます。[詳しい手順と停止時の対応](native/README.md#横タブ版からコンパクト表示に更新する)
+**コンパクト表示への更新**　横タブ版をビルド済みの端末で Porta を閉じ、新しいソースを別フォルダーに展開します。Windows は **Porta-Update-Windows.cmd**、Apple シリコン Mac は **Porta-Update-Mac.command** を開きます。初回は差分ビルドし、次回からは本体とビルド条件が一致すれば再利用します。毎回、自動試験の結果を `out/acceptance-update` に保存し、7件すべて合格すると Porta が開きます。[詳しい手順と停止時の対応](native/README.md#横タブ版からコンパクト表示に更新する)
 
 セクション横の「＋」で、そこに独立した一時セッションを追加します。画面上部の「＋」では、選択中のセッションにタブを追加します。一時セッションは再起動で復元されません。1Password 設定、アップデート、保存したサイトはウィンドウ中央の設定画面で切り替えられます。
 

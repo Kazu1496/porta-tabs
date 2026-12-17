@@ -184,7 +184,8 @@ def execute_update(env):
             print(line, end="", flush=True)
             if line.strip() == "Porta AC07 BEGIN":
                 testing = True
-            elif testing and (line.startswith((*NATIVE.values(), "Verified 1Password CRX ")) or STARTUP.match(line) or
+            elif testing and (line.strip() in ("Porta engine reused", "Porta engine rebuilt") or
+                              line.startswith((*NATIVE.values(), "Verified 1Password CRX ")) or STARTUP.match(line) or
                               "frame_test.py" in line or "Unreviewed Web Store download" in line):
                 evidence.append(line)
     return proc.returncode, "".join(evidence), time.monotonic() - started
@@ -222,6 +223,10 @@ def native_results(code, output, duration, *, worker_only=False, update=False):
             if version:
                 stage["note"] += "（1Password " + version[1] + "）"
         command = "native/build.py update" if update else "native/build.py test"
+        if update and key == "frame":
+            modes = re.findall(r"^Porta engine (reused|rebuilt)$", output, re.MULTILINE)
+            if len(modes) == 1:
+                stage["engine"] = modes[0]
         if worker_only:
             command += " --worker-only"
         stage.update(test=command, total_seconds=round(duration, 1))

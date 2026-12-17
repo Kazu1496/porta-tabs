@@ -130,7 +130,8 @@ class AcceptanceTests(unittest.TestCase):
             (1, [begin, 'frame_test.py failed'], 0, 5),
             (1, [begin, frame, core, 'Unreviewed Web Store download'], 6, 1),
             (1, [begin, frame, core, worker], 6, 0),
-            (0, ["Porta startup step-layout 1 ms", begin, frame, "Porta startup step-layout 1234 ms",
+            (0, ["Porta engine rebuilt", "Porta startup step-layout 1 ms", begin,
+                 "Porta engine reused", frame, "Porta startup step-layout 1234 ms",
                  core, verified, worker], 7, 0),
         ):
             with self.subTest(code=code, lines=lines), tempfile.TemporaryDirectory() as tmp, \
@@ -158,6 +159,8 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertNotIn('PRIVATE_BUILD_OUTPUT', report + html)
                 self.assertIn(f'対象 7 件中 {passed} 件合格', html)
                 if passed == 7:
+                    self.assertIn('Chromium 本体を再利用', html)
+                    self.assertIn('"reused"', report)
                     self.assertIn('保存済みセッション 2 行の検出', html)
                     self.assertIn('1,234 ms', html)
                 result = json.loads(report)
@@ -166,6 +169,16 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertEqual(result['counts']['BLOCKED'], 37 + blocked)
                 self.assertEqual(result['suites']['frame']['test'], 'native/build.py update')
                 self.assertFalse((Path(tmp) / 'out/acceptance').exists())
+
+    def test_engine_diagnostics_cannot_prove_a_pass(self):
+        for output, mode in (("Porta engine rebuilt", "rebuilt"), ("Porta engine reused", "reused"),
+                             ("Porta engine reused PRIVATE", None),
+                             ("Porta engine rebuilt\nPorta engine reused", None)):
+            with self.subTest(output=output):
+                frame = dict(run.native_results(1, output, 3, update=True))['frame']
+                self.assertEqual(frame.get('engine'), mode)
+                self.assertEqual(frame['status'], 'BLOCKED')
+                self.assertNotIn("PRIVATE", str(frame))
 
     def test_update_never_counts_worker_only_or_control_runs(self):
         for flags in (['--native', '--worker-only'], ['--stock', 'chrome'], ['--check']):

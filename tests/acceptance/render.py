@@ -68,6 +68,10 @@ def render(data):
     scope = ("独自ビルドの AC07 を対象にしました。他環境で実施する試験はこの結果に含めません。" if native else
              "共通UI 22件、標準Chromeの対照試験6件、旧Electron版の回帰9件が自動試験の対象です。"
              "独自ブラウザでの分離と実際の1Password認証は別に確認します。")
+    if data.get("update"):
+        mode = suites.get("frame", {}).get("engine")
+        scope = {"reused": "前回と同じ Chromium 本体を再利用しました。",
+                 "rebuilt": "Chromium の差分ビルドを実行しました。"}.get(mode, "") + scope
     if data.get("worker_only"):
         title = "AC07-07　公式拡張の再試験"
         scope = "再試験はAC07-07の1件だけです。AC07-01〜06は初回のレポートを参照してください。"
