@@ -1,6 +1,7 @@
 **
 !package.json
 !Porta.cmd
+!Porta-Test-WSL.cmd
 !Porta-Update-Windows.cmd
 !Porta-Update-Mac.command
 !package-lock.json
@@ -12,6 +13,19 @@
 !desktop/**
 !tests/
 !tests/*.test.js
+!tests/acceptance/
+!tests/acceptance/*.py
+!docs/
+!docs/acceptance.md
+!native/
+!native/*.py
+!native/*.patch
+!tools/
+!tools/check_local.py
+!tools/local-cleanup/
+!tools/local-cleanup/*.py
+!tools/local-cleanup/tests/
+!tools/local-cleanup/tests/*.py
 !tests/partitions/
 !tests/partitions/**
 !tests/extension/

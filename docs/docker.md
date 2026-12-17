@@ -14,7 +14,7 @@ Apple シリコンの Mac で独自 Chromium 版をネイティブに動かす�
 docker compose run --rm --build unit
 ```
 
-Mac の Apple シリコンでは ARM64、Windows x64 では x64 で、Porta・パスキー検証用サーバー・ビルドスクリプトのテストを実行します。ホストに Node.js、Python や Ubuntu を追加する必要はありません。コンテナに普段のブラウザプロファイルや保管庫を渡す必要もありません。
+Mac の Apple シリコンでは ARM64、Windows x64 では x64 で、Linux と同じ `tools/check_local.py` を実行します。アプリ、パスキー検証用サーバー、Chromium のビルド、ブラウザ UI、ネイティブ起動・更新、受け入れ判定、依存関係の整理ツールを確認します。実行中はネットワークを切り、途中で失敗した場合は全スイート終了時に失敗した名前をまとめて表示します。ホストに Node.js、Python や Ubuntu を追加する必要はありません。コンテナに普段のブラウザプロファイルや保管庫を渡す必要もありません。
 
 ## Mac で Porta.app を作る
 

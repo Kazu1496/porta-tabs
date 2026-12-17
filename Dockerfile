@@ -18,4 +18,4 @@ FROM scratch AS mac
 COPY --from=package-mac /tmp/Porta-macOS-arm64.tar.gz /
 
 FROM dev AS unit
-CMD ["sh", "-ec", "npm run test:unit && npm test --prefix tests/passkey-lab && python3 -B -m unittest discover -s tests/partitions -b"]
+CMD ["python3", "-B", "tools/check_local.py"]
