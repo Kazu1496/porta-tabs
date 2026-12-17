@@ -97,6 +97,7 @@ def check(binary):
             worker.write(f"\nfetch('http://{host}{prefix}step-worker', "
                          "{mode:'no-cors', credentials:'omit'}).catch(() => {});\n")
         command = [binary, '--no-first-run', '--no-default-browser-check', '--disable-background-mode',
+                   *workspace.omnibox_switches(sys.platform),
                    '--user-data-dir=' + str(profile), '--window-size=1280,820',
                    '--disable-background-networking', '--proxy-server=http://127.0.0.1:1',
                    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',

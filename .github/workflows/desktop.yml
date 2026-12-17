@@ -90,6 +90,7 @@ jobs:
           browser=$(python3 -B -c 'import sys, pathlib, os; sys.path.insert(0, "tests/partitions"); from run import stock; print(stock(pathlib.Path(os.environ["RUNNER_TEMP"])))')
           xvfb-run -a node browser/sidebar.e2e.cjs "$browser"
           xvfb-run -a node browser/tabbar.e2e.cjs "$browser"
+          xvfb-run -a env PORTA_LIVE_TABS=1 python3 -B browser/omnibox_test.py "$browser"
       - name: Apply and reverse all patches on pinned sources
         run: |
           python3 -B tests/partitions/run.py --check-patch

@@ -4,9 +4,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import mmap
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 
 import sidebar
@@ -141,6 +143,46 @@ def capabilities(binary, system):
         return shell, controls, temporary
 
 
+def omnibox_switches(system):
+    if system != "win32":
+        return []
+    # Chromium 156: use the Views dropdown in LocationBarView, and avoid
+    # preparing a search page in a speculative, non-Porta SiteInstance while
+    # typing. Keep autocomplete, normal navigation and all isolation checks.
+    disabled = ("WebUIOmniboxPopup", "WebUIOmniboxFullPopup", "WebUIOmniboxAimPopup",
+                "Prewarm", "SearchPrefetchServicePrefetching", "DsePreload2",
+                "OmniboxDuiPrerendering")
+    return ["--disable-features=" + ",".join(disabled)]
+
+
+def fatal_location(stream):
+    # Only emit a source basename and line. Messages, paths, stacks and
+    # command lines can contain a query, a profile path or other user data.
+    stream.seek(0, os.SEEK_END)
+    stream.seek(max(0, stream.tell() - 256 * 1024))
+    locations = re.findall(
+        rb"(?m)^\[(?:[0-9./:]+:)?FATAL:(?:[a-zA-Z0-9_.-]+[/\\])*"
+        rb"([a-zA-Z0-9_-]{1,100}\.(?:cc|cpp|c|h|mm|rs):[0-9]{1,8})\]", stream.read(256 * 1024))
+    return locations[-1].decode("ascii") if locations else None
+
+
+def run_browser(command, env):
+    if sys.platform != "win32":
+        return subprocess.run(command, check=True, env=env)
+    # This handle closes on exit. Never persist a browser log in the profile,
+    # send it anywhere or print the subprocess command on a crash.
+    with tempfile.TemporaryFile() as diagnostics:
+        result = subprocess.run([command[0], "--enable-logging=stderr", "--log-level=3", *command[1:]],
+                                stderr=diagnostics, env=env)
+        if result.returncode:
+            code = result.returncode & 0xffffffff
+            location = fatal_location(diagnostics)
+            message = f"Porta のブラウザが終了しました（0x{code:08X}）。"
+            if location:
+                message += f" 停止箇所 {location}"
+            raise RuntimeError(message)
+
+
 def launch(binary, profile):
     shell, controls, temporary = capabilities(binary, sys.platform)
     with serve(temporary, shell=shell) as host:
@@ -167,14 +209,18 @@ def launch(binary, profile):
                 else:
                     print("WSLg の Wayland ソケットが見つからないため X11 を使います。", flush=True)
             print(f"Porta WSLg / {backend}", flush=True)
-        subprocess.run([binary, "--load-extension=" + str(folder), "--user-data-dir=" + str(profile), "--no-first-run",
-                        "--no-default-browser-check", "--disable-background-mode",
-                        *(["--ozone-platform=" + backend] if wslg else []),
-                        "--porta-lab-port=" + host.split(":")[1],
-                        *(["--porta-shell-extension=" + sidebar.extension_id(folder)] if shell else []),
-                        *(["--porta-window-controls"] if controls else []),
-                        *(["--porta-independent-tabs"] if temporary else []),
-                        *(f"http://{host}/{slot}" for slot in SLOTS)], check=True, env=env)
+        if sys.platform == "win32":
+            print("Windows 検索互換モードで起動します。", flush=True)
+        command = [binary, "--load-extension=" + str(folder), "--user-data-dir=" + str(profile), "--no-first-run",
+                   "--no-default-browser-check", "--disable-background-mode",
+                   *omnibox_switches(sys.platform),
+                   *(["--ozone-platform=" + backend] if wslg else []),
+                   "--porta-lab-port=" + host.split(":")[1],
+                   *(["--porta-shell-extension=" + sidebar.extension_id(folder)] if shell else []),
+                   *(["--porta-window-controls"] if controls else []),
+                   *(["--porta-independent-tabs"] if temporary else []),
+                   *(f"http://{host}/{slot}" for slot in SLOTS)]
+        run_browser(command, env)
 
 
 if __name__ == "__main__":
