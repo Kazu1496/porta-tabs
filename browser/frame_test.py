@@ -30,6 +30,8 @@ def await_result(proc, result, deadline, profile):
             action = 'Ctrl+T' if sys.platform == 'linux' else 'tab button'
             print(f'PASS Porta native frame, session tab bar, wide/rail content resize, A/B routing, {action} and session HttpOnly cookies', flush=True)
             return
+        if status == 'fail-old-frame':
+            raise RuntimeError('旧レイアウトのブラウザです。コンパクト表示への差分更新を実行してください。')
         if status.startswith('fail-'):
             raise RuntimeError('Native frame check failed at ' + status[5:])
         if status.startswith('step-'):

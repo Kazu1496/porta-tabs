@@ -95,8 +95,11 @@
 
 ### Windows と Apple シリコン Mac の独自版
 
+**更新も行う場合**は [差分更新](../native/README.md#横タブ版からコンパクト表示に更新する) を使います。更新時に次の AC07 も実行されます。レポートは `out/acceptance-update` にあり、同じ試験を繰り返す必要はありません。自動起動は AC07 の全7件が合格した場合だけです。実際の保管庫でのパスキー認証は AC08 で別途確認します。
+
+**更新済みで試験だけを行う場合**は以下の手順を使います。
+
 1. 通常の Porta を閉じます。ビルド済みの端末で新しいソース ZIP を別フォルダーに展開します。Windows の既定の作業先は F ドライブがある場合 `F:\PortaNative` です。以前に別の作業先を指定した場合は同じ `PORTA_NATIVE_HOME` を使います。
-   旧フレームから更新する場合は先に [差分ビルド](../native/README.md#横タブ版からコンパクト表示に更新する) を実行してください。
 2. Windows は **Porta-Acceptance-Windows.cmd** を起動します。Mac は展開先で `python3 -B tests/acceptance/run.py --native` を実行します。メニュー3と同じ AC07 の7件を専用の一時プロファイルで実施します。再ビルドは行いません。必要に応じて専用 Node.js、npm パッケージ、ハッシュを固定した公式拡張を取得するのでネット接続が必要です。
 3. 展開先の `out/acceptance/index.html` で AC07 の結果を確認します。共有用の `results.json` には生のログを含めていません。AC07 以外の自動試験にはこの実行の結果がないため「未実行」と表示します。
 4. AC08 は実機で別に確認します。Windows は **Porta-Search-Windows.cmd** で検索互換モード v3 を起動できます。AC08-03 は **Porta-Native.cmd** のメニュー5（Mac は `python3 -B native/build.py passkey`）の検証用プロファイルを使用してください。公式拡張のワーカー起動だけでは本人認証の合格になりません。

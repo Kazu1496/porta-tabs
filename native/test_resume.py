@@ -29,6 +29,78 @@ class ResumeTest(unittest.TestCase):
                 build.main()
             doctor.assert_not_called()
 
+    def existing(self, system):
+        build.claim(self.work, system)
+        (self.work / '.synced').touch()
+        (self.work / '.gclient').touch()
+        out = self.work / 'src/out/Porta'
+        (out / 'obj').mkdir(parents=True)
+        obj = out / 'obj' / ('keep.obj' if system == 'win32' else 'keep.o')
+        obj.write_bytes(b'keep')
+        (out / 'obj' / 'empty').mkdir()
+        (out / 'args.gn').write_text(build.gn_args(system), encoding='ascii')
+        (out / 'build.ninja').touch()
+        binary = build.launcher.browser(out, system)
+        binary.parent.mkdir(exist_ok=True, parents=True)
+        binary.touch()
+        return binary
+
+    def test_update_refuses_missing_incomplete_or_changed_build_before_setup(self):
+        with patch.object(sys, 'argv', ['build.py', 'update']), \
+                patch.object(build, 'doctor') as doctor, patch.object(build.node_tools, 'use') as node, \
+                patch.object(build.common, 'check_revision', side_effect=RuntimeError('different revision')), \
+                patch.object(build.sources, 'patch_checkout') as apply:
+            with self.assertRaisesRegex(RuntimeError, 'PORTA_NATIVE_HOME'):
+                build.main()
+            self.assertFalse(self.work.exists())
+            binary = self.existing('win32')
+            out = binary.parent
+            for target in (self.work / '.synced', self.work / '.gclient', out / 'args.gn',
+                           out / 'build.ninja', binary, out / 'obj', out / 'obj/keep.obj'):
+                with self.subTest(missing=target.name):
+                    other = self.work / 'held'
+                    target.rename(other)
+                    with self.assertRaisesRegex(RuntimeError, '差分更新'):
+                        build.main()
+                    other.rename(target)
+            with self.assertRaisesRegex(RuntimeError, 'different revision'):
+                build.main()
+            (out / 'args.gn').write_text('changed')
+            with self.assertRaisesRegex(RuntimeError, '設定が異なります'):
+                build.main()
+            doctor.assert_not_called()
+            node.assert_not_called()
+            apply.assert_not_called()
+
+    def test_update_relinks_without_sync_and_tests_exactly_once(self):
+        for system, jobs in (('win32', 2), ('darwin', None)):
+            with self.subTest(system=system), tempfile.TemporaryDirectory() as temp, \
+                    patch.object(sys, 'argv', ['build.py', 'update']), \
+                    patch.object(build.launcher, 'host', return_value=system), \
+                    patch.object(build, 'location', return_value=Path(temp)), \
+                    patch.object(build.common, 'check_revision') as revision, \
+                    patch.object(build.common, 'checkout') as checkout, \
+                    patch.object(build.common, 'run') as commands, \
+                    patch.object(build, 'doctor', return_value={}), patch.object(build.node_tools, 'use'), \
+                    patch.object(build.sources, 'patch_checkout') as apply, patch.object(build, 'run_ninja') as ninja, \
+                    patch.object(build, 'verify_browser') as verify, patch.object(build, 'check') as check:
+                self.work = Path(temp)
+                binary = self.existing(system)
+                build.main()
+                self.assertEqual([call.args[1] for call in revision.call_args_list],
+                                 [build.common.DEPOT, build.common.REVISION])
+                checkout.assert_not_called()
+                commands.assert_called_once()
+                self.assertEqual(commands.call_args.args[2:], ('gen', 'out/Porta'))
+                apply.assert_called_once_with(self.work / 'src', system)
+                ninja.assert_called_once()
+                self.assertEqual(ninja.call_args.args[-2:], (system, jobs))
+                verify.assert_called_once_with(binary, system)
+                check.assert_called_once()
+                self.assertEqual(check.call_args.args, (self.work, binary, system))
+                obj = self.work / 'src/out/Porta/obj' / ('keep.obj' if system == 'win32' else 'keep.o')
+                self.assertEqual(obj.read_bytes(), b'keep')
+
     def test_reuse_cached_node_and_objects_then_test_after_retry(self):
         build.claim(self.work, 'win32')
         (self.work / '.synced').touch()

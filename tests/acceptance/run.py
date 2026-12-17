@@ -158,7 +158,26 @@ def linux_suites(binary, crx, directory):
         yield key, outcome
 
 
-def native_results(code, output, duration, *, worker_only=False):
+def execute_update(env):
+    # A relink can take much longer than the test timeout. Keep Ninja progress
+    # visible, and only accept evidence from the test phase of this invocation.
+    started = time.monotonic()
+    testing = False
+    evidence = []
+    command = [sys.executable, "-B", "native/build.py", "update"]
+    with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace") as proc:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            if line.strip() == "Porta AC07 BEGIN":
+                testing = True
+            elif testing and (line.startswith((*NATIVE.values(), "Verified 1Password CRX ")) or
+                              "frame_test.py" in line or "Unreviewed Web Store download" in line):
+                evidence.append(line)
+    return proc.returncode, "".join(evidence), time.monotonic() - started
+
+
+def native_results(code, output, duration, *, worker_only=False, update=False):
     # The native runner is sequential. Keep completed stages if, for example,
     # the Web Store changes its signed package after core verification.
     stopped = False
@@ -185,7 +204,9 @@ def native_results(code, output, duration, *, worker_only=False):
             version = re.search(r"^Verified 1Password CRX ([0-9.]+)\s*$", output, re.MULTILINE)
             if version:
                 stage["note"] += "（1Password " + version[1] + "）"
-        command = "native/build.py test" + (" --worker-only" if worker_only else "")
+        command = "native/build.py update" if update else "native/build.py test"
+        if worker_only:
+            command += " --worker-only"
         stage.update(test=command, total_seconds=round(duration, 1))
         yield key, stage
 
@@ -197,13 +218,21 @@ def main():
     mode.add_argument("--native", action="store_true", help="Test the installed Windows or Mac build")
     mode.add_argument("--check", action="store_true", help="Validate case and suite IDs only")
     parser.add_argument("--crx", type=Path, help="Optional cached 1Password CRX for the Linux control")
-    parser.add_argument("--worker-only", action="store_true", help="Only AC07-07 on the native build")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--worker-only", action="store_true", help="Only AC07-07 on the native build")
+    action.add_argument("--update", action="store_true", help="Incrementally rebuild an existing native workspace and test once")
+    parser.add_argument("--open-on-success", action="store_true", help="Open Porta after a verified update")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     if args.worker_only and not args.native:
         parser.error("--worker-only requires --native")
+    if args.update and not args.native:
+        parser.error("--update requires --native")
+    if args.open_on_success and not args.update:
+        parser.error("--open-on-success requires --update")
     if not args.out:
-        args.out = ROOT / ("out/acceptance-worker" if args.worker_only else "out/acceptance")
+        suffix = "-worker" if args.worker_only else "-update" if args.update else ""
+        args.out = ROOT / "out" / ("acceptance" + suffix)
     cases = scenarios(CRITERIA.read_text(encoding="utf8"))
     if args.check:
         print(f"PASS {len(cases)} case definitions; all suite keys accounted for")
@@ -214,14 +243,18 @@ def main():
     if args.native:
         if sys.platform not in ("win32", "darwin"):
             parser.error("--native requires the Windows or Apple silicon build")
-        print("既存ビルドで専用の一時プロファイルを検証します。再ビルドは行いません。", flush=True)
-        command = [sys.executable, "-B", "native/build.py", "test"]
-        if args.worker_only:
-            command.append("--worker-only")
-        code, output, duration = execute(command, 1200, env)
-        if code:
-            print(output[-1800:], file=sys.stderr)
-        suites.update(native_results(code, output, duration, worker_only=args.worker_only))
+        if args.update:
+            print("既存のビルドを差分更新し、一時プロファイルで7件を検証します。", flush=True)
+            code, output, duration = execute_update(env)
+        else:
+            print("既存ビルドで専用の一時プロファイルを検証します。再ビルドは行いません。", flush=True)
+            command = [sys.executable, "-B", "native/build.py", "test"]
+            if args.worker_only:
+                command.append("--worker-only")
+            code, output, duration = execute(command, 1200, env)
+            if code:
+                print(output[-1800:], file=sys.stderr)
+        suites.update(native_results(code, output, duration, worker_only=args.worker_only, update=args.update))
         target = "native"
     else:
         if sys.platform != "linux":
@@ -238,12 +271,15 @@ def main():
     for key in (PROOFS if args.native else NATIVE):
         suites[key] = result("BLOCKED", "別環境の試験です" if args.native else "Windows・Mac の独自ビルドが必要")
     data = dict(started=started, host=f"{platform.system()} {platform.machine()}", version=PIN,
-                target=target, worker_only=args.worker_only, suites=suites, cases=cases)
+                target=target, worker_only=args.worker_only, update=args.update, suites=suites, cases=cases)
     write_report(args.out, data)
     for key in applicable:
         if args.native:
             print(suites[key]["status"], key, suites[key]["note"])
     print(args.out / "index.html", flush=True)
+    if args.open_on_success and not failed:
+        print("AC07 の7件が合格しました。Porta を起動します。", flush=True)
+        return subprocess.run([sys.executable, "-B", "native/build.py", "run"], cwd=ROOT, env=env).returncode
     return int(failed)
 
 

@@ -199,6 +199,24 @@ def run_ninja(src, exe, system, jobs):
             print(f"Windows のメモリ不足を検出しました。並列数を {jobs} に下げて再開します。", flush=True)
 
 
+def prepare_update(work, system):
+    # Never initialize a checkout or run gclient sync on the update path.
+    out = work / "src/out/Porta"
+    for path in (work / ".synced", work / ".gclient", out / "args.gn", out / "build.ninja",
+                 launcher.browser(out, system)):
+        if not path.is_file():
+            raise RuntimeError(f"差分更新に必要なファイルがありません。以前の作業先を確認してください。{path}")
+    # An interrupted cleanup can leave just the directory hierarchy.
+    objects = (out / "obj").rglob("*.obj" if system == "win32" else "*.o")
+    if not any(obj.is_file() and obj.stat().st_size for obj in objects):
+        raise RuntimeError("ビルド済みの obj が見つからないため、差分更新を中止しました。")
+    if (out / "args.gn").read_text(encoding="ascii") != gn_args(system):
+        raise RuntimeError(f"既存のビルド設定が異なります。{out / 'args.gn'}")
+    for name, revision in (("depot_tools", common.DEPOT), ("src", common.REVISION)):
+        common.check_revision(work / name, revision)
+    return doctor(work, system)
+
+
 def compile_browser(work, system, jobs, paths=None):
     depot, src = work / "depot_tools", work / "src"
     win = system == "win32"
@@ -225,7 +243,6 @@ def compile_browser(work, system, jobs, paths=None):
             common.check_revision(src, common.REVISION)
             common.run(work, tool("gclient"), "runhooks")
             synced.touch()
-        sources.patch_checkout(src, system)
         out = src / "out/Porta"
         out.mkdir(parents=True, exist_ok=True)
         args = out / "args.gn"
@@ -233,9 +250,16 @@ def compile_browser(work, system, jobs, paths=None):
             args.write_text(gn_args(system), encoding="ascii")
         elif args.read_text(encoding="ascii") != gn_args(system):
             raise RuntimeError(f"既存のビルド設定が異なります。{args}")
-        common.run(src, tool("gn"), "gen", "out/Porta")
-        run_ninja(src, tool("autoninja"), system, jobs)
-        verify_browser(launcher.browser(out, system), system)
+        rebuild(work, system, jobs)
+
+
+def rebuild(work, system, jobs):
+    src = work / "src"
+    suffix = ".bat" if system == "win32" else ""
+    sources.patch_checkout(src, system)
+    common.run(src, work / "depot_tools" / ("gn" + suffix), "gen", "out/Porta")
+    run_ninja(src, work / "depot_tools" / ("autoninja" + suffix), system, jobs)
+    verify_browser(launcher.browser(src / "out/Porta", system), system)
 
 
 def verify_browser(binary, system):
@@ -254,7 +278,7 @@ def check(work, binary, system, *, npm, worker_only=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["doctor", "build", "test", "run", "passkey", "package", "check-patches"])
+    parser.add_argument("action", choices=["doctor", "build", "update", "test", "run", "passkey", "package", "check-patches"])
     parser.add_argument("--home", type=Path, default=os.environ.get("PORTA_NATIVE_HOME"))
     parser.add_argument("--jobs", type=int, help="Maximum parallel build jobs")
     parser.add_argument("--resume", action="store_true", help="Require an existing build directory")
@@ -280,13 +304,21 @@ def main():
             return
         claim(work, system)
     elif not owned(work, system):
+        if args.action == "update":
+            raise RuntimeError(f"既存のビルドが見つかりません。PORTA_NATIVE_HOME を確認してください。{work}")
         raise RuntimeError(f"ビルドがありません。先に build を実行してください。{work}")
     with launcher.exclusive(work / ".build.lock"):
         if args.action == "run":
             return launcher.start(binary)
+        if args.action == "update":
+            paths = prepare_update(work, system)
         with node_tools.use(work, system) as npm:
             if args.action == "build":
                 compile_browser(work, system, args.jobs, paths)
+            elif args.action == "update":
+                with build_environment(work, system, paths):
+                    rebuild(work, system, args.jobs or (2 if system == "win32" else None))
+                print("Porta AC07 BEGIN", flush=True)
             elif args.action == "passkey":
                 verify_browser(binary, system)
                 lab = common.copy_lab(work, npm)

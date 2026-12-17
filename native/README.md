@@ -9,8 +9,12 @@ Windows x64 と Apple シリコン Mac を対象に、各 OS 上で独自 Chromi
 ## 横タブ版からコンパクト表示に更新する
 
 1. Porta を閉じ、新しいソースを別フォルダーに展開します。既存の Chromium 作業先と利用中のプロファイルはそのまま使います。独自の作業先を指定している場合は前と同じ `PORTA_NATIVE_HOME` を使ってください。
-2. Windows は **Porta-Resume-Windows.cmd**、Apple シリコン Mac は **Porta-Native.command** の **2** を実行します。Windows ではビルド済みの作業先を確認し、最大 2 並列で再開します。今回の変更には Chromium のフレームと配置処理が含まれ、旧バイナリを起動するだけでは反映されません。未変更のオブジェクトは再利用します。
-3. ビルド後、自動で専用プロファイルの試験に進みます。合格後は同じ展開先の **Porta-Native.cmd** または **Porta-Native.command** の **4** で起動します。
+2. Windows は **Porta-Update-Windows.cmd**、Apple シリコン Mac は **Porta-Update-Mac.command** を開きます。前回の作業先、ビルド設定、ソースのリビジョンを確認し、既存の出力先で差分ビルドします。Windows は最大 2 並列です。作業先が見つからない場合は新規ビルドを始めずに停止します。
+3. 一時プロファイルで AC07 の7件を実行します。試験中はブラウザが複数回開閉します。結果を展開先の `out/acceptance-update/index.html` と `results.json` に保存し、全7件が合格すると、通常のプロファイルで Porta が起動します。次回からは **Porta-Native.cmd** または **Porta-Native.command** の **4** で起動できます。
+
+更新用ファイルはこのソースに含まれる変更を適用します。GitHub から最新版を自動取得する機能はありません。コンパイルする量は既存の出力とツールの状態で変わります。テスト用の依存関係や公式拡張の取得にはネット接続が必要です。更新して試験後に終了する場合は、展開先で Windows は `py -3 -X utf8 -B tests/acceptance/run.py --native --update`、Mac は `python3 -B tests/acceptance/run.py --native --update` を実行します。
+
+途中で止まった場合は、端末のエラーとレポートを確認してください。コンパイルが中断して実行ファイルがない場合、Windows は **Porta-Resume-Windows.cmd**、Mac は **Porta-Native.command** の **2** で再開できます。公式拡張の取得だけで停止した場合は [AC07-07 の再試験](../docs/acceptance.md#公式拡張の取得で停止した場合) ができます。テスト結果の共有には生のビルドログを含まない `results.json` を使ってください。
 
 セクションの「＋」でそのセクションに一時セッションを追加します。タブバーの「＋」は現在のセッションと Cookie を共有するタブを開きます。セクションを変更しても Cookie の共有範囲は変わりません。一時セッションは再起動時に復元されません。
 

@@ -9,6 +9,12 @@ import frame_test
 
 
 class FrameTest(unittest.TestCase):
+    def test_old_binary_explains_how_to_upgrade_without_waiting_for_timeout(self):
+        events = queue.Queue()
+        events.put('fail-old-frame')
+        with self.assertRaisesRegex(RuntimeError, '差分更新'):
+            frame_test.await_result(Mock(**{'poll.return_value': None}), events, time.monotonic() + 1, Path('profile'))
+
     def test_reports_terminal_state_and_stops_on_exit(self):
         for status in ('pass', 'fail-isolation', 'fail-binding-0', 'fail-layout-900', 'exit'):
             with self.subTest(status=status):
