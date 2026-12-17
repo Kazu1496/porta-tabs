@@ -243,11 +243,13 @@ def verify_browser(binary, system):
     launcher.workspace.capabilities(binary, system)
 
 
-def check(work, binary, system, *, npm):
+def check(work, binary, system, *, npm, worker_only=False):
     verify_browser(binary, system)
     lab = common.copy_lab(work, npm)
-    common.run(ROOT, sys.executable, "-B", ROOT / "browser/frame_test.py", binary)
-    common.run(lab, sys.executable, "-B", "tests/partitions/run.py", "--isolated", binary)
+    if not worker_only:
+        common.run(ROOT, sys.executable, "-B", ROOT / "browser/frame_test.py", binary)
+    common.run(lab, sys.executable, "-B", "tests/partitions/run.py", "--isolated", binary,
+               *(["--worker-only"] if worker_only else []))
 
 
 def main():
@@ -256,7 +258,10 @@ def main():
     parser.add_argument("--home", type=Path, default=os.environ.get("PORTA_NATIVE_HOME"))
     parser.add_argument("--jobs", type=int, help="Maximum parallel build jobs")
     parser.add_argument("--resume", action="store_true", help="Require an existing build directory")
+    parser.add_argument("--worker-only", action="store_true", help="Retry AC07-07 only")
     args = parser.parse_args()
+    if args.worker_only and args.action != "test":
+        parser.error("--worker-only requires test")
     if args.action == "check-patches":
         return sources.verify()
     if args.jobs is not None and args.jobs < 1:
@@ -289,7 +294,7 @@ def main():
             elif args.action == "package":
                 import bundle
                 return bundle.package(work, system, LABEL[system], partial(check, npm=npm))
-            check(work, binary, system, npm=npm)
+            check(work, binary, system, npm=npm, worker_only=args.worker_only)
 
 
 if __name__ == "__main__":

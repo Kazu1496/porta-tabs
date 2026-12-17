@@ -15,6 +15,7 @@ const [mode, binary, official] = process.argv.slice(2);
 assert.ok(['stock', 'isolated'].includes(mode) && binary && official);
 const isolated = mode === 'isolated';
 const core = official === '--core-only';
+const expectedVersion = core ? null : require(resolve(official, 'manifest.json')).version;
 const liveTabs = process.env.PORTA_LIVE_TABS === '1';
 const python = process.env.PYTHON || 'python3';
 const tabKey = join(__dirname, 'tab_key.py');
@@ -343,6 +344,7 @@ async function run(root, control, restart) {
     for (const t of info) {
       assert.deepEqual(t.ids, ids);
       assert.equal(t.windowId, info[0].windowId);
+      assert.equal(t.officialVersion, expectedVersion);
       if (core) assert.equal(t.official, null);
       else assert.ok(t.official && t.official === info[0].official);
       assert.equal(t.previous, t === info[0] && !restart ? null : 'shared');

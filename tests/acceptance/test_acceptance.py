@@ -4,6 +4,7 @@ from io import StringIO
 import json
 from pathlib import Path
 import tempfile
+import runpy
 import unittest
 
 import run
@@ -64,6 +65,30 @@ class AcceptanceTests(unittest.TestCase):
             with self.subTest(markers=markers, code=code):
                 actual = dict(run.native_results(code, "\n".join(markers), 2))
                 self.assertEqual([v["status"] for v in actual.values()], expected)
+
+    def test_worker_retry_never_counts_the_other_six_as_passed(self):
+        marker = run.NATIVE["native-worker"]
+        for code, output, status in (
+            (1, "Unreviewed Web Store download. Stopping before extraction.", "BLOCKED"),
+            (0, "Verified 1Password CRX 8.12.50.20", "FAIL"),
+            (1, marker, "FAIL"),
+            (0, "Verified 1Password CRX 8.12.50.20\n" + marker, "PASS"),
+        ):
+            with self.subTest(output=output):
+                results = dict(run.native_results(code, output, 12, worker_only=True))
+                self.assertEqual([v["status"] for v in results.values()], ["BLOCKED", "BLOCKED", status])
+                if status == "PASS":
+                    self.assertIn("8.12.50.20", results["native-worker"]["note"])
+
+    def test_reject_unknown_crx_before_extraction(self):
+        verifier = runpy.run_path(str(run.ROOT / "tests/extension/run.py"))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            crx = root / "extension.crx"
+            crx.write_bytes(b"unverified")
+            with self.assertRaisesRegex(RuntimeError, "Unreviewed Web Store download"):
+                verifier["unpack_verified"](crx, root)
+            self.assertFalse((root / "unpacked").exists())
 
     def test_report_excludes_browser_output_and_escapes_labels(self):
         marker = "SYNTHETIC_RAW_BROWSER_OUTPUT"

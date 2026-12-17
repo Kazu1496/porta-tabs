@@ -63,5 +63,20 @@ class ResumeTest(unittest.TestCase):
         self.assertEqual(sum('gen' in c.args for c in commands.call_args_list), 1)
         self.assertFalse(any('sync' in c.args for c in commands.call_args_list))
         self.assertEqual(attempts, [('-C', 'out/Porta', '-j', count, 'mini_installer') for count in ('2', '1')])
-        check.assert_called_once_with(self.work, out / 'chrome.exe', 'win32', npm=npm)
+        check.assert_called_once_with(self.work, out / 'chrome.exe', 'win32', npm=npm, worker_only=False)
         self.assertEqual(obj.read_bytes(), b'keep')
+
+
+    def test_worker_retry_validates_existing_build_and_skips_rebuild_and_frame(self):
+        build.claim(self.work, 'win32')
+        binary = self.work / 'src/out/Porta/chrome.exe'
+        lab = self.work / 'lab'
+        with patch.object(sys, 'argv', ['build.py', 'test', '--worker-only']), \
+                patch.object(build.node_tools, 'use'), patch.object(build, 'compile_browser') as compile_browser, \
+                patch.object(build, 'verify_browser') as validate, \
+                patch.object(build.common, 'copy_lab', return_value=lab), patch.object(build.common, 'run') as command:
+            build.main()
+        validate.assert_called_once_with(binary, 'win32')
+        compile_browser.assert_not_called()
+        command.assert_called_once_with(lab, sys.executable, '-B', 'tests/partitions/run.py', '--isolated',
+                                        binary, '--worker-only')

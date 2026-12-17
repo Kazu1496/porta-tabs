@@ -97,6 +97,10 @@
 3. 展開先の `out/acceptance/index.html` で AC07 の結果を確認します。共有用の `results.json` には生のログを含めていません。AC07 以外の自動試験にはこの実行の結果がないため「未実行」と表示します。
 4. AC08 は実機で別に確認します。Windows は **Porta-Search-Windows.cmd** で検索互換モード v2 を起動できます。AC08-03 は **Porta-Native.cmd** のメニュー5（Mac は `python3 -B native/build.py passkey`）の検証用プロファイルを使用してください。公式拡張のワーカー起動だけでは本人認証の合格になりません。
 
+### 公式拡張の取得で停止した場合
+
+`PASS frame` と `PASS isolated` が出ている場合、Windows は **Porta-Retry-1Password-Windows.cmd**、Mac は `python3 -B tests/acceptance/run.py --native --worker-only` で AC07-07 だけを再実行できます。初回と同じ独自ブラウザを使ってください。再試験は `out/acceptance-worker` に保存し、前回分は上書きしません。検証済みの公式 CRX を一時プロファイルで読み込み、拡張有効時の分離・リンク・仮想署名・再起動を再確認します。保管庫の認証は含みません。未確認の配布ファイルは展開前に停止します。
+
 ### Linux の共通 UI・対照試験・旧版
 
 Node.js 24、Python 3.12 以降、Xvfb、xauth、Chrome for Testing 156.0.8078.80、Electron の動作環境が必要です。通常ユーザーで以下を実行します。

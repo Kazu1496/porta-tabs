@@ -1,7 +1,6 @@
 """Run Porta acceptance suites and join their evidence to docs/acceptance.md."""
 import argparse
 import datetime
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -138,10 +137,7 @@ def linux_suites(binary, crx, directory):
                 verifier = runpy.run_path(str(ROOT / "tests/extension/run.py"))
                 extension.mkdir()
                 if crx:
-                    if hashlib.sha256(crx.read_bytes()).hexdigest() != verifier["DIGEST"]:
-                        raise RuntimeError("1Password CRX digest mismatch")
-                    with zipfile.ZipFile(crx) as archive:
-                        archive.extractall(extension / "unpacked")
+                    verifier["unpack_verified"](crx, extension)
                 else:
                     verifier["unpack"](extension)
             # A separate X server, home directory and disposable profiles for each suite.
@@ -161,25 +157,35 @@ def linux_suites(binary, crx, directory):
         yield key, outcome
 
 
-def native_results(code, output, duration):
+def native_results(code, output, duration, *, worker_only=False):
     # The native runner is sequential. Keep completed stages if, for example,
     # the Web Store changes its signed package after core verification.
     stopped = False
     position = 0
     for key, marker in NATIVE.items():
         found = output.find(marker, position)
+        if worker_only and key != "native-worker":
+            yield key, result("BLOCKED", "再試験の対象外。初回の結果を参照してください")
+            continue
         if stopped:
             stage = result("BLOCKED", "前段で停止")
         elif key == "frame" and found < 0 and code and "frame_test.py" not in output:
             stopped = True
             stage = result("BLOCKED", "試験開始を確認できません。端末でビルドと依存関係を確認してください")
+        elif key == "native-worker" and "Unreviewed Web Store download" in output:
+            stage = result("BLOCKED", "公式拡張のハッシュが未確認のため展開前に停止")
         elif found < 0 or (key == "native-worker" and code):
             stopped = True
             stage = result("FAIL", f"完了未確認・終了コード {code}")
         else:
             position = found + len(marker)
             stage = result("PASS", "完了条件を確認", checks=[marker])
-        stage.update(test="native/build.py test", total_seconds=round(duration, 1))
+        if key == "native-worker":
+            version = re.search(r"^Verified 1Password CRX ([0-9.]+)\s*$", output, re.MULTILINE)
+            if version:
+                stage["note"] += "（1Password " + version[1] + "）"
+        command = "native/build.py test" + (" --worker-only" if worker_only else "")
+        stage.update(test=command, total_seconds=round(duration, 1))
         yield key, stage
 
 
@@ -190,8 +196,13 @@ def main():
     mode.add_argument("--native", action="store_true", help="Test the installed Windows or Mac build")
     mode.add_argument("--check", action="store_true", help="Validate case and suite IDs only")
     parser.add_argument("--crx", type=Path, help="Optional cached 1Password CRX for the Linux control")
-    parser.add_argument("--out", type=Path, default=ROOT / "out/acceptance")
+    parser.add_argument("--worker-only", action="store_true", help="Only AC07-07 on the native build")
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.worker_only and not args.native:
+        parser.error("--worker-only requires --native")
+    if not args.out:
+        args.out = ROOT / ("out/acceptance-worker" if args.worker_only else "out/acceptance")
     cases = scenarios(CRITERIA.read_text(encoding="utf8"))
     if args.check:
         print(f"PASS {len(cases)} case definitions; all suite keys accounted for")
@@ -203,10 +214,13 @@ def main():
         if sys.platform not in ("win32", "darwin"):
             parser.error("--native requires the Windows or Apple silicon build")
         print("既存ビルドで専用の一時プロファイルを検証します。再ビルドは行いません。", flush=True)
-        code, output, duration = execute([sys.executable, "-B", "native/build.py", "test"], 1200, env)
+        command = [sys.executable, "-B", "native/build.py", "test"]
+        if args.worker_only:
+            command.append("--worker-only")
+        code, output, duration = execute(command, 1200, env)
         if code:
             print(output[-1800:], file=sys.stderr)
-        suites.update(native_results(code, output, duration))
+        suites.update(native_results(code, output, duration, worker_only=args.worker_only))
         target = "native"
     else:
         if sys.platform != "linux":
@@ -217,11 +231,13 @@ def main():
                 print(outcome["status"], key, outcome["seconds"], flush=True)
         target = "stock"
     applicable = NATIVE if args.native else PROOFS
+    if args.worker_only:
+        applicable = ["native-worker"]
     failed = any(suites[k]["status"] != "PASS" for k in applicable)
     for key in (PROOFS if args.native else NATIVE):
         suites[key] = result("BLOCKED", "別環境の試験です" if args.native else "Windows・Mac の独自ビルドが必要")
     data = dict(started=started, host=f"{platform.system()} {platform.machine()}", version=PIN,
-                target=target, suites=suites, cases=cases)
+                target=target, worker_only=args.worker_only, suites=suites, cases=cases)
     write_report(args.out, data)
     for key in applicable:
         if args.native:

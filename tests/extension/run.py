@@ -1,6 +1,7 @@
 """Measure extension startup on a disposable runner without a logged-in account."""
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -13,8 +14,11 @@ URL = (
     "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=156.0.8078.129"
     "&acceptformat=crx3&x=id%3Daeblfdkhhhdcdjpifhhbdiojplfjncoa%26installsource%3Dondemand%26uc"
 )
-# Pinned to the CRX3 whose signature and developer ID were checked in the lab.
-DIGEST = "d4100ee3b68a85f0a8b31a90943c41e9ea76a073929c7bd4a466460242a96e65"
+# Only exact CRX3 files with reviewed signatures and developer IDs are accepted.
+REVIEWED_CRXS = {
+    "d4100ee3b68a85f0a8b31a90943c41e9ea76a073929c7bd4a466460242a96e65": "8.12.48.25",
+    "41b762541688473827161d97fc39f446e8806e46879a49bba49555375309ae89": "8.12.50.20",
+}
 
 
 def unpack(root):
@@ -24,10 +28,22 @@ def unpack(root):
          "--max-filesize", "30000000", "-o", str(crx), URL],
         check=True,
     )
-    if hashlib.sha256(crx.read_bytes()).hexdigest() != DIGEST:
-        raise RuntimeError("Unreviewed Web Store download. Stopping before extraction.")
-    with zipfile.ZipFile(crx) as package:
+    return unpack_verified(crx, root)
+
+
+def unpack_verified(crx, root):
+    data = crx.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    version = REVIEWED_CRXS.get(digest)
+    if not version:
+        raise RuntimeError(f"Unreviewed Web Store download. Stopping before extraction. SHA-256 {digest}")
+    # Extract exactly the bytes we verified, even for a cached CRX.
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        if json.loads(package.read("manifest.json"))["version"] != version:
+            raise RuntimeError("Unexpected 1Password manifest version")
         package.extractall(root / "unpacked")
+    print(f"Verified 1Password CRX {version}", flush=True)
+    return version
 
 
 def observe(electron, root, mode):

@@ -36,3 +36,15 @@ class PartitionProbeTest(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 run.check_browser(Path("."), "browser", "isolated")
             install.assert_not_called()
+
+
+    def test_worker_retry_runs_verified_extension_only(self):
+        root = Path("scratch")
+        with patch.object(run, "install_official") as install, patch("subprocess.run") as execute:
+            run.check_browser(root, "browser", "isolated", worker_only=True)
+            install.assert_called_once_with(root)
+            execute.assert_called_once()
+            self.assertEqual(execute.call_args.args[0][2:], ["isolated", "browser", root / "unpacked"])
+            self.assertTrue(execute.call_args.kwargs["check"])
+            with self.assertRaises(ValueError):
+                run.check_browser(root, "browser", "isolated", core_only=True, worker_only=True)

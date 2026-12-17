@@ -156,14 +156,17 @@ def install_official(root):
     verifier["unpack"](root)
 
 
-def check_browser(root, binary, mode, core_only=False):
+def check_browser(root, binary, mode, core_only=False, *, worker_only=False):
     # Each invocation creates its own disposable profile, including a restart.
     command = ["node", HERE / "check.cjs", mode, binary]
-    subprocess.run([*command, "--core-only"], timeout=180, check=True)
-    print(f"PASS {mode} core (1Password not loaded)", flush=True)
-    if core_only:
-        return
-    print("Checking pinned 1Password distribution before the second run", flush=True)
+    if core_only and worker_only:
+        raise ValueError("Choose one test stage")
+    if not worker_only:
+        subprocess.run([*command, "--core-only"], timeout=180, check=True)
+        print(f"PASS {mode} core (1Password not loaded)", flush=True)
+        if core_only:
+            return
+    print("Checking pinned 1Password distribution before the worker test", flush=True)
     install_official(root)
     subprocess.run([*command, root / "unpacked"], timeout=180, check=True)
     print(f"PASS {mode} with 1Password worker (vault authentication not tested)", flush=True)
@@ -176,11 +179,13 @@ if __name__ == "__main__":
     modes.add_argument("--kit", action="store_true")
     modes.add_argument("--stock", action="store_true")
     modes.add_argument("--isolated", type=Path, metavar="PATCHED_CHROMIUM")
-    parser.add_argument("--core-only", action="store_true",
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--worker-only", action="store_true", help="Repeat only the official extension run")
+    stage.add_argument("--core-only", action="store_true",
                         help="Check storage, popups and virtual WebAuthn without the Web Store")
     args = parser.parse_args()
-    if args.core_only and not (args.isolated or args.stock):
-        parser.error("--core-only requires --stock or --isolated")
+    if (args.core_only or args.worker_only) and not (args.isolated or args.stock):
+        parser.error("Stage selection requires --stock or --isolated")
     with tempfile.TemporaryDirectory(prefix="porta-chromium-") as tmp:
         root = Path(tmp).resolve()
         if args.check_patch:
@@ -192,4 +197,5 @@ if __name__ == "__main__":
                            timeout=90, check=True)
         else:
             binary = stock(root) if args.stock else args.isolated.resolve(strict=True)
-            check_browser(root, binary, "stock" if args.stock else "isolated", args.core_only)
+            check_browser(root, binary, "stock" if args.stock else "isolated", args.core_only,
+                          worker_only=args.worker_only)
