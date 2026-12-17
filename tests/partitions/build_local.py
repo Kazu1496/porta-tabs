@@ -1,6 +1,6 @@
 """Build the Chromium partition experiment on Linux or WSL2."""
 import argparse
-import fcntl
+import hashlib
 import json
 import mmap
 import os
@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from run import HERE, VERSION, download
+from run import FRAME, FRAME_V1, HERE, VERSION, download
 
 DEPOT = "6f354aad03b5f78cb9377016f86bf928abbaa80c"
 REVISION = "fb096c0011f9d50f0a264a9376420cdea9c421e3"
@@ -139,6 +139,100 @@ def apply_patch(src, patch):
     run(src, *cmd)
 
 
+def apply_shell(src):
+    frame = src / FRAME
+    if frame.is_file() and hashlib.sha256(frame.read_bytes()).hexdigest() == FRAME_V1:
+        apply_patch(src, HERE / "porta-frame-upgrade.patch")
+    apply_patch(src, HERE / "porta-shell.patch")
+
+
+# The session patch overlaps two earlier patches. Accept only the exact
+# completed files on repeat builds, and preserve an installed newer frame.
+SESSION_FRAME = "674e6679578330d3ee89490f5d0beea7fc4c34c7425a0d60cf54828558943fb7"
+PREVIEW_SESSION_FRAMES = {
+    "f4772e9fb8d38069e9b84f44e2654930e9d4f856d1fa3439202c598a894b0909",
+    "a931d9760ce4510ff263904f05cbd3b4b8a68619a0caf8430b45262b16c2c7eb",
+}
+SESSION_STRIP = "c8413cc6980dba7995b5bcd2416d4cbd62cd2a8ce0197704a2abd81e66da1c10"
+
+
+def source_hash(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+# The last patch touches two previously patched translation units. Validate
+# their exact final contents before checking the rest of each earlier patch.
+LINK_OVERLAPS = {
+    "chromium.patch": ("chrome/browser/ui/navigator/browser_navigator.cc",
+                       "c346495ceef6a4c3bd9d29b47fc01fed874c24c7e67396d7a1a6230259542e3a"),
+    "session-tabs.patch": ("chrome/browser/ui/browser_commands.cc",
+                           "16d96896ef187f710891d6308c085e7ff8318fee7766715cec85829b32631327"),
+}
+
+
+def apply_before_links(src, name):
+    path, final = LINK_OVERLAPS[name]
+    if source_hash(src / path) == final:
+        run(src, "git", "apply", "--reverse", "--check", "--exclude=" + path, HERE / name)
+    else:
+        apply_patch(src, HERE / name)
+
+
+# v6.2 changes three files from the earlier shell and session patches.
+# Only exempt those exact final files from the earlier reverse checks.
+BAR_FILES = {
+    FRAME: "cdce3fbf7bb11c747f7ed8d89554de7cf8b05be74bcf2f204b4b5defe5107f34",
+    FRAME.parent / "layout/browser_view_layout_delegate_impl.cc":
+        "cd37c78aa9eecd74619ce7fa389c0a3c6e1492debe5792c6b0fb7702375dc44b",
+    Path("chrome/browser/ui/browser_commands.cc"):
+        "bf306ccf07a5ad46720d8ce3973a73b096b540ed5950eef503c0275d43e749c4",
+}
+
+
+CAPTION_FRAME = "41afd7d010734e2a38829e34885b9d49ac04ee89e5214677853c005bf275f0c8"
+COMPACT_FILES = {
+    **BAR_FILES,
+    FRAME: "5609b698a144d6d3d46ddb5475264ee95d16c1c1c7f717f3260aeccb490490ad",
+    FRAME.parent / "layout/browser_view_layout_delegate_impl.cc":
+        "e432256711b9be96bd44e959de715332625420d8bf1a8a5c312cbd3ec946fb45",
+}
+
+
+def apply_patches(src):
+    frame = source_hash(src / FRAME)
+    if frame in PREVIEW_SESSION_FRAMES:
+        raise RuntimeError("旧試作版の session-tabs.patch が残っています。旧版のパッチを取り消してから再実行してください。")
+    # A stopped upgrade can also leave the caption patch installed alone.
+    has_compact = frame == COMPACT_FILES[FRAME]
+    has_caption = has_compact or frame == CAPTION_FRAME
+    has_bar = has_caption or frame == BAR_FILES[FRAME]
+    expected = COMPACT_FILES if has_compact else {**BAR_FILES, FRAME: frame}
+    if has_bar and any(source_hash(src / path) != digest for path, digest in expected.items()):
+        raise RuntimeError("タブ列の変更ファイルが一致しません。上書きせず停止します。")
+    apply_before_links(src, "chromium.patch")
+    if source_hash(src / "chrome/browser/ui/browser_tabstrip.cc") != SESSION_STRIP:
+        apply_patch(src, HERE / "independent-tabs.patch")
+    if has_bar:
+        run(src, "git", "apply", "--reverse", "--check",
+            *("--exclude=" + path.as_posix() for path in BAR_FILES), HERE / "porta-shell.patch")
+    elif frame == SESSION_FRAME:
+        run(src, "git", "apply", "--reverse", "--check", "--exclude=" + FRAME.as_posix(),
+            HERE / "porta-shell.patch")
+    else:
+        apply_shell(src)
+    apply_patch(src, HERE / "porta-window-controls.patch")
+    if has_bar:
+        run(src, "git", "apply", "--reverse", "--check",
+            *("--exclude=" + path.as_posix() for path in BAR_FILES), HERE / "session-tabs.patch")
+    else:
+        apply_before_links(src, "session-tabs.patch")
+    apply_patch(src, HERE / "session-links.patch")
+    if not has_caption:
+        apply_patch(src, HERE / "session-bar.patch")
+        apply_patch(src, HERE / "caption.patch")
+    apply_patch(src, HERE / "compact-frame.patch")
+
+
 def build(work, setup, jobs):
     src = work / "src"
     if setup:
@@ -164,9 +258,7 @@ def build(work, setup, jobs):
         check_revision(src, REVISION)
         run(work, "gclient", "runhooks")
         synced.touch()
-    apply_patch(src, HERE / "chromium.patch")
-    apply_patch(src, HERE / "independent-tabs.patch")
-    apply_patch(src, HERE / "porta-shell.patch")
+    apply_patches(src)
     run(src, "gn", "gen", "out/Porta",
         "--args=is_debug=false symbol_level=0 is_component_build=false use_thin_lto=false")
     run(src, "autoninja", "-C", "out/Porta", "-j", str(jobs), "chrome")
@@ -184,6 +276,10 @@ def prepare_tests(work):
             run(work, "tar", "-xJf", archive)
             (folder / ".installed").touch()
         os.environ["PATH"] = str(folder / "bin") + ":" + os.environ["PATH"]
+    return copy_lab(work)
+
+
+def copy_lab(work, npm="npm"):
     lab = work / "lab"
     for sub, patterns in {
         ".": ["package*.json"],
@@ -197,7 +293,7 @@ def prepare_tests(work):
             for source in (REPO / sub).glob(pattern):
                 shutil.copyfile(source, dest / source.name)
     for folder in (lab, lab / "tests/passkey-lab"):
-        run(folder, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+        run(folder, npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund")
     return lab
 
 
@@ -215,6 +311,7 @@ def require_independent_tabs(binary):
 
 
 def execute(work, action, jobs):
+    import fcntl
     work.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (work / MARKER).open("a+") as lock:
         try:
@@ -258,7 +355,8 @@ def execute(work, action, jobs):
                 with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
                     shell = image.find(b"porta-shell-extension") != -1
             if shell:
-                run(lab, "xvfb-run", "-a", sys.executable, "-B", REPO / "browser/frame_test.py", binary)
+                run(lab, "xvfb-run", "-a", "env", "PORTA_LIVE_TABS=1", sys.executable,
+                    "-B", REPO / "browser/frame_test.py", binary)
             command = ["xvfb-run", "-a", "env", "PORTA_LIVE_TABS=1", sys.executable,
                        "tests/partitions/run.py", "--isolated", binary]
             if action == "core-only":

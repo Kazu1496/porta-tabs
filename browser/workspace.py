@@ -2,16 +2,19 @@
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import mmap
+import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
+import tempfile
 import threading
 
 import sidebar
 
-ROOT = Path(__file__).resolve().parent
-SLOTS = {"a": "個人用", "b": "仕事用"}
+ROOT = sidebar.ROOT
+SLOTS = sidebar.SLOTS
 
 
 class Probe:
@@ -91,10 +94,10 @@ class Home(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serve(temporary=False):
+def serve(temporary=False, *, shell=False):
     with ThreadingHTTPServer(("127.0.0.1", 0), Home) as server:
         server.host = f"localhost:{server.server_port}"
-        server.template = sidebar.template("home.html", temporary)
+        server.template = sidebar.template("home.html", temporary, shell=shell)
         types = {".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml"}
         assets = {**sidebar.ASSETS, "home.js": ROOT / "home.js"}
         server.assets = {"/" + name: (path.read_bytes(), types[path.suffix]) for name, path in assets.items()}
@@ -108,26 +111,116 @@ def serve(temporary=False):
             thread.join()
 
 
-def launch(binary, profile):
-    # The original fixed-slot build can use both home tabs without recompiling.
-    with binary.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
+def engine_image(binary, system):
+    if system == "win32":
+        dll = binary.with_name("chrome.dll")
+        if dll.is_file():
+            return dll
+        # Chromium's mini_installer puts the DLL in a versioned subdirectory.
+        versions = list(binary.parent.glob("[0-9]*.*.*.*/chrome.dll"))
+        if len(versions) != 1:
+            raise RuntimeError("Porta の chrome.dll を特定できません。")
+        return versions[0]
+    if system == "darwin":
+        return binary.parents[1] / "Frameworks/Chromium Framework.framework/Chromium Framework"
+    return binary
+
+
+def capabilities(binary, system):
+    if not binary.is_file():
+        raise RuntimeError(f"ブラウザが見つかりません。{binary}")
+    native = system in ("win32", "darwin")
+    with engine_image(binary, system).open("rb") as stream, mmap.mmap(
+            stream.fileno(), 0, access=mmap.ACCESS_READ) as image:
         if image.find(b"porta-lab-port") == -1:
             raise RuntimeError("Porta の固定タブ対応ビルドが必要です。")
         shell = image.find(b"porta-shell-extension") != -1
+        controls = (not native and shell and os.getenv("PORTA_SYSTEM_FRAME") != "1"
+                    and image.find(b"porta-window-controls") != -1)
         temporary = image.find(b"porta-independent-tabs") != -1
-    with serve(temporary) as host:
+        if native and not (shell and temporary and image.find(b"/tabbar.html?window=") != -1):
+            raise RuntimeError("セッションと横タブ対応の Porta ビルドが必要です。")
+        return shell, controls, temporary
+
+
+def omnibox_switches(system):
+    if system != "win32":
+        return []
+    # Chromium 156 validates the classic popup's widget separately from the
+    # controller (location_bar_view.cc:1972). The full omnibox owns its editor
+    # and suggestions together. Retain the search preload restrictions.
+    disabled = ("WebUIOmniboxAimPopup", "Prewarm", "SearchPrefetchServicePrefetching",
+                "DsePreload2", "OmniboxDuiPrerendering")
+    return ["--enable-features=WebUIOmniboxFullPopup", "--disable-features=" + ",".join(disabled)]
+
+
+def fatal_location(stream):
+    # Only emit a source basename and line. Messages, paths, stacks and
+    # command lines can contain a query, a profile path or other user data.
+    stream.seek(0, os.SEEK_END)
+    stream.seek(max(0, stream.tell() - 256 * 1024))
+    locations = re.findall(
+        rb"(?m)^\[(?:[0-9./:]+:)?FATAL:(?:[a-zA-Z0-9_.-]+[/\\])*"
+        rb"([a-zA-Z0-9_-]{1,100}\.(?:cc|cpp|c|h|mm|rs):[0-9]{1,8})\]", stream.read(256 * 1024))
+    return locations[-1].decode("ascii") if locations else None
+
+
+def run_browser(command, env):
+    if sys.platform != "win32":
+        return subprocess.run(command, check=True, env=env)
+    # Chromium 156 forwards --enable-logging=stderr to child processes on
+    # non-official Windows builds. RouteStdioToConsole can then create a
+    # foreground console. FATAL still reaches redirected stderr with LOG_NONE.
+    # Keep the stream temporary and never expose the raw command or log.
+    with tempfile.TemporaryFile() as diagnostics:
+        result = subprocess.run([command[0], "--log-level=3", *command[1:]], stderr=diagnostics, env=env)
+        if result.returncode:
+            code = result.returncode & 0xffffffff
+            location = fatal_location(diagnostics)
+            message = f"Porta のブラウザが終了しました（0x{code:08X}）。"
+            if location:
+                message += f" 停止箇所 {location}"
+            raise RuntimeError(message)
+
+
+def launch(binary, profile):
+    shell, controls, temporary = capabilities(binary, sys.platform)
+    with serve(temporary, shell=shell) as host:
         print("個人用・仕事用の両方で Cookie 分離を確認してから、テスト用アカウントでお試しください。", flush=True)
-        folder = sidebar.prepare(profile, host, temporary)
+        folder = sidebar.prepare(profile, host, temporary, shell=shell)
         if shell:
             print("Porta の常設サイドバーを起動します。", flush=True)
         else:
             print("旧ビルドのためホームとサイドパネルを使います。常設表示には差分ビルドが必要です。", flush=True)
-        subprocess.run([binary, "--load-extension=" + str(folder), "--user-data-dir=" + str(profile), "--no-first-run",
-                        "--no-default-browser-check", "--disable-background-mode",
-                        "--porta-lab-port=" + host.split(":")[1],
-                        *(["--porta-shell-extension=" + sidebar.extension_id(folder)] if shell else []),
-                        *(["--porta-independent-tabs"] if temporary else []),
-                        *(f"http://{host}/{slot}" for slot in SLOTS)], check=True)
+        wslg = (sys.platform == "linux" and os.getenv("WSL_DISTRO_NAME") and os.getenv("DISPLAY") in (":0", ":0.0")
+                and Path("/mnt/wslg/.X11-unix/X0").is_socket())
+        env = None
+        backend = "x11"
+        if wslg:
+            size = os.getenv("PORTA_CURSOR_SIZE", "18")
+            if not (len(size) <= 3 and size.isascii() and size.isdecimal() and 1 <= int(size) <= 128):
+                size = "18"
+            env = {**os.environ, "XCURSOR_SIZE": size}
+            if os.getenv("PORTA_WSLG_WAYLAND") == "1":
+                runtime = Path(os.getenv("XDG_RUNTIME_DIR", ""))
+                if (os.getenv("WAYLAND_DISPLAY") == "wayland-0" and runtime.is_absolute()
+                        and (runtime / "wayland-0").is_socket()):
+                    backend = "wayland"
+                else:
+                    print("WSLg の Wayland ソケットが見つからないため X11 を使います。", flush=True)
+            print(f"Porta WSLg / {backend}", flush=True)
+        if sys.platform == "win32":
+            print("Windows 検索互換モード v3 で起動します。", flush=True)
+        command = [binary, "--load-extension=" + str(folder), "--user-data-dir=" + str(profile), "--no-first-run",
+                   "--no-default-browser-check", "--disable-background-mode",
+                   *omnibox_switches(sys.platform),
+                   *(["--ozone-platform=" + backend] if wslg else []),
+                   "--porta-lab-port=" + host.split(":")[1],
+                   *(["--porta-shell-extension=" + sidebar.extension_id(folder)] if shell else []),
+                   *(["--porta-window-controls"] if controls else []),
+                   *(["--porta-independent-tabs"] if temporary else []),
+                   *(f"http://{host}/{slot}" for slot in SLOTS)]
+        run_browser(command, env)
 
 
 if __name__ == "__main__":

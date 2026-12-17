@@ -1,0 +1,97 @@
+/* The frame temporarily expands this WebView to the whole client area.
+   Keep the rail stationary and let the page show through the backdrop. */
+.panel.dense { --side:206px; --blue:#a6d3ff; --dim:#b2b8c3; background:transparent }
+.panel.dense.compact { --side:60px }
+.dense #strip {
+  color-scheme:dark; padding:0 9px 10px; gap:0; background:#1c1e22;
+  color:#edf0f6; border-right:1px solid #ffffff12;
+}
+.dense #strip button { height:34px; font-size:12px; gap:9px; border-radius:6px; color:#e3e6ec; padding:0 9px }
+.dense #strip button:hover, .dense #strip .site:hover { background:#ffffff0e }
+.dense #strip .siteName:hover { background:transparent }
+.dense #strip :focus-visible, .dense dialog :focus-visible { outline:2px solid #8ac4ff; outline-offset:-2px }
+.dense .stripHeader { height:56px; flex:none; padding-inline:4px; gap:6px }
+.dense #strip #home { font-size:18px; gap:8px; padding:0; color:white }
+.dense #home img { width:26px }
+.dense #strip #collapse { padding:5px; color:var(--dim) }
+.dense #strip .quick { height:33px; margin:0 1px 6px; padding:0 9px; flex:none; border:1px solid #ffffff1c; background:#15171b; border-radius:6px }
+.dense #strip .quick input { font-size:12px }
+.dense #strip .quick input::placeholder { color:var(--dim) }
+.dense #strip .quick:focus-within { box-shadow:0 0 0 1px #90c4fc }
+.dense #strip #tabs { padding-bottom:8px; scrollbar-color:#41454e transparent }
+.dense #strip .groupHeader { display:flex; align-items:center; gap:1px; height:31px; margin:9px 0 1px }
+.dense #strip .groupHeader button.fold { padding:0 3px; gap:5px; color:var(--dim) }
+.dense #strip .fold h3 { color:var(--dim); font-weight:600 }
+.dense #strip .organizeAction { width:23px; height:23px; padding:0; justify-content:center; margin-right:4px; color:var(--dim) }
+.dense #strip .groupHeader .addSession { border:1px solid #80baff66; color:var(--blue); border-radius:5px }
+.dense #strip .groupHeader .addSession svg { width:18px; height:18px; stroke-width:2 }
+.dense #strip .groupHeader .addSession:hover { background:#80baff24 }
+.dense #strip .organizeAction:not(.addSession) { opacity:0 }
+.dense #strip :is(.groupHeader,.sessionRow):is(:hover,:focus-within) .organizeAction { opacity:1 }
+@media (hover:none) { .dense #strip .organizeAction:not(.addSession) { opacity:1 } }
+.dense #strip .sessionRow { --accent:#91c7ff; margin-bottom:1px; border-radius:5px }
+.dense #strip .sessionRow.chosen { background:#293a4f }
+.dense #strip .chosen::before { height:20px }
+.dense #strip .sessionRow .siteName { font-size:13px; height:34px; padding:0 2px 0 11px; gap:9px }
+.dense #strip .sessionRow .mini { background:transparent; color:#bfc7d1; width:17px; height:17px; border:none }
+.dense #strip .sessionRow .tabCount { display:grid; place-items:center; background:#ffffff0c; height:19px; min-width:19px; font-size:11px; border-radius:5px; color:var(--dim) }
+.dense #strip .chosen :is(.siteName,.mini,.tabCount) { color:var(--blue) }
+.dense #strip :is(#preferences,#updates) { height:34px; color:#e2e7ee }
+.dense #strip #preferences { margin-top:7px; height:41px; padding-top:7px; border-radius:0 }
+.dense #strip #version { color:var(--dim); font-size:10.5px }
+.dense #strip > button svg { color:var(--dim); width:18px; height:18px }
+.dense #strip .tabGroup.dropTarget { background:#2c3d56; box-shadow:inset 0 0 0 1px var(--blue) }
+.dense.compact .stripHeader { height:auto; padding:10px 0 3px }
+.dense.compact #strip :is(#home,#newSite,#preferences,#updates,.siteName,#showSearch) {
+  font-size:0; gap:0; justify-content:center; padding-inline:0;
+}
+.dense.compact #strip .groupHeader { justify-content:center; margin-top:6px }
+.dense.compact #strip .groupHeader .addSession { display:flex; margin:0 }
+.dense.compact #strip :is(.sessionRow .tabCount,.fold,.mini::after) { display:none }
+.dense.compact #strip .sessionRow .mini { width:21px; height:21px }
+
+.dense.shell dialog:is(.organize,#settings,#info,#bookmark) {
+  color-scheme:dark; margin:auto; width:min(450px,calc(100% - 28px)); max-width:none;
+  max-height:calc(100% - 32px); border-radius:13px; padding:25px;
+  color:#f2f4fb; background:#25272c; border:1px solid #ffffff22;
+  box-shadow:0 18px 65px #0007; scrollbar-width:thin;
+}
+.dense.shell dialog:is(.organize,#settings,#info,#bookmark)::backdrop { background:#03050b90 }
+.dense.shell dialog h2 { font-size:18px; font-weight:650; margin:0 0 17px }
+.dense.shell dialog p, .dense.shell dialog label { color:#c9cdd5; font-size:13px; line-height:1.7; overflow-wrap:anywhere }
+.dense.shell dialog button { background:#ffffff0c; font-size:13px; padding:9px 14px; border-radius:7px }
+.dense.shell dialog button:hover { background:#ffffff17 }
+.dense.shell dialog button.primary { background:#2268b9; color:white }
+.dense.shell dialog button.primary:hover { background:#2e79cc }
+.dense.shell dialog :is(input,select) { color:white; background:#1c1e22; border-color:#494e57 }
+.dense.shell dialog :is(#deleteSection,#sectionError,#saveError,#storeError) { color:#ffa6a6 }
+.dense.shell dialog .danger { background:#a53042 }
+.dense.shell dialog #destinations { display:grid; gap:5px }
+.dense.shell dialog #destinations button:disabled { color:var(--blue); background:#293a4f }
+.dense.shell #settings[open] { display:grid; grid-template-columns:198px minmax(0,1fr); width:min(700px,calc(100% - 32px)); padding:0 }
+#settings nav { background:#1d1f23; border-right:1px solid #ffffff10; padding:25px 12px }
+#settings nav h2 { padding-left:10px; margin-bottom:21px }
+#settings nav button { width:100%; gap:10px; justify-content:flex-start; height:40px; margin:4px 0; padding-inline:12px; background:none }
+#settings nav button[aria-pressed=true] { color:var(--blue); background:#293a4f }
+#settings nav button:hover, #settings #settingsClose:hover { background:#ffffff15 }
+#settings img, #settings svg { width:18px; height:18px; flex:none }
+#settings svg { stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+#settings .panes { min-width:0; position:relative; padding:26px 30px; min-height:min(380px,70vh) }
+#settings #settingsClose { position:absolute; top:18px; right:17px; color:#bec4ce; width:32px; height:32px; background:none }
+#settings .panes h2 { margin-right:30px }
+#settings .help { background:#323439; border-radius:7px; padding:15px 18px; margin:18px 0 }
+#settings .help h3 { display:flex; gap:9px; align-items:center; margin:0 0 7px; font-size:14px; color:white }
+#settings .help svg { color:var(--blue) }
+#settings #passwordStore, #settings #newBookmark { margin:20px 0 0 auto; min-height:38px }
+#settings #savedList { max-height:50vh; overflow:auto; scrollbar-width:thin }
+#settings #savedList button { padding:9px; justify-content:flex-start }
+#settings #savedList .savedLink { display:block; width:100% }
+#settings #savedList .organizeAction { padding:6px }
+@media(max-width:620px) {
+  .dense.shell #settings[open] { display:block }
+  #settings nav { display:flex; overflow:auto; padding:8px; gap:3px }
+  #settings nav h2, #settings nav img, #settings nav svg { display:none }
+  #settings nav button { padding-inline:7px; white-space:nowrap; width:auto; font-size:12px }
+  #settings .panes { padding:18px }
+  #settings #settingsClose { top:12px; right:12px }
+}

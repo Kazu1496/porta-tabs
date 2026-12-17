@@ -1,0 +1,43 @@
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -491,3 +491,3 @@
+-  void Layout(int trailing) {
++  void Layout(int leading, int caption_height, int trailing) {
+     if (!panel_ || !bar_) {
+       return;
+@@ -498,6 +498,9 @@
+     if (width) {
+-      panel_->SetBounds(0, 0, width, owner_->height());
+-      // Leave the window buttons and the native drag area uncovered.
+-      bar_->SetBounds(width, 0, std::max(0, owner_->width() - width - trailing),
+-                      42);
++      // macOS traffic lights can extend past the collapsed rail. Keep
++      // both extension views out of the native caption button bounds.
++      const int top = leading > 0 ? caption_height : 0;
++      const int left = std::max(width, leading);
++      panel_->SetBounds(0, top, width, std::max(0, owner_->height() - top));
++      bar_->SetBounds(left, 0,
++                      std::max(0, owner_->width() - left - trailing), 42);
+     }
+@@ -5295,8 +5298,16 @@
+   if (porta_frame_) {
++    int leading = 0;
++    int caption_height = 0;
+     int trailing = 40;
+     if (const auto* frame = GetFrameView()) {
+-      const auto exclusion = frame->GetBrowserLayoutParams().trailing_exclusion;
+-      trailing += static_cast<int>(exclusion.content.width()) + 1;
+-    }
+-    porta_frame_->Layout(trailing);
++      const auto params = frame->GetBrowserLayoutParams();
++      if (!params.leading_exclusion.IsEmpty()) {
++        const auto size = params.leading_exclusion.ContentWithPadding();
++        leading = static_cast<int>(size.width()) + 1;
++        caption_height = static_cast<int>(size.height()) + 1;
++      }
++      trailing += static_cast<int>(
++          params.trailing_exclusion.ContentWithPadding().width()) + 1;
++    }
++    porta_frame_->Layout(leading, caption_height, trailing);
+   }

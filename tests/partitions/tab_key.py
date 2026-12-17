@@ -1,4 +1,4 @@
-"""Send Ctrl+T only to the test browser on its private xvfb-run X11 server.
+"""Send fixed navigation test keys only to the test browser on its private xvfb-run X11 server.
 
 No desktop fallback. --check-only checks isolation without connecting to X11.
 The caller must be the Node test harness that directly spawned --browser-pid.
@@ -6,6 +6,7 @@ The caller must be the Node test harness that directly spawned --browser-pid.
 
 import argparse
 import ctypes as C
+import json
 import os
 from pathlib import Path
 import re
@@ -58,17 +59,69 @@ def private_display():
 
 
 def browser_process(pid, profile):
-    args, parent = process(pid)
+    observed, parent = process(pid)
+    if parent != os.getppid():
+        raise RuntimeError('Browser is not a direct child of this test harness')
     expected = Path(profile)
-    if (parent != os.getppid() or not expected.is_absolute() or expected.name != 'profile'
-            or not expected.parent.name.startswith('porta-tabs-')
-            or '--user-data-dir=' + str(expected) not in args
-            or '--remote-debugging-port=0' not in args or '--ozone-platform=x11' not in args
-            or '--porta-independent-tabs' not in args):
-        raise RuntimeError('Target must be the harness child browser with a disposable profile')
+    if (not expected.is_absolute() or expected.name != 'profile'
+            or not expected.parent.name.startswith('porta-tabs-') or '..' in expected.parts):
+        raise RuntimeError('Expected a disposable test profile')
+
+    # Linux Chromium may replace NUL-delimited argv with a single process
+    # title. Never split that title on spaces (e.g. host-resolver-rules).
+    # Check the full title against the direct parent's actual spawn arguments.
+    args = json.loads(os.environ.get('PORTA_TEST_BROWSER_ARGV', 'null'))
+    if (not isinstance(args, list) or not args
+            or not all(isinstance(a, str) and a and '\0' not in a for a in args)
+            or not Path(args[0]).is_absolute()):
+        raise RuntimeError('Missing or invalid browser launch record')
+    if observed != args and observed != [' '.join(args)]:
+        raise RuntimeError(f'Browser launch record mismatch (proc fields={len(observed)}, expected={len(args)})')
+
+    required = {
+        '--user-data-dir': str(expected),
+        '--remote-debugging-port': '0',
+        '--ozone-platform': 'x11',
+        '--porta-independent-tabs': None,
+    }
+    if '--' in args or any(a.partition('=')[0] == '--type' for a in args):
+        raise RuntimeError('Unexpected child process or switch terminator')
+    for name, value in required.items():
+        matches = [a for a in args[1:] if a.partition('=')[0] == name]
+        if matches != [name if value is None else name + '=' + value]:
+            raise RuntimeError('Missing, conflicting or invalid browser switch ' + name)
 
 
 def send_ctrl_t(display_name, pid):
+    send_test_keys(display_name, pid, link_menu=False)
+
+
+def omnibox_events(port, step):
+    # Fixed keys only. Leave a suggestion open across Ctrl+T and Ctrl+1.
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("Expected a loopback port")
+
+    def tap(name):
+        return [(name, 1), (name, 0)]
+
+    def ctrl(name):
+        return [(b'Control_L', 1)] + tap(name) + [(b'Control_L', 0)]
+
+    def letters(value):
+        return [event for name in value for event in tap(bytes([name]))]
+
+    edit = ctrl(b'l') + letters(b'porta') + tap(b'space') + letters(b'test')
+    url = (ctrl(b'l') + letters(b'localhost') + [(b'Shift_L', 1)] + tap(b'semicolon')
+           + [(b'Shift_L', 0)] + letters(str(port).encode('ascii')) + tap(b'slash'))
+    if step == 'second':
+        return (edit + tap(b'Escape') + edit + ctrl(b't') + url
+                + letters(b'second') + tap(b'Return'))
+    if step == 'return':
+        return (edit + ctrl(b'1') + url + letters(b'done') + tap(b'Return'))
+    raise ValueError('Unexpected omnibox test step')
+
+
+def send_test_keys(display_name, pid, *, link_menu, omnibox_port=None, omnibox_step=None):
     x11 = C.CDLL('libX11.so.6')
     xtst = C.CDLL('libXtst.so.6')
     display_t, window_t = C.c_void_p, C.c_ulong
@@ -154,16 +207,31 @@ def send_ctrl_t(display_name, pid):
         get_focus(display, C.byref(focused), C.byref(revert))
         if focused.value != candidates[0]:
             raise RuntimeError('Test browser did not receive focus')
-        ctrl, t = keycode(display, keysym(b'Control_L')), keycode(display, keysym(b't'))
-        if not ctrl or not t:
-            raise RuntimeError('Private display has no Ctrl+T key mapping')
+        if omnibox_port is not None:
+            events = omnibox_events(omnibox_port, omnibox_step)
+        elif link_menu:
+            events = [(b'Home', 1), (b'Home', 0), (b'Return', 1), (b'Return', 0)]
+        else:
+            events = [(b'Control_L', 1), (b't', 1), (b't', 0), (b'Control_L', 0)]
+        codes = {name: keycode(display, keysym(name)) for name, _ in events}
+        if not all(codes.values()):
+            raise RuntimeError('Private display lacks the required key mapping')
+        held = set()
         try:
-            for code, pressed in ((ctrl, 1), (t, 1), (t, 0), (ctrl, 0)):
-                if not key(display, code, pressed, 0):
+            for name, pressed in events:
+                code = codes[name]
+                delay = 0
+                if omnibox_port is not None and pressed:
+                    delay = 500 if name in (b'Escape', b'Return', b'Control_L') else 40
+                if not key(display, code, pressed, delay):
                     raise RuntimeError('XTest key injection failed')
+                if pressed:
+                    held.add(code)
+                else:
+                    held.discard(code)
         finally:
-            key(display, t, 0, 0)
-            key(display, ctrl, 0, 0)
+            for code in held:
+                key(display, code, 0, 0)
             sync(display, 0)
     finally:
         close_display(display)
@@ -172,6 +240,7 @@ def send_ctrl_t(display_name, pid):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check-only', action='store_true')
+    parser.add_argument('--link-menu', action='store_true')
     parser.add_argument('--browser-pid', type=int)
     parser.add_argument('--profile')
     args = parser.parse_args()
@@ -180,7 +249,10 @@ def main():
         if not args.browser_pid or not args.profile:
             parser.error('--browser-pid and --profile are required')
         browser_process(args.browser_pid, args.profile)
-        send_ctrl_t(display, args.browser_pid)
+        if args.link_menu:
+            send_test_keys(display, args.browser_pid, link_menu=True)
+        else:
+            send_ctrl_t(display, args.browser_pid)
 
 
 if __name__ == '__main__':

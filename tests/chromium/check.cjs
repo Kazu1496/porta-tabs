@@ -100,7 +100,7 @@ function control(root) {
    (async()=>{
      const previous=(await chrome.storage.local.get('sample')).sample||'empty';
      if(previous==='empty')await chrome.storage.local.set({sample:id});
-     const installed=(await chrome.management.getAll()).some(x=>x.enabled && x.version==='8.12.48.25' && x.name.includes('1Password'));
+     const installed=(await chrome.management.getAll()).some(x=>x.enabled && x.version===${JSON.stringify(require(join(unpacked, 'manifest.json')).version)} && x.name.includes('1Password'));
      const native = ${testNative} ?
        (await chrome.runtime.sendNativeMessage('org.porta.lab',{tab:id})).received : null;
      const tab = sender.tab.id;

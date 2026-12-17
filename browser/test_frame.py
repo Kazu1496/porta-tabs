@@ -1,0 +1,86 @@
+import http.client
+from pathlib import Path
+import queue
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+import frame_test
+
+
+class FrameTest(unittest.TestCase):
+    def test_reports_terminal_state_and_stops_on_exit(self):
+        for status in ('pass', 'fail-isolation', 'fail-binding-0', 'fail-layout-900', 'exit'):
+            with self.subTest(status=status):
+                proc = Mock(returncode=9)
+                proc.poll.side_effect = [None, 9 if status == 'exit' else None]
+                events = queue.Queue()
+                events.put('step-panel')
+                events.put(status)
+                deadline = time.monotonic() + 1
+                if status == 'pass':
+                    frame_test.await_result(proc, events, deadline, Path('profile'))
+                else:
+                    reason = 'stopped at panel' if status == 'exit' else status[5:]
+                    with self.assertRaisesRegex(RuntimeError, reason):
+                        frame_test.await_result(proc, events, deadline, Path('profile'))
+
+    def test_timeout_keeps_last_panel_step(self):
+        proc = Mock()
+        proc.poll.return_value = None
+        events = queue.Queue()
+        events.put('step-rail')
+        events.put('cookies-ready')
+        with patch.object(frame_test.time, 'monotonic', side_effect=[1, 2, 3]), \
+                self.assertRaisesRegex(RuntimeError, 'timeout at rail'):
+            frame_test.await_result(proc, events, 3, Path('profile'))
+
+    def test_dispatches_ctrl_t_only_to_the_test_browser(self):
+        proc = Mock()
+        proc.poll.return_value = None
+        events = queue.Queue()
+        events.put('ctrl-t')
+        events.put('pass')
+        profile = Path('profile')
+        with patch.object(frame_test.session_test, 'press_ctrl_t') as press:
+            frame_test.await_result(proc, events, time.monotonic() + 1, profile)
+            press.assert_called_once_with(proc, profile)
+
+    def test_callback_cannot_pass_before_cookie_check(self):
+        def verify(proc, events, deadline, profile):
+            args = start.call_args.args[0]
+            self.assertIn('--porta-frame-test', args)
+            self.assertIn('--porta-window-controls', args)
+            self.assertIn('--user-data-dir=' + str(profile), args)
+            self.assertTrue(profile.parent.name.startswith('porta-tabs-'))
+            folder = Path(next(arg.split('=', 1)[1] for arg in args[1:] if arg.startswith('--load-extension=')))
+            self.assertIn('tabbar_test.js', (folder / 'tabbar.html').read_text(encoding='utf8'))
+            self.assertTrue((folder / 'tabbar_test.js').is_file())
+            driver = (folder / 'frame_test.js').read_text(encoding='utf8')
+            self.assertIn('async function checkSessions', driver)
+            self.assertIn('await checkSessions(', driver)
+            endpoint = driver.split("const endpoint = 'http://")[1].split("'")[0]
+            host, prefix = endpoint.split('/', 1)
+            for event, expected in (('step-panel', 200), ('bad/status', 400), ('pass', 403)):
+                client = http.client.HTTPConnection(host, timeout=3)
+                try:
+                    client.request('GET', '/' + prefix + event)
+                    self.assertEqual(client.getresponse().status, expected)
+                finally:
+                    client.close()
+            self.assertEqual(events.get(timeout=1), 'step-panel')
+            self.assertEqual(events.get(timeout=1), 'fail-incomplete-cookie-test')
+            # Completing the new test must not bypass the original startup gate.
+            with patch.object(frame_test.session_test.SessionProbe, 'handle', return_value=False):
+                client = http.client.HTTPConnection(host, timeout=3)
+                try:
+                    client.request('GET', '/' + prefix + 'pass')
+                    self.assertEqual(client.getresponse().status, 200)
+                finally:
+                    client.close()
+                self.assertEqual(events.get(timeout=1), 'fail-isolation')
+            self.assertTrue(events.empty())
+
+        with patch.object(frame_test.subprocess, 'Popen') as start, \
+                patch.object(frame_test, 'await_result', side_effect=verify):
+            frame_test.check(Path('test-browser'))

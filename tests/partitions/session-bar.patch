@@ -1,0 +1,329 @@
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+index 675b3cd..9c7bf0a 100644
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -198,6 +198,8 @@
+ #include "content/public/browser/navigation_entry.h"
+ #include "content/public/browser/page_navigator.h"
++#include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_view_host.h"
+ #include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/common/content_switches.h"
+@@ -1559,6 +1561,56 @@ bool CanResetZoom(content::WebContents* contents) {
+ }
+
++namespace {
++// Use exactly the browser-assigned partition shown in the horizontal row.
++// A regular Chromium window keeps the original selection behavior.
++bool SelectPortaTab(BrowserWindowInterface* browser,
++                    int direction,
++                    int number,
++                    TabStripUserGestureDetails gesture) {
++  const auto* command = base::CommandLine::ForCurrentProcess();
++  if (!command->HasSwitch("porta-shell-extension") ||
++      !command->HasSwitch("porta-lab-port") ||
++      browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
++      !browser->GetProfile()->IsRegularProfile() ||
++      browser->GetProfile()->IsOffTheRecord()) {
++    return false;
++  }
++  auto* model = browser->GetTabStripModel();
++  auto* active = model->GetActiveWebContents();
++  if (!active) {
++    return false;
++  }
++  auto* storage = active->GetPrimaryMainFrame()->GetStoragePartition();
++  if (PortaSessionId(storage->GetConfig()) == "porta:other") {
++    return false;
++  }
++  std::vector<int> indices;
++  int current = 0;
++  for (int i = 0; i < model->count(); ++i) {
++    auto* tab = model->GetWebContentsAt(i);
++    if (tab->GetPrimaryMainFrame()->GetStoragePartition() == storage) {
++      if (tab == active) {
++        current = static_cast<int>(indices.size());
++      }
++      indices.push_back(i);
++    }
++  }
++  const int count = static_cast<int>(indices.size());
++  if (count > 0) {
++    const int target = direction ? (current + direction + count) % count
++                                 : (number < 0 ? count - 1 : number);
++    if (target < count && target != current) {
++      ActivateTab(model, indices.at(target), gesture);
++    }
++  }
++  return true;
++}
++}  // namespace
++
+ void SelectNextTab(BrowserWindowInterface* browser,
+                    TabStripUserGestureDetails gesture_detail) {
++  if (SelectPortaTab(browser, 1, 0, gesture_detail)) {
++    return;
++  }
+   base::RecordAction(UserMetricsAction("SelectNextTab"));
+   browser->GetTabStripModel()->SelectNextTab(gesture_detail);
+@@ -1567,4 +1619,7 @@ void SelectNextTab(BrowserWindowInterface* browser,
+ void SelectPreviousTab(BrowserWindowInterface* browser,
+                        TabStripUserGestureDetails gesture_detail) {
++  if (SelectPortaTab(browser, -1, 0, gesture_detail)) {
++    return;
++  }
+   base::RecordAction(UserMetricsAction("SelectPrevTab"));
+   browser->GetTabStripModel()->SelectPreviousTab(gesture_detail);
+@@ -1578,4 +1633,7 @@ bool IsCtrlTabMruEnabled(BrowserWindowInterface* browser) {
+ void CycleToMruTab(BrowserWindowInterface* browser,
+                    TabStripUserGestureDetails gesture_detail) {
++  if (SelectPortaTab(browser, 1, 0, gesture_detail)) {
++    return;
++  }
+   auto mru_result = GetGlobalMruTab(
+       ProfileBrowserCollection::GetForProfile(browser->GetProfile()), browser);
+@@ -1602,4 +1660,7 @@ void SelectNumberedTab(BrowserWindowInterface* browser,
+                        int index,
+                        TabStripUserGestureDetails gesture_detail) {
++  if (SelectPortaTab(browser, 0, index, gesture_detail)) {
++    return;
++  }
+   TabStripModel* model = browser->GetTabStripModel();
+   std::optional<tab_groups::TabGroupId> focused_group =
+@@ -1622,4 +1683,7 @@ void SelectNumberedTab(BrowserWindowInterface* browser,
+ void SelectLastTab(BrowserWindowInterface* browser,
+                    TabStripUserGestureDetails gesture_detail) {
++  if (SelectPortaTab(browser, 0, -1, gesture_detail)) {
++    return;
++  }
+   TabStripModel* model = browser->GetTabStripModel();
+   std::optional<tab_groups::TabGroupId> focused_group =
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 68cc0a5..f352f5b 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -186,4 +186,5 @@
+ #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
+ #include "chrome/browser/ui/views/frame/layout/browser_view_layout.h"
++#include "chrome/browser/ui/views/frame/layout/browser_view_layout_params.h"
+ #include "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.h"
+ #include "chrome/browser/ui/views/frame/main_background_region_view.h"
+@@ -451,5 +452,7 @@ class PortaFrame final : public content::WebContentsObserver,
+       : owner_(owner),
+         page_("chrome-extension://" + extension_id + "/panel.html?window=" +
+-              base::NumberToString(owner->browser()->GetSessionID().id())) {
++              base::NumberToString(owner->browser()->GetSessionID().id()) + "&bar=1"),
++        bar_page_("chrome-extension://" + extension_id + "/tabbar.html?window=" +
++                  base::NumberToString(owner->browser()->GetSessionID().id())) {
+     auto* toolbar = owner->toolbar();
+     auto button = std::make_unique<views::MdTextButton>(
+@@ -477,5 +480,5 @@ class PortaFrame final : public content::WebContentsObserver,
+
+   int Width() const {
+-    if (!panel_ || !ready_ || owner_->IsFullscreen()) {
++    if (!panel_ || !bar_ || !ready_ || !bar_ready_ || owner_->IsFullscreen()) {
+       return 0;
+     }
+@@ -486,17 +489,30 @@ class PortaFrame final : public content::WebContentsObserver,
+   }
+
+-  void Layout() {
+-    if (!panel_) {
++  void Layout(int trailing) {
++    if (!panel_ || !bar_) {
+       return;
+     }
+     const int width = Width();
+     panel_->SetVisible(width > 0);
++    bar_->SetVisible(width > 0);
+     if (width) {
+       panel_->SetBounds(0, 0, width, owner_->height());
++      // Leave the window buttons and the native drag area uncovered.
++      bar_->SetBounds(width, 0, std::max(0, owner_->width() - width - trailing),
++                      42);
+     }
+   }
+
+   bool Hit(const gfx::Point& point) const {
+-    return panel_ && panel_->GetVisible() && panel_->bounds().Contains(point);
++    return (panel_ && panel_->GetVisible() && panel_->bounds().Contains(point)) ||
++           (bar_ && bar_->GetVisible() && bar_->bounds().Contains(point));
++  }
++
++  bool HitGrip(const gfx::Point& point) const {
++    if (!bar_ || !bar_->GetVisible()) {
++      return false;
++    }
++    return gfx::Rect(bar_->bounds().right(), 0, 36, bar_->height())
++        .Contains(point);
+   }
+
+@@ -508,4 +524,38 @@ class PortaFrame final : public content::WebContentsObserver,
+
+  private:
++  // Neither view lives in the TabStripModel. Only observe the extension
++  // WebContents created here, never navigations inside a user's tab.
++  class BarObserver final : public content::WebContentsObserver {
++   public:
++    explicit BarObserver(PortaFrame* frame) : frame_(frame) {}
++    void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override {
++      frame_->SetBarReady(false);
++    }
++    void DidFinishNavigation(content::NavigationHandle* handle) override {
++      if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted()) {
++        return;
++      }
++      const auto& url = handle->GetURL();
++      if (!handle->IsSameDocument() || handle->IsErrorPage() ||
++          url.GetWithoutRef() != frame_->bar_page_) {
++        frame_->SetBarReady(false);
++      } else if (url.ref() == "ready") {
++        frame_->SetBarReady(true);
++      } else if (frame_->ready_ && frame_->bar_ready_ &&
++                 url.ref().starts_with("child-")) {
++        frame_->OpenChild(url);
++      }
++    }
++    void Watch(content::WebContents* contents) { Observe(contents); }
++
++   private:
++    const raw_ptr<PortaFrame> frame_;
++  };
++
++  void SetBarReady(bool ready) {
++    bar_ready_ = ready;
++    SetReady(ready_);
++  }
++
+   static void Trace(const char* stage) {
+     if (base::CommandLine::ForCurrentProcess()->HasSwitch("porta-frame-test")) {
+@@ -536,4 +586,18 @@ class PortaFrame final : public content::WebContentsObserver,
+       return;
+     }
++    bar_host_ = extensions::ExtensionViewHostFactory::CreateSidePanelHost(
++        *extension, bar_page_, owner_->browser(), nullptr);
++    if (!bar_host_) {
++      host_.reset();
++      Trace("tabbar-unavailable");
++      return;
++    }
++    bar_host_->SetCloseHandler(
++        base::BindOnce(&PortaFrame::OnHostClosed, weak_.GetWeakPtr()));
++    bar_observer_.Watch(bar_host_->host_contents());
++    auto bar = std::make_unique<ExtensionViewViews>(owner_->GetProfile(),
++                                                   bar_host_.get());
++    bar->Init();
++    bar_ = owner_->AddChildView(std::move(bar));
+     host_->SetCloseHandler(
+         base::BindOnce(&PortaFrame::OnHostClosed, weak_.GetWeakPtr()));
+@@ -549,4 +613,12 @@ class PortaFrame final : public content::WebContentsObserver,
+   void Detach() {
+     Observe(nullptr);
++    bar_observer_.Watch(nullptr);
++    bar_ready_ = false;
++    if (bar_) {
++      auto view = owner_->RemoveChildViewT(bar_.get());
++      bar_ = nullptr;
++      bar_host_->set_view(nullptr);
++    }
++    bar_host_.reset();
+     if (panel_) {
+       auto view = owner_->RemoveChildViewT(panel_.get());
+@@ -654,7 +726,21 @@ class PortaFrame final : public content::WebContentsObserver,
+   }
+
++  void OpenChild(const GURL& url) {
++    // Resolve the tab again in this window in case it moved or closed.
++    const auto request = url.ref().substr(6);
++    const auto separator = request.find('-');
++    int tab_id = 0;
++    int sequence = 0;
++    if (separator != std::string_view::npos &&
++        base::StringToInt(request.substr(0, separator), &tab_id) &&
++        base::StringToInt(request.substr(separator + 1), &sequence) &&
++        tab_id > 0 && sequence > 0) {
++      chrome::AddPortaChild(owner_->browser(), tab_id);
++    }
++  }
++
+   void SetReady(bool ready) {
+     ready_ = ready;
+-    account_->SetVisible(ready);
++    account_->SetVisible(ready && bar_ready_);
+     UpdateAccount(owner_->GetActiveWebContents());
+     owner_->InvalidateLayout();
+@@ -682,15 +768,5 @@ class PortaFrame final : public content::WebContentsObserver,
+       SetReady(true);
+     } else if (ready_ && url.ref().starts_with("child-")) {
+-      // Resolve the tab again in this window in case it moved or closed.
+-      const auto request = url.ref().substr(6);
+-      const auto separator = request.find('-');
+-      int tab_id = 0;
+-      int sequence = 0;
+-      if (separator != std::string_view::npos &&
+-          base::StringToInt(request.substr(0, separator), &tab_id) &&
+-          base::StringToInt(request.substr(separator + 1), &sequence) &&
+-          tab_id > 0 && sequence > 0) {
+-        chrome::AddPortaChild(owner_->browser(), tab_id);
+-      }
++      OpenChild(url);
+     } else if (ready_ && url.ref().starts_with("new-") &&
+                base::CommandLine::ForCurrentProcess()->HasSwitch(
+@@ -700,9 +776,12 @@ class PortaFrame final : public content::WebContentsObserver,
+       if (base::CommandLine::ForCurrentProcess()->HasSwitch("porta-frame-test")) {
+         auto* strip = owner_->tab_strip_view();
+-        if ((strip && strip->IsDrawn()) || !panel_ || !panel_->IsDrawn()) {
++        if ((strip && strip->IsDrawn()) || !panel_ || !panel_->IsDrawn() ||
++            !bar_ || !bar_->IsDrawn() || bar_->width() < 120 ||
++            bar_->bounds().Intersects(panel_->bounds()) ||
++            bar_->bounds().Intersects(owner_->top_container()->bounds())) {
+           Trace("unexpected-tab-strip-or-hidden-panel");
+           return;
+         }
+-        Trace("native-sidebar-only");
++        Trace("native-sidebar-and-tabbar");
+       }
+       chrome::AddTabAt(owner_->browser(), GURL(), -1, true);
+@@ -712,4 +791,9 @@ class PortaFrame final : public content::WebContentsObserver,
+   const raw_ptr<BrowserView> owner_;
+   const GURL page_;
++  const GURL bar_page_;
++  std::unique_ptr<extensions::ExtensionViewHost> bar_host_;
++  raw_ptr<ExtensionViewViews> bar_ = nullptr;
++  BarObserver bar_observer_{this};
++  bool bar_ready_ = false;
+   base::ScopedObservation<extensions::ExtensionRegistry,
+                           extensions::ExtensionRegistryObserver> registry_{this};
+@@ -4987,4 +5071,7 @@ int BrowserView::NonClientHitTest(const gfx::Point& point) {
+                                     &point_in_browser_view_coords);
+
++  if (porta_frame_ && porta_frame_->HitGrip(point_in_browser_view_coords)) {
++    return HTCAPTION;
++  }
+   if (porta_frame_ && porta_frame_->Hit(point_in_browser_view_coords)) {
+     return HTCLIENT;
+@@ -5207,5 +5294,10 @@ void BrowserView::Layout(PassKey) {
+
+   if (porta_frame_) {
+-    porta_frame_->Layout();
++    int trailing = 40;
++    if (const auto* frame = GetFrameView()) {
++      const auto exclusion = frame->GetBrowserLayoutParams().trailing_exclusion;
++      trailing += static_cast<int>(exclusion.content.width()) + 1;
++    }
++    porta_frame_->Layout(trailing);
+   }
+   LayoutSuperclass<views::View>(this);
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+index 2ed2e87..9f189b9 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+@@ -119,4 +119,6 @@ BrowserLayoutParams BrowserViewLayoutDelegateImpl::GetBrowserLayoutParams(
+     if (use_browser_bounds && browser_view_->PortaWidth()) {
+       local.InsetHorizontal(browser_view_->PortaWidth(), /*leading=*/true);
++      // Reserve the session tab row above Chromium's own address bar.
++      local.SetTop(local.visual_client_area.y() + 42);
+     }
+     return local;

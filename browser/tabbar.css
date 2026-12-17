@@ -1,0 +1,35 @@
+:root { font:12px system-ui,"Yu Gothic UI","Noto Sans JP",sans-serif; background:#2c2e32; color:#c8ccd4; --accent:#91c7ff; --hover:#ffffff10; --selected:white; --line:#ffffff26 }
+:root.nativeBar { background:transparent }
+@media(prefers-color-scheme:light) {
+  :root.nativeBar { color:#444a54; --accent:#1965bd; --selected:#161922; --hover:#151a2610; --line:#14182028 }
+}
+* { box-sizing:border-box }
+body { margin:0; height:100vh; display:flex; align-items:center; user-select:none; overflow:hidden; box-shadow:inset 0 -1px var(--line) }
+button { border:0; color:inherit; font:inherit; background:none; padding:0; display:grid; place-items:center; flex:none; width:28px; height:28px; border-radius:50%; cursor:default }
+button[hidden], #grip { display:none }
+button:hover:enabled { background:var(--hover) }
+button:disabled { opacity:.35 }
+button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+svg { display:block; width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round }
+#prev, #next { font-size:20px; padding-bottom:3px }
+#add { margin:0 3px }
+.nativeBar #grip { display:grid; width:28px; height:100%; flex:none; place-items:center; opacity:.7 }
+#grip svg { width:16px; height:16px; fill:currentColor; stroke:none }
+#row { display:flex; flex:1; height:100%; min-width:0; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; overscroll-behavior:contain }
+.tab { position:relative; flex:1 1 0; min-width:100px; display:flex; align-items:center; padding:0 7px 0 0 }
+.tab:not(.active):hover { background:var(--hover) }
+.tab:not(.active) + .tab:not(.active)::before { content:""; position:absolute; left:0; top:25%; height:50%; border-left:1px solid var(--line) }
+.tab.active { background:var(--hover); color:var(--selected); box-shadow:inset 0 -2px var(--accent) }
+.open { display:flex; flex:1; height:100%; min-width:0; gap:8px; padding:0 4px 0 11px; border-radius:0; text-align:left }
+.open:is(:hover,:active):enabled { background:transparent }
+.icon { flex:none; width:16px; height:16px }
+.icon img { width:16px; height:16px; object-fit:contain }
+.loading .icon { border:2px solid var(--line); border-right-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite }
+@keyframes spin { to { transform:rotate(1turn) } }
+@media(prefers-reduced-motion:reduce) { .loading .icon { animation:none } }
+.label { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.close { width:22px; height:22px }
+.close svg { width:13px; height:13px }
+.tab.before { border-left:3px solid var(--accent) }
+.tab.after { border-right:3px solid var(--accent) }
+@media(max-width:240px) { .tab { min-width:68px; padding-right:1px } .open { padding-left:4px; gap:3px } #next,#prev { width:18px } }

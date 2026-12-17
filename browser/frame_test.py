@@ -1,59 +1,114 @@
-"""Native shell smoke test. Only runs against a temporary profile on Xvfb."""
+"""Native shell smoke test. Uses only a disposable profile and extension."""
 from pathlib import Path
 import queue
+import re
 import secrets
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 
+import session_test
 import sidebar
 import workspace
 
 
+def await_result(proc, result, deadline, profile):
+    last = 'startup'
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f'Porta stopped at {last} (exit {proc.returncode})')
+        try:
+            status = result.get(timeout=.5)
+        except queue.Empty:
+            continue
+        if status == 'ctrl-t':
+            session_test.press_ctrl_t(proc, profile)
+            continue
+        if status == 'pass':
+            action = 'Ctrl+T' if sys.platform == 'linux' else 'tab button'
+            print(f'PASS Porta native frame, session tab bar, wide/rail content resize, A/B routing, {action} and session HttpOnly cookies', flush=True)
+            return
+        if status.startswith('fail-'):
+            raise RuntimeError('Native frame check failed at ' + status[5:])
+        if status.startswith('step-'):
+            last = status[5:]
+        print('[Porta frame] ' + status, flush=True)
+    raise RuntimeError('Native frame timeout at ' + last)
+
+
 def check(binary):
     result = queue.Queue()
+    keyboard = sys.platform == 'linux'
+    sessions = session_test.SessionProbe(keyboard=keyboard)
     prefix = '/frame-' + secrets.token_hex(16) + '/'
 
     class TestHome(workspace.Home):
         def do_GET(self):
             if self.valid_host() and self.path.startswith(prefix):
-                result.put(self.path[len(prefix):])
-                return self.reply(200, b'Porta frame test')
+                status = self.path[len(prefix):]
+                if sessions.handle(self, result, status) is not False:
+                    return
+                if not re.fullmatch(r'pass|(?:step|fail)-[a-z0-9-]{1,48}', status):
+                    return self.reply(400)
+                if status == 'pass':
+                    probe = self.server.probe
+                    with probe.lock:
+                        if probe.failed or len(probe.verified) != len(workspace.SLOTS):
+                            status = 'fail-isolation'
+                self.reply(200, b'Porta frame test')
+                result.put(status)
+                return
+            if self.path in ('/a', '/b'):
+                print('[Porta frame] home-' + self.path[1], flush=True)
             super().do_GET()
 
-    with tempfile.TemporaryDirectory() as tmp, patch.object(workspace, 'Home', TestHome), \
-            workspace.serve(True) as host:
-        profile = Path(tmp) / 'profile'
-        folder = sidebar.prepare(profile, host, True)
+        def do_POST(self):
+            super().do_POST()
+            if self.path in ('/check/a', '/check/b'):
+                probe = self.server.probe
+                with probe.lock:
+                    if probe.failed:
+                        result.put('fail-isolation')
+                    elif len(probe.verified) == len(workspace.SLOTS) and not getattr(self.server, 'reported', False):
+                        self.server.reported = True
+                        result.put('cookies-ready')
+
+    with tempfile.TemporaryDirectory(prefix='porta-tabs-') as tmp, patch.object(workspace, 'Home', TestHome), \
+            workspace.serve(True, shell=True) as host:
+        profile = Path(tmp).resolve() / 'profile'
+        folder = sidebar.prepare(profile, host, True, shell=True)
         # Only the disposable extension gets this driver. No CDP or real vault.
+        bar = folder / 'tabbar.html'
+        bar.write_bytes(bar.read_bytes().replace(
+            b'</head>', b'<script defer src="tabbar_test.js"></script></head>'))
+        (folder / 'tabbar_test.js').write_bytes(Path(__file__).with_name('tabbar_test.js').read_bytes())
         panel = folder / 'panel.html'
         panel.write_bytes(panel.read_bytes().replace(
             b'</head>', b'<script defer src="frame_test.js"></script></head>'))
         driver = Path(__file__).with_suffix('.js').read_text(encoding='utf8')
-        (folder / 'frame_test.js').write_text(driver.replace('@result@', prefix), encoding='utf8')
+        driver = Path(__file__).with_name('session_test.js').read_text(encoding='utf8') + '\n' + driver
+        if not keyboard:
+            # Never send system-wide keyboard events to a user's desktop.
+            driver = 'globalThis.portaUseTabButton = true;\n' + driver
+        (folder / 'frame_test.js').write_text(driver.replace('@endpoint@', 'http://' + host + prefix), encoding='utf8')
+        with (folder / 'worker.js').open('a', encoding='utf8') as worker:
+            worker.write(f"\nfetch('http://{host}{prefix}step-worker', "
+                         "{mode:'no-cors', credentials:'omit'}).catch(() => {});\n")
         command = [binary, '--no-first-run', '--no-default-browser-check', '--disable-background-mode',
-                   '--user-data-dir=' + str(profile), '--ozone-platform=x11', '--window-size=1280,820',
+                   *workspace.omnibox_switches(sys.platform),
+                   '--user-data-dir=' + str(profile), '--window-size=1280,820',
                    '--disable-background-networking', '--proxy-server=http://127.0.0.1:1',
                    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
                    '--load-extension=' + str(folder), '--disable-extensions-except=' + str(folder),
+                   *(['--ozone-platform=x11', '--porta-window-controls'] if keyboard else []),
                    '--porta-lab-port=' + host.split(':')[1], '--porta-independent-tabs',
-                   '--porta-shell-extension=' + sidebar.extension_id(folder),
+                   '--porta-frame-test', '--porta-shell-extension=' + sidebar.extension_id(folder),
                    f'http://{host}/a', f'http://{host}/b']
         with subprocess.Popen(command) as proc:
             try:
-                for _ in range(100):
-                    if proc.poll() is not None:
-                        raise RuntimeError('Porta stopped before the native frame was ready')
-                    try:
-                        status = result.get(timeout=.5)
-                    except queue.Empty:
-                        continue
-                    if status != 'pass':
-                        raise RuntimeError('Native frame check failed at ' + status)
-                    print('PASS Porta native frame, wide/rail content resize, A/B routing and new tab')
-                    return
-                raise RuntimeError('Native frame never reported readiness')
+                await_result(proc, result, time.monotonic() + 105, profile)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
@@ -64,4 +119,7 @@ def check(binary):
 
 
 if __name__ == '__main__':
-    check(Path(sys.argv[1]).resolve(strict=True))
+    try:
+        check(Path(sys.argv[1]).resolve(strict=True))
+    except (OSError, RuntimeError) as error:
+        sys.exit(f'[Porta frame] {error}')

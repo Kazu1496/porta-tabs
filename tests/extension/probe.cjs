@@ -110,7 +110,7 @@ async function probe(tabs, win) {
       errors.add(d.message.match(/reading '(\w+)'/)?.[1] || 'TypeError');
   });
   const ext = await ses.extensions.loadExtension(join(root, 'unpacked'));
-  assert.equal(ext.version, '8.12.48.25');
+  assert.equal(ext.version, require(join(root, 'unpacked', 'manifest.json')).version);
   await wc.loadURL(fixture);
   assert.equal(wc.getTitle(), 'Passkey fixture');
   const popup = await extensionPage(ses, ext.url + ext.manifest.action.default_popup);

@@ -3,6 +3,7 @@ import contextlib
 import ctypes
 import io
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -131,9 +132,21 @@ class IndependentTabsLaunchTest(OfflineCase):
                 calls = self.execute_command.call_args_list
                 self.assertEqual(len(calls), 2 if supported else 1)
                 if supported:
-                    self.assertEqual(calls[0].args[1:3], ("xvfb-run", "-a"))
+                    self.assertEqual(calls[0].args[1:5], ("xvfb-run", "-a", "env", "PORTA_LIVE_TABS=1"))
                     self.assertEqual(calls[0].args[-2:], (builder.REPO / "browser/frame_test.py", binary))
                 self.assertIn("--isolated", calls[-1].args)
+
+    def test_windows_frame_launcher_opts_in_only_inside_private_xvfb(self):
+        script = (builder.REPO / "Porta-Test-WSL.cmd").read_text(encoding="ascii")
+        binary = "/home/porta/porta-chromium/" + probes.VERSION + "/src/out/Porta/chrome"
+        self.assertIn('set "binary=' + binary + '"', script)
+        self.assertEqual(script.count("PORTA_LIVE_TABS"), 1)
+        self.assertEqual([line for line in script.splitlines() if "--exec" in line], [
+            '"%wslExe%" -d Ubuntu-24.04 -u porta --exec /usr/bin/xvfb-run -a '
+            '/usr/bin/env PORTA_LIVE_TABS=1 /usr/bin/python3 -Bu browser/frame_test.py "%binary%" || goto failed'
+        ])
+        self.assertNotIn("build-linux.sh", script)
+        self.assertNotIn("PORTA_LIVE_TABS", (builder.REPO / "Porta.cmd").read_text())
 
     def test_live_tab_keys_are_opted_in_only_inside_xvfb(self):
         self.binary()
@@ -162,7 +175,7 @@ class IndependentTabsPatchTest(OfflineCase):
                          "1c881d1189eaaaa91ce7c24c432b67ddb1fb802655a8c5c17c19b7a40d55e5c8")
         fixture = b"// pinned source fixture\n"
         digests = {name: hashlib.sha256(fixture).hexdigest() for name in probes.SOURCES}
-        with patch.object(probes, "SOURCES", digests), \
+        with patch.object(probes, "FRAME_V1", hashlib.sha256(fixture).hexdigest()), patch.object(probes, "SOURCES", digests), \
                 patch.object(probes, "download", side_effect=lambda url, dest, digest, **kw: dest.write_bytes(fixture)) as download, \
                 patch("subprocess.run") as execute:
             probes.check_patch(self.root)
@@ -171,13 +184,37 @@ class IndependentTabsPatchTest(OfflineCase):
             self.assertIn("refs/tags/156.0.8078.80/", downloads[0].args[0])
             self.assertTrue(downloads[0].kwargs["encoded"])
             commands = [list(c.args[0]) for c in execute.call_args_list]
-            for name in ("chromium.patch", "independent-tabs.patch", "porta-shell.patch"):
+            for name in ("chromium.patch", "independent-tabs.patch", "porta-shell.patch",
+                         "porta-frame-upgrade.patch", "porta-window-controls.patch", "session-tabs.patch", "session-links.patch", "session-bar.patch",
+                         "caption.patch", "compact-frame.patch"):
                 file = probes.HERE / name
-                for options in (("--check",), (), ("--reverse", "--check")):
+                for options in (("--check",), (), ("--reverse", "--check"), ("--reverse",)):
                     self.assertIn(["git", "apply", *options, file], commands)
             self.assertLess(commands.index(["git", "apply", probes.HERE / "chromium.patch"]),
                             commands.index(["git", "apply", probes.HERE / "independent-tabs.patch"]))
             self.assertTrue(all(c.kwargs["check"] for c in execute.call_args_list))
+
+    def test_upgrade_only_for_exact_previous_frame(self):
+        frame = self.root / probes.FRAME
+        frame.parent.mkdir(parents=True)
+        for contents in (b"upstream", b"previous", b"previous-edited", b"updated"):
+            with self.subTest(contents=contents), patch.object(builder, "apply_patch") as apply, \
+                    patch.object(builder, "FRAME_V1", hashlib.sha256(b"previous").hexdigest()):
+                frame.write_bytes(contents)
+                builder.apply_shell(self.root)
+                expected = [call(self.root, probes.HERE / "porta-shell.patch")]
+                if contents == b"previous":
+                    expected.insert(0, call(self.root, probes.HERE / "porta-frame-upgrade.patch"))
+                self.assertEqual(apply.call_args_list, expected)
+
+    def test_preview_session_frames_stop_before_touching_sources(self):
+        for digest in builder.PREVIEW_SESSION_FRAMES:
+            with self.subTest(digest=digest), patch.object(builder, "source_hash", return_value=digest), \
+                    patch.object(builder, "apply_patch") as apply:
+                with self.assertRaisesRegex(RuntimeError, "旧試作版の session-tabs.patch"):
+                    builder.apply_patches(self.root)
+                apply.assert_not_called()
+                self.execute_command.assert_not_called()
 
     def test_source_integrity_failure_stops_before_patch(self):
         with patch.object(probes, "download", side_effect=RuntimeError("checksum mismatch")), \
@@ -210,7 +247,37 @@ class IndependentTabsPatchTest(OfflineCase):
             self.real_build(work, False, 1)
             self.assertEqual(apply.call_args_list, [call(work / "src", probes.HERE / "chromium.patch"),
                                                    call(work / "src", probes.HERE / "independent-tabs.patch"),
-                                                   call(work / "src", probes.HERE / "porta-shell.patch")])
+                                                   call(work / "src", probes.HERE / "porta-shell.patch"),
+                                                   call(work / "src", probes.HERE / "porta-window-controls.patch"),
+                                                   call(work / "src", probes.HERE / "session-tabs.patch"),
+                                                   call(work / "src", probes.HERE / "session-links.patch"),
+                                                   call(work / "src", probes.HERE / "session-bar.patch"),
+                                                   call(work / "src", probes.HERE / "caption.patch"),
+                                                   call(work / "src", probes.HERE / "compact-frame.patch")])
+
+    def test_reapply_checks_earlier_patch_unless_overlapping_file_is_exact(self):
+        for name, (path, digest) in builder.LINK_OVERLAPS.items():
+            for actual in (None, "edited", digest):
+                with self.subTest(name=name, actual=actual), patch.object(builder, "source_hash", return_value=actual), \
+                        patch.object(builder, "apply_patch") as apply, patch.object(builder, "run") as run:
+                    builder.apply_before_links(self.root, name)
+                    if actual == digest:
+                        apply.assert_not_called()
+                        run.assert_called_once_with(self.root, "git", "apply", "--reverse", "--check",
+                                                    "--exclude=" + path, probes.HERE / name)
+                    else:
+                        run.assert_not_called()
+                        apply.assert_called_once_with(self.root, probes.HERE / name)
+
+    def test_partial_bar_stops_before_writing(self):
+        for edited in set(builder.BAR_FILES) - {builder.FRAME}:
+            def digest(path):
+                key = path.relative_to(self.root)
+                return "edited" if key == edited else builder.BAR_FILES[key]
+            with self.subTest(path=edited), patch.object(builder, "source_hash", side_effect=digest):
+                with self.assertRaisesRegex(RuntimeError, "タブ列"):
+                    builder.apply_patches(self.root)
+                self.execute_command.assert_not_called()
 
     def test_additional_patch_conflict_never_reaches_compiler(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ), \
@@ -248,6 +315,8 @@ class IndependentTabsPatchTest(OfflineCase):
             lab = self.real_prepare(work)
             self.assertEqual((lab / "tests/partitions/tab_key.py").read_bytes(),
                              (probes.HERE / "tab_key.py").read_bytes())
+            self.assertEqual((lab / "tests/partitions/link-tabs.cjs").read_bytes(),
+                             (probes.HERE / "link-tabs.cjs").read_bytes())
             download.assert_not_called()
 
 
@@ -327,11 +396,41 @@ class IndependentTabsInputSafetyTest(OfflineCase):
         profile = self.root / "porta-tabs-fixture" / "profile"
         args = ["/fake/chrome", "--user-data-dir=" + str(profile), "--remote-debugging-port=0",
                 "--ozone-platform=x11", "--porta-independent-tabs"]
-        with patch.object(os, "getppid", return_value=300), patch.object(tab_key, "process", return_value=(args, 300)) as process:
-            tab_key.browser_process(400, str(profile))
-            for invalid_args, parent in [(args, 301), *[(args[:i] + args[i + 1:], 300) for i in range(1, len(args))]]:
-                with self.subTest(args=invalid_args, parent=parent):
-                    process.return_value = invalid_args, parent
+        with patch.object(os, "getppid", return_value=300), patch.object(tab_key, "process") as process:
+            for invalid_args, parent in [(args, 301), *[(args[:i] + args[i + 1:], 300) for i in range(1, len(args))],
+                                         (args + ["--user-data-dir=/other"], 300), (args + ["--type=renderer"], 300),
+                                         (args + ["--ozone-platform=wayland"], 300), (args + ["--"], 300)]:
+                os.environ["PORTA_TEST_BROWSER_ARGV"] = json.dumps(invalid_args)
+                for observed in (invalid_args, [" ".join(invalid_args)]):
+                    with self.subTest(args=observed, parent=parent):
+                        process.return_value = observed, parent
+                        with self.assertRaises(RuntimeError):
+                            tab_key.browser_process(400, str(profile))
+        self.library.assert_not_called()
+
+    def test_linux_chromium_process_title_matches_complete_harness_launch(self):
+        profile = self.root / "porta-tabs-toIA8P" / "profile"
+        args = ["/fake/chrome", "--user-data-dir=" + str(profile), "--remote-debugging-port=0",
+                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
+                "--ozone-platform=x11", "--porta-independent-tabs", "http://localhost:1234/a"]
+        title = " ".join(args)
+        os.environ["PORTA_TEST_BROWSER_ARGV"] = json.dumps(args)
+        with patch.object(os, "getppid", return_value=300), patch.object(tab_key, "process") as process:
+            for observed in (args, [title]):
+                with self.subTest(fields=len(observed)):
+                    process.return_value = observed, 300
+                    tab_key.browser_process(400, str(profile))
+            for observed in ([], [title[:-1]], [title + " --unknown"], [title.replace("chrome", "other")],
+                             [title.replace("profile", "foreign")], title.split(" "), [title, "--extra"]):
+                with self.subTest(observed=observed):
+                    process.return_value = observed, 300
+                    with self.assertRaisesRegex(RuntimeError, "launch record mismatch"):
+                        tab_key.browser_process(400, str(profile))
+            process.return_value = [title], 300
+            # An option embedded in a different argument cannot satisfy the guard.
+            combined = args[:3] + [" ".join(args[3:6])] + args[6:]
+            for record in ("null", "[]", "[1]", json.dumps([title]), json.dumps(combined)):
+                with self.subTest(record=record), patch.dict(os.environ, PORTA_TEST_BROWSER_ARGV=record):
                     with self.assertRaises(RuntimeError):
                         tab_key.browser_process(400, str(profile))
         self.library.assert_not_called()
@@ -347,6 +446,26 @@ class IndependentTabsInputSafetyTest(OfflineCase):
             with self.assertRaisesRegex(RuntimeError, "wrong browser"):
                 tab_key.main()
             send.assert_not_called()
+        self.library.assert_not_called()
+
+    def test_link_menu_checks_display_and_target_before_input(self):
+        self.isolated_display()
+        profile = "/tmp/porta-tabs-fixture/profile"
+        argv = ["tab_key", "--link-menu", "--browser-pid", "400", "--profile", profile]
+        with patch.object(tab_key, "send_test_keys") as send, patch.object(tab_key, "browser_process") as guard:
+            with patch.object(sys, "argv", argv + ["--check-only"]):
+                tab_key.main()
+                guard.assert_not_called()
+                send.assert_not_called()
+            with patch.object(sys, "argv", argv):
+                guard.side_effect = RuntimeError("wrong browser")
+                with self.assertRaisesRegex(RuntimeError, "wrong browser"):
+                    tab_key.main()
+                send.assert_not_called()
+                guard.side_effect = None
+                tab_key.main()
+                self.assertEqual(guard.call_args_list, [call(400, profile)] * 2)
+                send.assert_called_once_with(":99", 400, link_menu=True)
         self.library.assert_not_called()
 
     def test_native_connection_failure_never_emits_key_events(self):

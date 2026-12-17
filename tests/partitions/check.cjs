@@ -8,12 +8,14 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { virtualPasskey } = require('../passkey-lab/virtual.cjs');
+const { checkLinks } = require('./link-tabs.cjs');
 const { chromium } = require('playwright-core');
 
 const [mode, binary, official] = process.argv.slice(2);
 assert.ok(['stock', 'isolated'].includes(mode) && binary && official);
 const isolated = mode === 'isolated';
 const core = official === '--core-only';
+const expectedVersion = core ? null : require(resolve(official, 'manifest.json')).version;
 const liveTabs = process.env.PORTA_LIVE_TABS === '1';
 const python = process.env.PYTHON || 'python3';
 const tabKey = join(__dirname, 'tab_key.py');
@@ -43,6 +45,13 @@ const server = createServer((req, res) => {
       'Set-Cookie',
       'fixture=' + req.url.at(-1) + '; Path=/; HttpOnly; Max-Age=1800; SameSite=Strict',
     );
+    return res.end();
+  }
+  if (req.url === '/link-cookie')
+    return res.end(req.headers.cookie?.match(/(?:^|; )link=([a-z-]+)/)?.[1] || '');
+  const action = req.url.match(/^\/link-cookie\/([a-z-]+)$/);
+  if (action && req.method === 'POST') {
+    res.setHeader('Set-Cookie', 'link=' + action[1] + '; Path=/; HttpOnly; SameSite=Strict');
     return res.end();
   }
   if (req.url === '/popup-return') {
@@ -158,6 +167,18 @@ async function checkPopup([a, b, plain], expected, port) {
 
 // Exercise the browser command, not Playwright newPage or renderer key events.
 // The helper refuses non-private displays and windows outside this child process.
+function browserKeys(proc, profile, ...options) {
+  return promisify(execFile)(python, [tabKey, '--browser-pid', String(proc.pid), '--profile', profile, ...options], {
+    env: { ...process.env, PORTA_TEST_BROWSER_ARGV: JSON.stringify(proc.spawnargs) },
+    timeout: 10000,
+  });
+}
+
+function linksFrom(source, peer, expected, peerExpected, proc, profile, temporary = false) {
+  return checkLinks({ source, peer, expected, peerExpected, server, inspect, verify, temporary, isolated,
+    menu: liveTabs ? () => browserKeys(proc, profile, '--link-menu') : undefined });
+}
+
 async function checkLiveTabs(browser, proc, profile, tabs, expected, origin, baseline) {
   const [a, b, plain] = tabs;
   const opened = [];
@@ -167,9 +188,7 @@ async function checkLiveTabs(browser, proc, profile, tabs, expected, origin, bas
     const before = new Set(allPages());
     const [tab] = await Promise.all([
       plain.context().waitForEvent('page', { timeout: 10000 }),
-      promisify(execFile)(python, [tabKey, '--browser-pid', String(proc.pid), '--profile', profile], {
-        timeout: 10000,
-      }),
+      browserKeys(proc, profile),
     ]);
     opened.push(tab);
     assert.deepEqual(allPages().filter((page) => !before.has(page)), [tab], 'Ctrl+T must open one tab');
@@ -205,6 +224,7 @@ async function checkLiveTabs(browser, proc, profile, tabs, expected, origin, bas
     await verify(first, 'new first after second write', isolated ? 'a' : 'b');
     await verify(second, 'new second after write', 'b');
     await originalTabs('b');
+    await linksFrom(first, second, isolated ? 'a' : 'b', 'b', proc, profile, true);
     await first.bringToFront();
     await virtualPasskey(first, second);
     await first.bringToFront();
@@ -249,7 +269,7 @@ async function run(root, control, restart) {
   fs.rmSync(active, { force: true });
   const dirs = core ? control : [control, resolve(official)].join(',');
   const proc = spawn(
-    resolve(binary),
+    liveTabs ? fs.realpathSync(binary) : resolve(binary),
     [
       '--user-data-dir=' + profile,
       '--remote-debugging-port=0',
@@ -289,7 +309,7 @@ async function run(root, control, restart) {
       await sleep(100);
     }
     assert.ok(endpoint, 'Browser startup timeout');
-    const browser = await chromium.connectOverCDP(endpoint, { timeout: 12000, noDefaults: true });
+    const browser = await chromium.connectOverCDP(endpoint, { timeout: core ? 12000 : 30000, noDefaults: true });
     const pages = () =>
       labels.map((id) =>
         browser
@@ -324,6 +344,7 @@ async function run(root, control, restart) {
     for (const t of info) {
       assert.deepEqual(t.ids, ids);
       assert.equal(t.windowId, info[0].windowId);
+      assert.equal(t.officialVersion, expectedVersion);
       if (core) assert.equal(t.official, null);
       else assert.ok(t.official && t.official === info[0].official);
       assert.equal(t.previous, t === info[0] && !restart ? null : 'shared');
@@ -373,6 +394,7 @@ async function run(root, control, restart) {
       'including identical URLs and cross-site return',
     );
     if (!restart) {
+      await linksFrom(a, b, expected[0], expected[1], proc, profile);
       await checkPopup(tabs, expected, port);
       for (const tab of [a, b]) {
         await tab.bringToFront();

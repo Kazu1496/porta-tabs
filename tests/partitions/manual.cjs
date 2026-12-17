@@ -27,7 +27,7 @@ async function main(binary, profile) {
       { stdio: 'ignore' },
     );
     const [code] = await once(browser, 'exit');
-    if (code !== 0) throw Error('検証版を起動できません。WSLg とサンドボックスを確認してください。');
+    if (code !== 0) throw Error('検証版を起動できません。画面とブラウザの実行環境を確認してください。');
   } finally {
     clearTimeout(timer);
     stop();

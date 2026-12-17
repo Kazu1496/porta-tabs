@@ -19,9 +19,13 @@
 #entry button { white-space: nowrap; flex-shrink: 0 }
 #blank #status[data-blocked], #error, #saveError { color: #a52b43 }
 #error:not(:empty) { margin: 0 auto 14px; font-size: 13px }
-#info, #bookmark { width: min(410px, calc(100% - 24px)); border: 1px solid #e3e6ef; border-radius: 16px; padding: 22px; color: #1c2035; box-shadow: 0 12px 48px #14173225 }
-#info::backdrop, #bookmark::backdrop { background: #18193366 }
+#info, #bookmark, #onePassword { width: min(410px, calc(100% - 24px)); border: 1px solid #e3e6ef; border-radius: 16px; padding: 22px; color: #1c2035; box-shadow: 0 12px 48px #14173225 }
+#info::backdrop, #bookmark::backdrop, #onePassword::backdrop { background: #18193366 }
 dialog h2 { font-size: 18px }
+#onePassword h3 { display: block; color: inherit; margin: 16px 0 0; font-size: 14px }
+#onePassword p { margin: 6px 0 10px; font-size: 13px; line-height: 1.6 }
+#onePassword #passwordStore { width: 100% }
+#storeError { color: #a52b43 }
 dialog #message, #saveError { margin: 16px 0; font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; white-space: pre-wrap }
 dialog form[method], #saveSite div { display: flex; justify-content: flex-end; gap: 8px }
 dialog button { padding: 10px 14px }
@@ -90,3 +94,76 @@ dialog button { padding: 10px 14px }
 .compact #tabs { scrollbar-width: none }
 .shell dialog { padding: 15px }
 .shell dialog button { padding: 9px 11px; font-size: 13px }
+
+/* Editing is available at full sidebar width. The rail only navigates. */
+.shell:not(.compact) .groupHeader { display: flex; align-items: center; margin: 9px 0 3px; gap: 2px }
+.shell:not(.compact) #strip .groupHeader button.fold { flex: 1; min-width: 0; margin: 0; padding-right: 4px }
+.shell #tabs .fold h3 { display: block; text-align: left; text-overflow: ellipsis }
+.shell #strip .tabGroup { border-radius: 9px }
+.shell #strip .tabGroup.dropTarget { background: #423e72; box-shadow: inset 0 0 0 1px #a8a2ff }
+.shell #strip .moving { opacity: .5 }
+.shell #strip .organizeAction {
+  width: 27px; height: 28px; padding: 0; justify-content: center; color: #b6bad4; margin-right: 3px;
+}
+.shell #strip .organizeAction svg { width: 15px; height: 15px }
+.shell #strip :is(.site, .sessionHeading) .organizeAction svg { stroke-width: 4; width: 17px }
+.shell #strip .organizeAction:hover, .shell #strip .organizeAction:focus-visible { color: #fff; background: #ffffff1f }
+.shell #strip .groupHeader .organizeAction { color: #999fc2 }
+.shell #strip .siteName { padding-right: 3px }
+.shell #strip .site .dismiss { padding: 0 5px; margin-right: 2px }
+.compact #strip :is(#addSection,.organizeAction) { display: none }
+.compact #strip .siteName { padding-right: 0 }
+.shell dialog.organize {
+  box-sizing: border-box; width: calc(100% - 16px); max-width: 340px; max-height: calc(100% - 24px);
+  border: 1px solid #e4e5f0; border-radius: 15px; padding: 15px 13px;
+  color: #202239; box-shadow: 0 10px 40px #080a2580;
+}
+.organize::backdrop { background: #10132688 }
+.organize h2 { font-size: 15px; margin-bottom: 12px }
+.organize label:not([hidden]) { display: block; margin: 12px 0; font-size: 12px; color: #535978 }
+.organize :is(input,select) {
+  display: block; width: 100%; padding: 8px; border: 1px solid #d9dcef; border-radius: 7px;
+  margin-top: 5px; background: #fafbff; color: #202239; font-size: 14px;
+}
+.organize p:not(:empty) { font-size: 12px; color: #585f7c; line-height: 1.65; margin: 10px 0; overflow-wrap: anywhere }
+.organize #sectionError { color: #ac2f46 }
+.organize .actions { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 16px; flex-wrap: wrap }
+.shell .organize button { font-size: 12px; padding: 9px 7px; border-radius: 7px }
+.organize #deleteSection { color: #ae3147; margin-right: auto }
+.organize button.danger { background: #ae3147; color: white }
+#destinations button { width: 100%; justify-content: flex-start; overflow-wrap: anywhere; text-align: left; font-size: 13px }
+#destinations button:disabled { color: #5146bf; background: #eeecff; cursor: default }
+#destinations button:disabled::after { content: '✓'; margin-left: auto }
+#cancelMove { margin: 10px 0 0 auto }
+#movingTab { max-height: 3.3em; overflow: hidden }
+
+.panel .sessionHeading {
+  display: flex; align-items: center; justify-content: space-between;
+  min-height: 34px; padding: 1px 3px 1px 10px; gap: 3px; font-size: 12px; color: #e3e4fb;
+}
+.shell #strip .sessionHeading .addTab {
+  height: 30px; width: 32px; justify-content: center; padding: 0;
+  color: #d5d3ff; background: #373953;
+}
+.shell #strip .sessionHeading .addTab:hover { background: #514e7d }
+.shell #strip .addTab svg { width: 16px }
+.shell:not(.compact) .session .site { margin-left: 9px }
+.compact .sessionHeading { justify-content: center; padding: 0 }
+.compact .sessionHeading strong { display: none }
+.compact .sessionHeading:not(:has(button)) { min-height: 1px }
+.panel .sessionHeading strong { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+
+/* The horizontal tab bar owns individual pages on current shell builds. */
+.withBar #strip .sessionRow .mini { color: var(--accent); background: #ffffff10; border: 1px solid #ffffff12; border-radius: 8px }
+.withBar #strip .chosen .mini { background: var(--accent); color: #202239 }
+.withBar #strip .sessionRow .mini svg { width: 16px; height: 16px; stroke-width: 1.8 }
+.withBar #strip .sessionRow .tabCount { margin-left: auto; color: #cacde2; font: 12px system-ui; font-variant-numeric: tabular-nums }
+.withBar #strip .sessionRow .siteName { padding-left: 9px; gap: 9px }
+.withBar #strip .sessionRow .siteTitle { font-size: 13px }
+.withBar #strip .fold b, .withBar.compact #strip .tabCount { display: none }
+.withBar.compact #strip .sessionRow .siteName { padding: 0; gap: 0 }
+.withBar.compact #strip .sessionRow .mini { height: 30px; width: 30px }
+#savedList { display: grid; grid-template-columns: minmax(0,1fr) 30px; align-items: center; gap: 4px; margin: 12px 0 }
+#savedList p { font-size: 12px; grid-column: 1/-1 }
+#savedList button { text-align: left; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+#savedList svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2 }

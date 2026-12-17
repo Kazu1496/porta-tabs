@@ -1,12 +1,18 @@
 # Chromium の標準タブでサイトの保存先だけを分ける実験
 
-前回の [固定 A/B タブ版](chromium.patch) では、WSL2 で保存領域の分離と再起動の自動テストに合格し、利用者が 1Password のパスキー認証に成功しました。今回の [追加パッチ](independent-tabs.patch) はソースへの適用・取り消しと標準版での比較試験まで確認済みです。追加パッチを組み込んだ実行ファイルは未検証です。配布中の Porta 0.6.1 に変更はありません。
+前回の [固定 A/B タブ版](chromium.patch) では、WSL2 で保存領域の分離と再起動の自動テストに合格し、利用者が 1Password のパスキー認証に成功しました。今回の [リンク継承パッチ](session-links.patch) はソースへの適用・取り消しと標準版での比較試験まで確認済みです。リンク継承を組み込んだ実行ファイルは未検証です。配布中の Porta 0.6.1 に変更はありません。
 
 ## 保存タブのホーム
 
 [Porta.cmd またはメニュー 8](WSL.md) は従来の固定 A/B の保存領域を専用プロファイルで使用します。ホーム画面は同じ名前で異なる値の HttpOnly Cookie を設定し、両タブが書き込みを確認した後で再読してから検索欄を有効にします。ブラウザの履歴や拡張の保存先は共通です。標準 Chrome の同一コンテキストでの拒否と別コンテキストでの成功は CI で確認し、変更版自体の保存領域は専用ビルドの E2E で検証します。
 
-## 新しい一時タブの実験
+## 常設サイドバーでのセッション継承
+
+常設版では画面上部の横タブ列の ＋ や Ctrl+T、Web ページ内で新しいタブに開く HTTP / HTTPS リンクは元のセッションの保存領域を使います。リンク元のタブが「仕事用」なら新しいタブも「仕事用」です。リンク先の URL が「個人用」で開いているページと一致しても所属は変わりません。各セクションの「＋」はそのセクションに独立した一時セッションを作ります。
+
+[横タブ列のパッチ](session-bar.patch) は常設サイドバーと同じ拡張の別ビューをアドレスバー上に配置します。表示対象は現在のウィンドウで選択中のタブとセッション ID が同じタブです。標準版での `xvfb-run -a node browser/tabbar.e2e.cjs "$BROWSER"` はテスト用のセッション ID を割り当てて表示と操作を検査します。実際のセッション ID、ネイティブの配置と Cookie は変更版の `frame_test.py` で検査します。
+
+## 常設サイドバーを使わない一時タブの実験
 
 [WSL のメニュー 7](WSL.md) または専用プロファイルと `--porta-independent-tabs` を指定した起動が対象です。通常ウィンドウで Ctrl+T または ＋ から空の新規タブを作る経路で、ブラウザがランダムな UUID を割り当てます。タブごとの保存領域はメモリ上に置きます。起動時の空白タブは共有領域です。拡張設定はプロファイル単位です。履歴やダウンロードなどを含めた完全なプライバシー分離は提供しません。
 
@@ -53,7 +59,9 @@ python tests/partitions/run.py --stock
 
 最初に公式拡張を読み込まずに保存領域・ポップアップ・検証用拡張・仮想パスキー・再起動を検査します。次に Web Store の配布物を検証し、別の一時プロファイルで公式拡張を含めた同じ検査とワーカーの起動確認を行います。配布物の変更や取得失敗は全体の失敗として扱います。`--stock` または `--isolated 実行ファイル` に `--core-only` を追加すると最初の段階だけ再実行できます。
 
-GitHub Actions の **Chromium source patch and stock control** は上記を手動実行します。ソース 4 ファイルへのパッチ適用と標準版での比較が対象です。製品の必須 CI からは独立しています。
+GitHub Actions の **Chromium source patch and stock control** は上記を手動実行します。固定版ソースへのパッチ適用と標準版での比較が対象です。製品の必須 CI からは独立しています。
+
+リンクの検査では、別タブ指定、Ctrl（Mac は Command）＋クリック、中央クリック、`window.open` の `noopener`、別サイト経由のリダイレクトを試します。専用の Xvfb では右クリックの「新しいタブで開く」も実行します。同一サイトへの初回リクエストの HttpOnly Cookie、子タブから親への書き込み、さらに開いたタブでの継続を調べます。別サイトから戻るときは SameSite 属性を考慮し、到着後に保存領域を検査します。標準版では全タブの共有、変更版では同じセッション内の共有と別セッションの分離を期待します。
 
 ### 変更版の検証
 
@@ -70,13 +78,25 @@ git apply --check "$PORTA/tests/partitions/independent-tabs.patch"
 git apply "$PORTA/tests/partitions/independent-tabs.patch"
 git apply --check "$PORTA/tests/partitions/porta-shell.patch"
 git apply "$PORTA/tests/partitions/porta-shell.patch"
+git apply --check "$PORTA/tests/partitions/porta-window-controls.patch"
+git apply "$PORTA/tests/partitions/porta-window-controls.patch"
+git apply --check "$PORTA/tests/partitions/session-tabs.patch"
+git apply "$PORTA/tests/partitions/session-tabs.patch"
+git apply --check "$PORTA/tests/partitions/session-links.patch"
+git apply "$PORTA/tests/partitions/session-links.patch"
+git apply --check "$PORTA/tests/partitions/session-bar.patch"
+git apply "$PORTA/tests/partitions/session-bar.patch"
+git apply --check "$PORTA/tests/partitions/caption.patch"
+git apply "$PORTA/tests/partitions/caption.patch"
+git apply --check "$PORTA/tests/partitions/compact-frame.patch"
+git apply "$PORTA/tests/partitions/compact-frame.patch"
 gn gen out/Porta --args='is_debug=false symbol_level=0'
 autoninja -C out/Porta chrome
-xvfb-run -a python3 -B "$PORTA/browser/frame_test.py" "$PWD/out/Porta/chrome"
+xvfb-run -a env PORTA_LIVE_TABS=1 python3 -B "$PORTA/browser/frame_test.py" "$PWD/out/Porta/chrome"
 xvfb-run -a env PORTA_LIVE_TABS=1 python3 "$PORTA/tests/partitions/run.py" --isolated "$PWD/out/Porta/chrome"
 ```
 
-Xvfb を使わない場合は先頭の `xvfb-run -a env PORTA_LIVE_TABS=1` を外します。その場合、Ctrl+T で追加するタブの試験は省略されます。Windows では chrome.exe、Mac では Chromium.app 内の実行ファイルを指定します。分離テストは指定された実行ファイルだけを使い、標準版に自動で切り替わることはありません。パッチに含まれる上流のソース断片には [Chromium のライセンス](LICENSE.chromium) が適用されます。
+[常設版のセッション](WSL.md#同じセッションでタブを追加する)の検査には Xvfb が必要です。Xvfb を使わない場合は `frame_test.py` を省き、`run.py` の先頭の `xvfb-run -a env PORTA_LIVE_TABS=1` を外します。その場合、Ctrl+T、一時セッションと右クリックメニューの試験は省略されます。Windows では chrome.exe、Mac では Chromium.app 内の実行ファイルを指定します。分離テストは指定された実行ファイルだけを使い、標準版に自動で切り替わることはありません。パッチに含まれる上流のソース断片には [Chromium のライセンス](LICENSE.chromium) が適用されます。
 
 ### GitHub Actions でビルドする場合
 

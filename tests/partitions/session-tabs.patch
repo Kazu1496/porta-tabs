@@ -1,0 +1,233 @@
+diff --git a/chrome/browser/extensions/extension_tab_util.cc b/chrome/browser/extensions/extension_tab_util.cc
+--- a/chrome/browser/extensions/extension_tab_util.cc
++++ b/chrome/browser/extensions/extension_tab_util.cc
+@@ -14,4 +14,5 @@
+
+ #include "base/auto_reset.h"
++#include "base/command_line.h"
+ #include "base/containers/fixed_flat_set.h"
+ #include "base/hash/hash.h"
+@@ -51,5 +52,7 @@
+ #include "content/public/browser/navigation_controller.h"
+ #include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_process_host.h"
++#include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/web_contents.h"
+ #include "extensions/browser/extension_function.h"
+@@ -365,4 +368,15 @@
+   api::tabs::Tab tab_object;
+   tab_object.id = GetTabIdForExtensions(*contents);
++  const auto* command = base::CommandLine::ForCurrentProcess();
++  if (extension && command->HasSwitch("porta-independent-tabs") &&
++      command->HasSwitch("porta-lab-port") &&
++      extension->id() == command->GetSwitchValueASCII("porta-shell-extension")) {
++    auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
++    if (profile->IsRegularProfile() && !profile->IsGuestSession() &&
++        !profile->IsOffTheRecord()) {
++      tab_object.session_id = PortaSessionId(
++          contents->GetPrimaryMainFrame()->GetStoragePartition()->GetConfig());
++    }
++  }
+   tab_object.index = tab_index;
+   tab_object.window_id = GetWindowIdOfTab(contents);
+diff --git a/chrome/browser/ui/browser_commands.cc b/chrome/browser/ui/browser_commands.cc
+--- a/chrome/browser/ui/browser_commands.cc
++++ b/chrome/browser/ui/browser_commands.cc
+@@ -1397,4 +1397,10 @@
+   if (WindowFeatureController::From(browser)->SupportsWindowFeature(
+           WindowFeatureController::WindowFeature::kFeatureTabStrip)) {
++    if (context == NewTabTypes::kNewTabCommand &&
++        base::CommandLine::ForCurrentProcess()->HasSwitch("porta-shell-extension")) {
++      if (auto* child = AddPortaChild(browser, std::nullopt)) {
++        return *child;
++      }
++    }
+     return *AddAndReturnTabAt(browser, GURL(), -1, /*foreground=*/true,
+                               std::nullopt, /*pinned=*/false, window_action);
+diff --git a/chrome/browser/ui/browser_tabstrip.cc b/chrome/browser/ui/browser_tabstrip.cc
+--- a/chrome/browser/ui/browser_tabstrip.cc
++++ b/chrome/browser/ui/browser_tabstrip.cc
+@@ -24,7 +24,10 @@
+ #include "chrome/common/url_constants.h"
+ #include "chrome/common/webui_url_constants.h"
++#include "components/sessions/content/session_tab_helper.h"
+ #include "components/tab_groups/tab_group_id.h"
+ #include "content/public/browser/navigation_entry.h"
++#include "content/public/browser/render_frame_host.h"
+ #include "content/public/browser/render_view_host.h"
++#include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/storage_partition_config.h"
+ #include "content/public/browser/web_contents.h"
+@@ -45,5 +48,5 @@
+ <meta http-equiv="Content-Security-Policy"
+       content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+-<title>一時的な独立タブ — Porta</title>
++<title>新しいタブ — Porta</title>
+ <style>
+   * { box-sizing: border-box; }
+@@ -86,12 +89,12 @@
+     <span>Porta</span>
+   </div>
+-  <h1>一時的な独立タブ</h1>
+-  <p class="intro">このタブだけのログイン状態で、サイトを開けます。</p>
++  <h1>新しいタブ</h1>
++  <p class="intro">同じセッションのタブでログイン状態を共有します。</p>
+   <div class="keys" aria-label="Control と L キー"><kbd>Ctrl</kbd><span>+</span><kbd>L</kbd></div>
+   <p class="hint">アドレスバーに URL や検索したい言葉を入力してください。</p>
+   <dl>
+-    <dt>Cookie</dt><dd>他の独立タブとは別に管理されます。</dd>
++    <dt>Cookie</dt><dd>別のセッションとは分けて管理します。</dd>
+     <dt>1Password</dt><dd>共通の設定を使います。</dd>
+-    <dt>一時タブ</dt><dd>復元の対象外です。必要な内容は閉じる前に保存してください。</dd>
++    <dt>一時セッション</dt><dd>復元の対象外です。必要な内容は閉じる前に保存してください。</dd>
+   </dl>
+ </main>
+@@ -163,4 +166,53 @@
+ }
+
++content::WebContents* AddPortaChild(BrowserWindowInterface* browser,
++                                    std::optional<int> source_id) {
++  const auto* command = base::CommandLine::ForCurrentProcess();
++  const auto shell = command->GetSwitchValueASCII("porta-shell-extension");
++  if (shell.size() != 32 ||
++      shell.find_first_not_of("abcdefghijklmnop") != std::string::npos ||
++      !command->HasSwitch("porta-lab-port") ||
++      !command->HasSwitch("porta-independent-tabs") ||
++      browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL ||
++      !browser->GetProfile()->IsRegularProfile() ||
++      browser->GetProfile()->IsOffTheRecord() ||
++      browser->GetProfile()->IsGuestSession() ||
++      web_app::AppBrowserController::From(browser)) {
++    return nullptr;
++  }
++
++  auto* tabs = browser->GetTabStripModel();
++  auto* source = tabs->GetActiveWebContents();
++  if (source_id) {
++    source = nullptr;
++    for (int i = 0; i < tabs->count(); ++i) {
++      auto* candidate = tabs->GetWebContentsAt(i);
++      if (sessions::SessionTabHelper::IdForTab(candidate).id() == *source_id) {
++        source = candidate;
++        break;
++      }
++    }
++  }
++  if (!source || source->GetBrowserContext() != browser->GetProfile()) {
++    return nullptr;
++  }
++  const auto& config =
++      source->GetPrimaryMainFrame()->GetStoragePartition()->GetConfig();
++  if (PortaSessionId(config) == "porta:other") {
++    return nullptr;
++  }
++
++  // Share the storage partition without an opener relationship.
++  GURL url("data:text/html;charset=utf-8;base64," +
++           base::Base64Encode(kPortaStartPage));
++  NavigateParams params(browser, url, ui::PAGE_TRANSITION_TYPED);
++  params.porta_lab_partition = config;
++  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  params.web_app_navigation_data.emplace();
++  params.web_app_navigation_data->SetNavigationCapturingForceOff(true);
++  Navigate(&params);
++  return params.navigated_or_inserted_contents;
++}
++
+ void AddTabAt(BrowserWindowInterface* browser,
+               const GURL& url,
+diff --git a/chrome/browser/ui/browser_tabstrip.h b/chrome/browser/ui/browser_tabstrip.h
+--- a/chrome/browser/ui/browser_tabstrip.h
++++ b/chrome/browser/ui/browser_tabstrip.h
+@@ -29,4 +29,8 @@
+
+ namespace chrome {
++
++// A missing ID requests the active tab. An invalid source never opens a tab.
++content::WebContents* AddPortaChild(BrowserWindowInterface* browser,
++                                    std::optional<int> source_id);
+
+ // Adds a tab to the tab strip of the specified browser and loads |url| into it.
+diff --git a/chrome/browser/ui/navigator/browser_navigator_params.h b/chrome/browser/ui/navigator/browser_navigator_params.h
+--- a/chrome/browser/ui/navigator/browser_navigator_params.h
++++ b/chrome/browser/ui/navigator/browser_navigator_params.h
+@@ -14,4 +14,5 @@
+ #include "base/memory/scoped_refptr.h"
+ #include "base/time/time.h"
++#include "base/uuid.h"
+ #include "build/android_buildflags.h"
+ #include "build/build_config.h"
+@@ -48,4 +49,21 @@
+ struct OpenURLParams;
+ }  // namespace content
++
++// Recognize only the partitions assigned by Porta's browser paths.
++inline std::string PortaSessionId(const content::StoragePartitionConfig& config) {
++  if (config.fallback_to_partition_domain_for_blob_urls() ==
++      content::StoragePartitionConfig::FallbackMode::kNone) {
++    const auto& name = config.partition_name();
++    if (config.partition_domain() == "portalab" && !config.in_memory() &&
++        (name == "personal" || name == "work")) {
++      return "porta:" + name;
++    }
++    if (config.partition_domain() == "portatabs" && config.in_memory() &&
++        base::Uuid::ParseLowercase(name).is_valid()) {
++      return "porta:temporary:" + name;
++    }
++  }
++  return "porta:other";
++}
+
+ // Parameters that tell Navigate() what to do.
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -44,4 +44,5 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/stringprintf.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -501,13 +502,15 @@
+     const auto& config = contents->GetPrimaryMainFrame()
+                              ->GetStoragePartition()->GetConfig();
+-    if (config.partition_domain() == "portalab") {
+-      if (config.partition_name() == "personal") {
+-        return u"個人用";
+-      }
+-      if (config.partition_name() == "work") {
+-        return u"仕事用";
+-      }
+-    }
+-    return config.partition_domain() == "portatabs" ? u"一時タブ" : u"通常";
++    const auto id = PortaSessionId(config);
++    if (id == "porta:personal") {
++      return u"個人用";
++    }
++    if (id == "porta:work") {
++      return u"仕事用";
++    }
++    if (id.starts_with("porta:temporary:")) {
++      return u"一時セッション · " + base::ASCIIToUTF16(id.substr(id.size() - 6));
++    }
++    return u"通常";
+   }
+
+@@ -589,4 +592,16 @@
+       compact_ = url.ref() == "rail";
+       SetReady(true);
++    } else if (ready_ && url.ref().starts_with("child-")) {
++      // Resolve the tab again in this window in case it moved or closed.
++      const auto request = url.ref().substr(6);
++      const auto separator = request.find('-');
++      int tab_id = 0;
++      int sequence = 0;
++      if (separator != std::string_view::npos &&
++          base::StringToInt(request.substr(0, separator), &tab_id) &&
++          base::StringToInt(request.substr(separator + 1), &sequence) &&
++          tab_id > 0 && sequence > 0) {
++        chrome::AddPortaChild(owner_->browser(), tab_id);
++      }
+     } else if (ready_ && url.ref().starts_with("new-") &&
+                base::CommandLine::ForCurrentProcess()->HasSwitch(
