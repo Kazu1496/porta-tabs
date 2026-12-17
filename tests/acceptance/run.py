@@ -151,16 +151,19 @@ def linux_suites(binary, crx, directory):
                     verifier["unpack_verified"](crx, extension)
                 else:
                     verifier["unpack"](extension)
-            # A separate X server, home directory and disposable profiles for each suite.
-            home = directory / key
-            home.mkdir()
-            env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
-                   "XDG_CACHE_HOME": str(home / ".cache"), "PYTHON": sys.executable,
-                   "PATH": str(ROOT / "node_modules/.bin") + os.pathsep + os.environ["PATH"]}
-            prefix = ["xvfb-run", "-a"]
-            if key in {"stock", "omnibox"}:
-                prefix += ["env", "PORTA_LIVE_TABS=1"]
-            outcome = verdict(key, *execute([*prefix, *command], 240, env))
+            # Electron creates userData under os.tmpdir(), not HOME. Scope
+            # both to this invocation and release them even on a failed run.
+            # Avoid nesting TMPDIR under the report workspace. Chromium's
+            # SingletonSocket path must fit in the Unix socket address.
+            with tempfile.TemporaryDirectory(prefix="porta-", dir=directory.parent) as tmp:
+                home = Path(tmp)
+                env = {**os.environ, "HOME": tmp, "TMPDIR": tmp, "XDG_CONFIG_HOME": str(home / ".config"),
+                       "XDG_CACHE_HOME": str(home / ".cache"), "PYTHON": sys.executable,
+                       "PATH": str(ROOT / "node_modules/.bin") + os.pathsep + os.environ["PATH"]}
+                prefix = ["xvfb-run", "-a"]
+                if key in {"stock", "omnibox"}:
+                    prefix += ["env", "PORTA_LIVE_TABS=1"]
+                outcome = verdict(key, *execute([*prefix, *command], 240, env))
         except (OSError, subprocess.CalledProcessError, RuntimeError, zipfile.BadZipFile) as exc:
             print(str(exc), file=sys.stderr)
             outcome = result("BLOCKED", "依存ツールまたは検証済み拡張を利用できません")

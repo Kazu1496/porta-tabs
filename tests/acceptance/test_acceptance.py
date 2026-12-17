@@ -64,6 +64,32 @@ class AcceptanceTests(unittest.TestCase):
                         bad = output_for(batch, json.dumps(dict(sample, p95Ms=value)))
                         self.assertEqual(run.verdict("bar", 0, bad, 1)["status"], "FAIL")
 
+    def test_suite_profiles_are_disposable_on_success_and_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            marker = root / "keep"
+            marker.touch()
+            profiles = []
+
+            def execute(command, timeout, env):
+                home = Path(env["HOME"])
+                self.assertEqual(env["HOME"], env["TMPDIR"])
+                self.assertEqual(home.parent, root)
+                self.assertNotIn(home, profiles)
+                profiles.append(home)
+                (home / "synthetic-profile").mkdir()
+                if len(profiles) == 2:
+                    raise OSError("fixture")
+                return 0, "\n".join(run.PROOFS["home"]), 1
+
+            with patch.object(run.subprocess, "check_output", return_value="Chrome " + run.PIN), \
+                    patch.object(run, "execute", side_effect=execute), redirect_stdout(StringIO()), \
+                    redirect_stderr(StringIO()):
+                suites = run.linux_suites("chrome", None, root / "porta-acceptance-fixture")
+                for status in ("PASS", "BLOCKED"):
+                    self.assertEqual(next(suites)[1]["status"], status)
+                    self.assertEqual(list(root.iterdir()), [marker])
+
     def test_native_stages(self):
         frame, core, worker = run.NATIVE.values()
         for code, markers, expected in (
