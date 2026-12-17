@@ -1,11 +1,13 @@
 """The report should never promote controls or unfinished tests to native passes."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
 import tempfile
 import runpy
+import sys
 import unittest
+from unittest.mock import patch
 
 import run
 
@@ -65,6 +67,62 @@ class AcceptanceTests(unittest.TestCase):
             with self.subTest(markers=markers, code=code):
                 actual = dict(run.native_results(code, "\n".join(markers), 2))
                 self.assertEqual([v["status"] for v in actual.values()], expected)
+
+    def test_incremental_update_only_uses_the_current_test_phase(self):
+        frame, core, worker = run.NATIVE.values()
+        begin = 'Porta AC07 BEGIN'
+        verified = 'Verified 1Password CRX 8.12.50.20'
+        for code, lines, passed, blocked in (
+            (1, [], 0, 7),
+            (0, [frame, core, worker], 0, 5),
+            (1, [begin, 'frame_test.py failed'], 0, 5),
+            (1, [begin, frame, core, 'Unreviewed Web Store download'], 6, 1),
+            (1, [begin, frame, core, worker], 6, 0),
+            (0, [begin, frame, core, verified, worker], 7, 0),
+        ):
+            with self.subTest(code=code, lines=lines), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(run, 'ROOT', Path(tmp)), patch.object(sys, 'platform', 'win32'), \
+                    patch.object(sys, 'argv', ['run.py', '--native', '--update', '--open-on-success']), \
+                    redirect_stdout(StringIO()) as console:
+                # Exercise the real streaming subprocess boundary with a fake engine.
+                folder = Path(tmp) / 'native'
+                folder.mkdir()
+                (folder / 'build.py').write_text(
+                    "import sys, pathlib\n"
+                    "if sys.argv[1:] == ['run']:\n"
+                    "    assert pathlib.Path('out/acceptance-update/results.json').is_file()\n"
+                    "    pathlib.Path('launched').touch()\n"
+                    "    sys.exit(0)\n"
+                    "assert sys.argv[1:] == ['update']\n"
+                    "print('PRIVATE_BUILD_OUTPUT')\n"
+                    f"for line in {lines!r}: print(line)\nraise SystemExit({code})\n", encoding='utf8')
+                self.assertEqual(run.main(), 0 if passed == 7 else 1)
+                self.assertEqual((Path(tmp) / 'launched').exists(), passed == 7)
+                self.assertIn('PRIVATE_BUILD_OUTPUT', console.getvalue())
+                out = Path(tmp) / 'out/acceptance-update'
+                report = (out / 'results.json').read_text(encoding='utf8')
+                html = (out / 'index.html').read_text(encoding='utf8')
+                self.assertNotIn('PRIVATE_BUILD_OUTPUT', report + html)
+                self.assertIn(f'対象 7 件中 {passed} 件合格', html)
+                result = json.loads(report)
+                self.assertTrue(result['update'])
+                self.assertEqual(result['counts'].get('PASS', 0), passed)
+                self.assertEqual(result['counts']['BLOCKED'], 37 + blocked)
+                self.assertEqual(result['suites']['frame']['test'], 'native/build.py update')
+                self.assertFalse((Path(tmp) / 'out/acceptance').exists())
+
+    def test_update_never_counts_worker_only_or_control_runs(self):
+        for flags in (['--native', '--worker-only'], ['--stock', 'chrome'], ['--check']):
+            with self.subTest(flags=flags), patch.object(sys, 'argv', ['run.py', '--update', *flags]), \
+                    redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                run.main()
+            self.assertEqual(error.exception.code, 2)
+
+    def test_open_requires_update(self):
+        with patch.object(sys, 'argv', ['run.py', '--native', '--open-on-success']), \
+                redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+            run.main()
+        self.assertEqual(error.exception.code, 2)
 
     def test_worker_retry_never_counts_the_other_six_as_passed(self):
         marker = run.NATIVE["native-worker"]

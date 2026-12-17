@@ -15,6 +15,14 @@ def render(data):
     native = data["target"] == "native"
     overall = "要調査" if counts["FAIL"] else "総合判定は保留"
     title = "独自版の自動試験" if native else "Linux の自動試験"
+    if native:
+        title = "差分更新と AC07" if data.get("update") else "独自版の自動試験 AC07"
+        selected = [case for case in cases if case["id"].startswith("AC07-")
+                    and (not data.get("worker_only") or case["suite"] == "native-worker")]
+        passed = sum(status(case) == "PASS" for case in selected)
+        overall = f"対象 {len(selected)} 件中 {passed} 件合格"
+        if passed != len(selected):
+            overall += "（要確認）"
     buttons = "".join(f'<button value="{k}">{label} <b>{counts[k]}</b></button>' for k, label in LABELS.items())
     rows = []
     for case in cases:

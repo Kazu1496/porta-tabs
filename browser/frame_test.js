@@ -32,6 +32,9 @@
 
   try {
     await report('step-panel');
+    if (new URLSearchParams(location.search).get('layout') !== 'b') {
+      return await report('fail-old-frame', true);
+    }
     if (!globalThis.chrome?.tabs?.query || !chrome.storage?.session) {
       return await report('fail-api', true);
     }
