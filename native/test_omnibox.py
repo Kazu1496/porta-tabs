@@ -16,11 +16,12 @@ class OmniboxTest(unittest.TestCase):
         self.assertEqual(workspace.omnibox_switches("darwin"), [])
         self.assertEqual(workspace.omnibox_switches("linux"), [])
         switches = workspace.omnibox_switches("win32")
-        self.assertEqual(len(switches), 1)
-        self.assertTrue(switches[0].startswith("--disable-features="))
-        self.assertEqual(set(switches[0].split("=")[1].split(",")), {
+        self.assertEqual(len(switches), 2)
+        self.assertEqual(switches[0], "--enable-features=WebUIOmniboxFullPopup")
+        self.assertTrue(switches[1].startswith("--disable-features="))
+        self.assertEqual(set(switches[1].split("=")[1].split(",")), {
             "Prewarm", "SearchPrefetchServicePrefetching", "OmniboxDuiPrerendering",
-            "DsePreload2", "WebUIOmniboxFullPopup", "WebUIOmniboxAimPopup", "WebUIOmniboxPopup",
+            "DsePreload2", "WebUIOmniboxAimPopup",
         })
 
     def test_existing_profile_and_two_fixed_sessions_survive_switches(self):
@@ -41,7 +42,8 @@ class OmniboxTest(unittest.TestCase):
             self.assertIn("--porta-independent-tabs", args)
             self.assertIn("--porta-lab-port=32145", args)
             self.assertTrue(any(arg.startswith("--porta-shell-extension=") for arg in args[1:]))
-            self.assertIn(workspace.omnibox_switches("win32")[0], args)
+            for switch in workspace.omnibox_switches("win32"):
+                self.assertEqual(args.count(switch), 1)
             self.assertNotIn("--no-sandbox", args)
             self.assertNotIn("--disable-extensions", args)
             self.assertEqual(marker.read_bytes(), b"preserve")
@@ -51,6 +53,8 @@ class OmniboxTest(unittest.TestCase):
         for line, location in (
             (b"[345:15:1212/010203.456:FATAL:chrome\\browser\\test.cc:321] secret", "test.cc:321"),
             (b"[1:2:1223/001234.999000:FATAL:src/other.h:9] secret", "other.h:9"),
+            (b"[120:23:1217/172335.300:FATAL:chrome\\browser\\ui\\views\\location_bar\\location_bar_view.cc:1972] "
+             b"Widget state mismatch in kNone: classic=1 aim=0", "location_bar_view.cc:1972"),
             (b"[FATAL:old.cc:1]\n[FATAL:current.cc:2]", "current.cc:2"),
             (b"[FATAL:discard.cc:11]\n" + b"x" * 300000, None),
             (b"some unrelated text [FATAL:fake.cc:44]", None),

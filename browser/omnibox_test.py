@@ -2,6 +2,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
+import queue
 import subprocess
 import sys
 import tempfile
@@ -16,20 +17,40 @@ import tab_key
 
 def check(binary):
     display = tab_key.private_display()
-    ready, done = threading.Event(), threading.Event()
+    reports = queue.Queue()
 
     class Home(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_GET(self):
-            if self.path not in ('/start', '/done'):
+            if self.path not in ('/start', '/second', '/done'):
                 return self.send_error(404)
             self.send_response(200)
             self.send_header('Content-Type', 'text/html')
+            self.send_header('Cache-Control', 'no-store')
             self.end_headers()
-            self.wfile.write(b'<!doctype html><title>Porta test</title>')
-            (done if self.path == '/done' else ready).set()
+            # Confirm the actual tab after navigation, not just an HTTP request.
+            self.wfile.write(b'''<!doctype html><title>Porta test</title><script>
+              if (location.pathname === '/start') sessionStorage.setItem('first', 'yes');
+              const tab = sessionStorage.getItem('first') === 'yes' ? 'first' : 'other';
+              fetch('/report' + location.pathname + '/' + tab, {method: 'POST'});
+            </script>''')
+
+        def do_POST(self):
+            if not self.path.startswith('/report/'):
+                return self.send_error(404)
+            self.send_response(204)
+            self.end_headers()
+            reports.put(self.path)
+
+    def expect(proc, report):
+        try:
+            actual = reports.get(timeout=15)
+        except queue.Empty:
+            raise RuntimeError(f'Omnibox timeout at {report} (exit {proc.poll()})') from None
+        if actual != report or proc.poll() is not None:
+            raise RuntimeError(f'Omnibox expected {report}, got {actual} (exit {proc.poll()})')
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Home) as server, \
             tempfile.TemporaryDirectory(prefix='porta-tabs-') as tmp:
@@ -44,16 +65,16 @@ def check(binary):
         try:
             with subprocess.Popen(args) as proc:
                 try:
-                    if not ready.wait(15):
-                        raise RuntimeError(f'Omnibox fixture did not load (exit {proc.poll()})')
-                    time.sleep(.6)  # Allow the initial browser window to be mapped.
-                    observed, parent = tab_key.process(proc.pid)
-                    if (proc.poll() is not None or parent != os.getpid()
-                            or observed not in (args, [' '.join(args)]) or done.is_set()):
-                        raise RuntimeError('Expected only the disposable browser we launched')
-                    tab_key.send_test_keys(display, proc.pid, link_menu=False, omnibox_port=port)
-                    if not done.wait(10) or proc.poll() is not None:
-                        raise RuntimeError(f'Omnibox navigation failed (exit {proc.poll()})')
+                    expect(proc, '/report/start/first')
+                    for step, report in (('second', '/report/second/other'), ('return', '/report/done/first')):
+                        time.sleep(.6)  # Allow the page to be presented before changing focus.
+                        observed, parent = tab_key.process(proc.pid)
+                        if (proc.poll() is not None or parent != os.getpid()
+                                or observed not in (args, [' '.join(args)]) or not reports.empty()):
+                            raise RuntimeError('Expected only the disposable browser we launched')
+                        tab_key.send_test_keys(display, proc.pid, link_menu=False,
+                                               omnibox_port=port, omnibox_step=step)
+                        expect(proc, report)
                 finally:
                     if proc.poll() is None:
                         proc.terminate()
@@ -63,7 +84,7 @@ def check(binary):
                             proc.kill()
         finally:
             server.shutdown()
-    print('PASS stock Chrome: edit a search, dismiss, enter loopback URL and navigate')
+    print('PASS stock Chrome: edit, Escape, Ctrl+T, switch with Ctrl+1, navigate in the intended tab')
 
 
 if __name__ == '__main__':

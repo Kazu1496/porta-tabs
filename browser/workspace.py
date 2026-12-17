@@ -146,13 +146,12 @@ def capabilities(binary, system):
 def omnibox_switches(system):
     if system != "win32":
         return []
-    # Chromium 156: use the Views dropdown in LocationBarView, and avoid
-    # preparing a search page in a speculative, non-Porta SiteInstance while
-    # typing. Keep autocomplete, normal navigation and all isolation checks.
-    disabled = ("WebUIOmniboxPopup", "WebUIOmniboxFullPopup", "WebUIOmniboxAimPopup",
-                "Prewarm", "SearchPrefetchServicePrefetching", "DsePreload2",
-                "OmniboxDuiPrerendering")
-    return ["--disable-features=" + ",".join(disabled)]
+    # Chromium 156 validates the classic popup's widget separately from the
+    # controller (location_bar_view.cc:1972). The full omnibox owns its editor
+    # and suggestions together. Retain the search preload restrictions.
+    disabled = ("WebUIOmniboxAimPopup", "Prewarm", "SearchPrefetchServicePrefetching",
+                "DsePreload2", "OmniboxDuiPrerendering")
+    return ["--enable-features=WebUIOmniboxFullPopup", "--disable-features=" + ",".join(disabled)]
 
 
 def fatal_location(stream):
@@ -210,7 +209,7 @@ def launch(binary, profile):
                     print("WSLg の Wayland ソケットが見つからないため X11 を使います。", flush=True)
             print(f"Porta WSLg / {backend}", flush=True)
         if sys.platform == "win32":
-            print("Windows 検索互換モードで起動します。", flush=True)
+            print("Windows 検索互換モード v2 で起動します。", flush=True)
         command = [binary, "--load-extension=" + str(folder), "--user-data-dir=" + str(profile), "--no-first-run",
                    "--no-default-browser-check", "--disable-background-mode",
                    *omnibox_switches(sys.platform),

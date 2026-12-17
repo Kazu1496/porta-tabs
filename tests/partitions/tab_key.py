@@ -96,23 +96,32 @@ def send_ctrl_t(display_name, pid):
     send_test_keys(display_name, pid, link_menu=False)
 
 
-def omnibox_events(port):
-    # No caller-supplied text. Type a synthetic query, dismiss suggestions,
-    # then prove that the address bar can commit a local navigation.
+def omnibox_events(port, step):
+    # Fixed keys only. Leave a suggestion open across Ctrl+T and Ctrl+1.
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Expected a loopback port")
-    select = [(b'Control_L', 1), (b'l', 1), (b'l', 0), (b'Control_L', 0)]
+
     def tap(name):
         return [(name, 1), (name, 0)]
+
+    def ctrl(name):
+        return [(b'Control_L', 1)] + tap(name) + [(b'Control_L', 0)]
+
     def letters(value):
         return [event for name in value for event in tap(bytes([name]))]
-    return (select + letters(b'porta') + tap(b'space') + letters(b'test') + tap(b'Escape')
-            + select + letters(b'localhost') + [(b'Shift_L', 1)] + tap(b'semicolon')
-            + [(b'Shift_L', 0)] + letters(str(port).encode('ascii')) + tap(b'slash')
-            + letters(b'done') + tap(b'Return'))
+
+    edit = ctrl(b'l') + letters(b'porta') + tap(b'space') + letters(b'test')
+    url = (ctrl(b'l') + letters(b'localhost') + [(b'Shift_L', 1)] + tap(b'semicolon')
+           + [(b'Shift_L', 0)] + letters(str(port).encode('ascii')) + tap(b'slash'))
+    if step == 'second':
+        return (edit + tap(b'Escape') + edit + ctrl(b't') + url
+                + letters(b'second') + tap(b'Return'))
+    if step == 'return':
+        return (edit + ctrl(b'1') + url + letters(b'done') + tap(b'Return'))
+    raise ValueError('Unexpected omnibox test step')
 
 
-def send_test_keys(display_name, pid, *, link_menu, omnibox_port=None):
+def send_test_keys(display_name, pid, *, link_menu, omnibox_port=None, omnibox_step=None):
     x11 = C.CDLL('libX11.so.6')
     xtst = C.CDLL('libXtst.so.6')
     display_t, window_t = C.c_void_p, C.c_ulong
@@ -199,7 +208,7 @@ def send_test_keys(display_name, pid, *, link_menu, omnibox_port=None):
         if focused.value != candidates[0]:
             raise RuntimeError('Test browser did not receive focus')
         if omnibox_port is not None:
-            events = omnibox_events(omnibox_port)
+            events = omnibox_events(omnibox_port, omnibox_step)
         elif link_menu:
             events = [(b'Home', 1), (b'Home', 0), (b'Return', 1), (b'Return', 0)]
         else:
@@ -213,7 +222,7 @@ def send_test_keys(display_name, pid, *, link_menu, omnibox_port=None):
                 code = codes[name]
                 delay = 0
                 if omnibox_port is not None and pressed:
-                    delay = 700 if name in (b'Escape', b'Return') else 40
+                    delay = 500 if name in (b'Escape', b'Return', b'Control_L') else 40
                 if not key(display, code, pressed, delay):
                     raise RuntimeError('XTest key injection failed')
                 if pressed:
