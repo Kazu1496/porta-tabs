@@ -48,12 +48,6 @@ function btn(label, key, fn, cls = '') {
   b.onclick = fn;
   return b;
 }
-function logo(id) {
-  const img = el('img', id);
-  img.src = 'icons/' + id + '.svg';
-  img.alt = '';
-  return img;
-}
 document.querySelectorAll('[data-i]').forEach((n) => n.replaceWith(icon(n.dataset.i)));
 let rows = [],
   filter = 'all',
@@ -71,29 +65,23 @@ const filters = {
   favorite: ['お気に入り', 'star'],
   temp: ['一時セッション', 'temp'],
 };
-const matches = (a, f) =>
-  f === 'all' ||
-  (f === 'favorite' ? a.favorite : f === 'temp' ? a.temp : !a.temp && a.service === f);
+const matches = (a, f) => f === 'all' || (f === 'favorite' ? a.favorite : a.temp);
 function drawNav() {
   nav.replaceChildren();
-  for (const id of Object.keys(filters)) {
-    const label = filters[id]?.[0] || services[id].name;
+  for (const [id, [label, symbol]] of Object.entries(filters)) {
     const b = btn(label, null, () => {
       filter = id;
       query.value = '';
       draw();
     });
-    b.prepend(filters[id] ? icon(filters[id][1]) : logo(id));
-    b.append(el('span', 'count', rows.filter((a) => matches(a, id)).length));
+    b.prepend(icon(symbol));
     b.classList.toggle('selected', filter === id);
     nav.append(b);
   }
 }
 async function request(op, id, data) {
-  const res = desktop
-    ? await desktop.request(op, id, data)
-    : await browser.runtime.sendMessage({ op, id, data });
-  if (!res) throw Error('拡張機能を再読み込みしてください。');
+  const res = await desktop.request(op, id, data);
+  if (!res) throw Error('Porta から応答がありません。');
   if (res.error) throw Error(res.error);
   return res.result;
 }
@@ -131,22 +119,12 @@ function ask(title, message, label, fn, danger = false) {
   };
   info.showModal();
 }
-function launch(row, op = 'switch') {
-  if (row.missing)
-    ask(
-      'コンテナーが見つかりません',
-      '以前のログイン状態は引き継げません。新しいコンテナーで開きますか？',
-      '新しく開く',
-      () => act(op, row.id, { recreate: true }),
-    );
-  else act(op, row.id);
-}
 function card(a) {
   const node = el('article'),
     cover = el('div', 'cover');
   cover.style.backgroundImage = 'url(icons/view' + a.theme + '.svg)';
   const badge = el('div', 'badge');
-  badge.append(desktop ? siteIcon(a) : a.temp ? icon('temp') : logo(a.service));
+  badge.append(siteIcon(a));
   cover.append(badge);
   if (!a.temp)
     cover.append(
@@ -159,11 +137,7 @@ function card(a) {
     );
   const text = el('div', 'text'),
     name = el('h2', '', a.name);
-  const sub = a.temp
-    ? '一時セッション'
-    : desktop || a.service === 'custom'
-      ? new URL(a.url).hostname
-      : services[a.service].name;
+  const sub = a.temp ? '一時セッション' : new URL(a.url).hostname;
   text.append(name, el('span', 'sub', sub));
   text.title = a.temp ? a.name : a.url;
   const menu = el('div', 'menu');
@@ -177,11 +151,8 @@ function card(a) {
     'more',
   );
   menu.append(btn(a.temp ? '名前を付けて保存' : '編集', null, () => edit(a)));
-  if (!a.temp) {
+  if (!a.temp)
     menu.append(btn('新しい独立タブで開く', null, () => act('temp', null, { url: a.url })));
-    if (!desktop && a.count)
-      menu.append(btn('同じセッションで別タブを開く', null, () => launch(a, 'open')));
-  }
   menu.append(
     btn(
       '削除',
@@ -189,11 +160,7 @@ function card(a) {
       () =>
         ask(
           'セッションを削除',
-          '「' +
-            a.name +
-            (desktop
-              ? '」のタブを閉じ、Porta 内の Cookie とサイトデータを削除します。元に戻せません。'
-              : '」を削除します。専用コンテナーのタブはすべて閉じられ、Cookie とサイトデータが失われます。元に戻せません。'),
+          '「' + a.name + '」のタブを閉じ、Porta 内の Cookie とサイトデータを削除します。元に戻せません。',
           '削除する',
           () => act('delete', a.id),
           true,
@@ -205,9 +172,9 @@ function card(a) {
   const state = el(
     'span',
     a.count ? 'state live' : 'state',
-    a.missing ? '要再作成' : a.count ? a.count + ' タブ' : 'タブなし',
+    a.count ? a.count + ' タブ' : 'タブなし',
   );
-  const open = btn(a.count ? '切り替え' : '開く', null, () => launch(a), 'open');
+  const open = btn(a.count ? '切り替え' : '開く', null, () => act('switch', a.id), 'open');
   open.append(icon('arrow'));
   bottom.append(state);
   if (a.temp) bottom.append(btn('保存', null, () => edit(a), 'persist'));
@@ -217,8 +184,8 @@ function card(a) {
 }
 function draw() {
   drawNav();
-  if (desktop) drawStrip();
-  $('#heading').textContent = filters[filter]?.[0] || services[filter].name;
+  drawStrip();
+  $('#heading').textContent = filters[filter][0];
   cards.className = mode;
   cards.replaceChildren();
   for (const key of ['grid', 'list']) $('#' + key).setAttribute('aria-pressed', mode === key);
@@ -230,7 +197,7 @@ function draw() {
   if (sort.value === 'name')
     result.sort((a, b) => a[sort.value].localeCompare(b[sort.value], 'ja'));
   result.forEach((a) => cards.append(card(a)));
-  const welcome = !!desktop && !rows.length && filter === 'all';
+  const welcome = !rows.length && filter === 'all';
   $('#welcome').hidden = !welcome;
   $('.toolbar').hidden = welcome;
   $('#empty').hidden = welcome || !!result.length;
@@ -257,22 +224,16 @@ function edit(row) {
 
   $('#name').value = row?.name || '';
   $('#url').value = row?.url || '';
-  pick(row?.theme ?? rows.length % colors.length);
+  pick(row?.theme ?? rows.length % landscapes.length);
+  $('#groupName').value = row?.group || '';
+  $('#groups').replaceChildren(
+    ...[...new Set(['仕事', 'プライベート', ...rows.map((r) => r.group).filter(Boolean)])].map(
+      (g) => new Option(g, g),
+    ),
+  );
   $('#warning').textContent = row?.store
-    ? 'このコンテナーの Cookie とログイン状態を引き継ぎます。'
-    : '初めて開くときに専用のコンテナーを作成します。';
-  if (desktop) {
-    $('#groupName').value = row?.group || '';
-    $('#groups').replaceChildren(
-      ...[...new Set(['仕事', 'プライベート', ...rows.map((r) => r.group).filter(Boolean)])].map(
-        (g) => new Option(g, g),
-      ),
-    );
-  }
-  if (desktop)
-    $('#warning').textContent = row?.store
-      ? 'このタブの Cookie とログイン状態を引き継ぎます。'
-      : 'このセッション専用の Cookie 領域を使います。';
+    ? 'このタブの Cookie とログイン状態を引き継ぎます。'
+    : 'このセッション専用の Cookie 領域を使います。';
   $('.error').textContent = '';
   editor.showModal();
 }
@@ -329,35 +290,12 @@ document.addEventListener('keydown', (event) => {
   }
 });
 $('#add').onclick = () => edit();
-if (desktop) {
-  document.body.classList.add('desktop');
-  $('#groupField').hidden = false;
-  $('#webSearch').hidden = false;
-  $('#new').onclick = () => act('temp');
-  $('#help').onclick = () =>
-    ask(
-      'Porta の使い方',
-      '＋ で新しい独立タブを開けます。各タブは専用の Cookie 領域を持ち、閉じると一時データが消えます。ログインを残すには閉じる前に「保存」を選びます。\n\n保存済みカードを開くと同じタブに切り替わります。別のアカウントで開く場合は「…」から「新しい独立タブで開く」を選んでください。\n\nCtrl / ⌘ + T で新規タブ、L で URL 入力、W で閉じる、数字でタブ切り替え。1Password の共通設定は左下から開けます。',
-    );
-} else {
-  $('#new').onclick = () => act('temp');
-  $('#new').title = '新しい Cookie 領域で開く  ·  Alt + Shift + T';
-  $('#password').onclick = () =>
-    ask(
-      '1Password を使う',
-      'この Firefox に公式の 1Password 拡張機能を追加し、ロックを解除してください。開いたサイトのログイン欄で使うアカウントを選びます。\n\nPorta はパスワードを取得しません。保管庫や候補は全コンテナーで共通です。',
-      '公式アドオンを開く',
-      () =>
-        browser.tabs.create({
-          url: 'https://addons.mozilla.org/ja/firefox/addon/1password-x-password-manager/',
-        }),
-    );
-  $('#help').onclick = () =>
-    ask(
-      'Porta の使い方',
-      '独立タブ  ·  Alt + Shift + T\n毎回、新しい Cookie 領域で開きます。アドレスバーに好きなサイトを入力してください。リンクの右クリックからも開けます。\n\n一時セッションは、同じコンテナーの最後のタブを閉じると削除されます。残すには閉じる前に Porta に戻り「保存」を選びます。\n\n保存したセッションは開き直しても同じ領域を使います。カードの「…」から、新しい独立タブでも開けます。\n\n管理画面  ·  Alt + Shift + P\nFirefox の通常の＋ボタンやリンク先のタブは自動分離されません。',
-    );
-}
+$('#new').onclick = () => act('temp');
+$('#help').onclick = () =>
+  ask(
+    'Porta の使い方',
+    '＋ で新しい独立タブを開けます。各タブは専用の Cookie 領域を持ち、閉じると一時データが消えます。ログインを残すには閉じる前に「保存」を選びます。\n\n保存済みカードを開くと同じタブに切り替わります。別のアカウントで開く場合は「…」から「新しい独立タブで開く」を選んでください。\n\nCtrl / ⌘ + T で新規タブ、L で URL 入力、W で閉じる、数字でタブ切り替え。1Password の共通設定は左下から開けます。',
+  );
 query.oninput = draw;
 sort.onchange = draw;
 for (const key of ['grid', 'list'])
@@ -370,10 +308,4 @@ function schedule() {
   clearTimeout(timer);
   timer = setTimeout(refresh, 120);
 }
-if (!desktop) {
-  browser.storage.onChanged.addListener(schedule);
-  browser.tabs.onCreated.addListener(schedule);
-  browser.tabs.onRemoved.addListener(schedule);
-}
 window.addEventListener('focus', schedule);
-if (!desktop) refresh();

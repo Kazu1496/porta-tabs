@@ -212,8 +212,7 @@ async function apply(install) {
     fail(e);
   }
 }
-if (desktop) {
-  $('#chrome').hidden = false;
+function setupTabs() {
   $('#webSearch').onsubmit = (e) => {
     e.preventDefault();
     const value = $('#keywords').value.trim();
@@ -238,7 +237,6 @@ if (desktop) {
     await run('home');
     await showSettings();
   };
-  $('#password').onclick = showSettings;
   $('#launchKey').onclick = () => {
     $('#setup').close();
     run('password');
@@ -337,3 +335,4 @@ if (desktop) {
     .then((state) => display(state, 'changed'))
     .catch(fail);
 }
+setupTabs();

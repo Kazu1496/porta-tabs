@@ -1,5 +1,5 @@
 'use strict';
-if (desktop) {
+function setupUpdates() {
   const panel = $('#updateDialog'),
     button = $('#updateAction'),
     status = $('#updateStatus'),
@@ -88,3 +88,4 @@ if (desktop) {
     if (state?.configured && auto.checked && !panel.open) update('check');
   });
 }
+setupUpdates();

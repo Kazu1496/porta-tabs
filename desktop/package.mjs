@@ -18,7 +18,6 @@ const result = await packager({
     /^\/(?!app(?:\/|$)|desktop(?:\/|$)|package\.json$|node_modules(?:\/|$))/,
     /^\/node_modules\/(?!@1password(?:\/|$))/,
     /^\/desktop\/(assets|(?:PortaUpdate|PasskeyStatus)\.cs|package\.mjs)/,
-    /^\/app\/(manifest\.json|background\.js)$/,
   ],
 });
 if (platform === 'win32') {

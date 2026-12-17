@@ -41,33 +41,36 @@ test('one global profile for extension setup and explicit origin-only browser la
   );
   await assert.rejects(open('file:///tmp/test'));
 });
-test('bookmarks migrate once without importing old profile data or transient tabs', (t) => {
-  const dir = fixture(t),
-    legacy = join(dir, 'sessions.json');
-  writeFileSync(
-    legacy,
-    JSON.stringify([
-      {
-        name: 'user',
-        theme: 2,
-        service: 'custom',
-        url: 'https://example.com',
-        pid: 7,
-        browser: 'edge',
-      },
-      { temp: true },
-    ]),
-  );
-  const s = new Store(dir);
-  assert.equal(s.rows.length, 1);
-  assert.equal(s.rows[0].pid, undefined);
-  assert.equal(s.rows[0].browser, undefined);
-  s.change('settings', null, { browser: 'chrome', showKey: false });
-  const next = new Store(dir);
-  assert.deepEqual(next.shared, { browser: 'chrome', showKey: false });
-  assert.deepEqual(next.rows, s.rows);
-  assert.ok(existsSync(legacy));
-});
+for (const service of ['google', 'github', 'aws', 'custom'])
+  test('desktop bookmarks migrate once without importing profiles or transient tabs: ' + service, (t) => {
+    const dir = fixture(t),
+      legacy = join(dir, 'sessions.json');
+    writeFileSync(
+      legacy,
+      JSON.stringify([
+        {
+          name: 'user',
+          theme: 2,
+          service,
+          url: 'https://example.com',
+          pid: 7,
+          browser: 'edge',
+        },
+        { temp: true },
+      ]),
+    );
+    const s = new Store(dir);
+    assert.equal(s.rows.length, 1);
+    assert.equal(s.rows[0].service, service);
+    assert.equal(s.rows[0].url, 'https://example.com/');
+    assert.equal(s.rows[0].pid, undefined);
+    assert.equal(s.rows[0].browser, undefined);
+    s.change('settings', null, { browser: 'chrome', showKey: false });
+    const next = new Store(dir);
+    assert.deepEqual(next.shared, { browser: 'chrome', showKey: false });
+    assert.deepEqual(next.rows, s.rows);
+    assert.ok(existsSync(legacy));
+  });
 test('storage remains per-tab even for matching sites and names across groups', (t) => {
   const dir = fixture(t);
   const s = new Store(dir);

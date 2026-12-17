@@ -51,7 +51,7 @@ async function active(page, title) {
   await page.locator('#tabs .chosen .siteName').filter({ hasText: title }).waitFor();
 }
 
-test('bookmarks: reject invalid URLs, persist a bookmark and delete it after restart', async (t) => {
+test('bookmarks: reject invalid URLs, restore a favorite in list view and delete it', async (t) => {
   const { page, restart } = await launch(t);
   await page.locator('#welcome').waitFor();
   await page.locator('#add').click();
@@ -63,10 +63,22 @@ test('bookmarks: reject invalid URLs, persist a bookmark and delete it after res
   await page.locator('#url').fill(origin);
   await page.locator('#form .primary').click();
   await page.locator('#tabs').getByText('Finance', { exact: true }).waitFor();
+  await page.locator('#cards .star').click();
+  await page.locator('#cards .star.on').waitFor();
+  await page.getByRole('button', { name: 'リスト表示' }).click();
+  await page.locator('#cards.list').waitFor();
   const { page: reopened } = await restart();
-  const card = reopened.locator('#cards article').filter({ hasText: 'Finance' });
-  await card.locator('.more').click();
-  await card.locator('.remove').click();
+  await reopened.locator('#nav').getByRole('button', { name: 'お気に入り' }).click();
+  const card = reopened.locator('#cards.list article').filter({ hasText: 'Finance' });
+  await card.locator('.star.on').waitFor();
+  await card.locator('.open').click();
+  await active(reopened, 'Finance');
+  await reopened.locator('#home').click();
+  await reopened.locator('#nav').getByRole('button', { name: 'すべてのセッション' }).click();
+  await reopened.getByRole('button', { name: 'グリッド表示' }).click();
+  const restored = reopened.locator('#cards.grid article').filter({ hasText: 'Finance' });
+  await restored.locator('.more').click();
+  await restored.locator('.remove').click();
   await reopened.locator('#confirm').click();
   await reopened.locator('#welcome').waitFor();
   assert.equal(await reopened.locator('#tabs .siteName').count(), 0);

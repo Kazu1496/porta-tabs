@@ -15,8 +15,8 @@
     <script defer src="tabs.js"></script>
     <script defer src="updates.js"></script>
   </head>
-  <body>
-    <div id="chrome" hidden>
+  <body class="desktop">
+    <div id="chrome">
       <div id="strip">
         <button id="home" title="セッション一覧">
           <img src="icons/porta.svg" alt="" />Porta <small>ホーム</small>
@@ -88,17 +88,13 @@
       </div>
     </div>
     <aside>
-      <div class="brand"><img src="icons/porta.svg" alt="" />Porta</div>
       <nav id="nav"></nav>
       <footer>
-        <button id="password">
-          <img src="icons/key.svg" alt="" />1Password <span data-i="right"></span>
-        </button>
         <button id="help"><span data-i="help"></span>使い方</button>
       </footer>
     </aside>
     <main>
-      <form id="webSearch" hidden>
+      <form id="webSearch">
         <span data-i="search"></span>
         <input
           id="keywords"
@@ -157,7 +153,7 @@
       <form id="form">
         <h2 id="editTitle"></h2>
 
-        <label id="groupField" hidden
+        <label
           >グループ<input
             id="groupName"
             list="groups"

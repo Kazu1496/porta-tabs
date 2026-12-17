@@ -112,7 +112,7 @@ Porta は WebAuthn のアカウント選択に対応し、パスキーの秘密�
 2. 必要なタブで「外部で開く」を押します。外部ブラウザに渡すのは現在の HTTPS サイトのオリジン（スキーム、ホスト、ポート）のみです。パス・クエリ・Cookie は渡しません。
 3. 拡張が必要な操作は外部ブラウザ内で完了します。外部ウィンドウ同士は同じプロファイルとログイン状態を共有します。内蔵タブへログイン状態は戻りません。初期設定ではこのオプションはオフです。
 
-[1Password の保存・入力](https://support.1password.com/getting-started-browser/) · [パスキー](https://support.1password.com/save-use-passkeys/) · [Firefox 拡張版](docs/firefox.md)
+[1Password の保存・入力](https://support.1password.com/getting-started-browser/) · [パスキー](https://support.1password.com/save-use-passkeys/)
 
 ## 制限とデータ
 
@@ -144,7 +144,7 @@ GitHub Actions は PR、マージキュー、main への push、手動実行で 
 
 マージ自体にも必須とするには、GitHub の Settings → Rules → Rulesets で main に適用する有効なブランチルールに「Require status checks to pass」を追加し、GitHub Actions の `Porta Required` を指定します。個人所有の非公開リポジトリでは GitHub Pro が必要です。
 
-`npm run package` でホスト OS に対応するアプリを out/ に生成します。GitHub Actions は Windows と macOS で起動を確認します。GitHub と AWS のアイコンは [Simple Icons 11.15.0](https://github.com/simple-icons/simple-icons/tree/11.15.0) を使用しました。各商標は各権利者に帰属します。
+`npm run package` でホスト OS に対応するアプリを out/ に生成します。GitHub Actions は Windows と macOS で起動を確認します。各商標は各権利者に帰属します。
 
 
 配布する際は package.json とロックファイルのバージョンを更新し、main に「Release v0.6.1」のようにバージョンと一致する件名でコミットします。両 OS で配布物を展開し、更新処理による差し替えと再起動のテストが成功すると GitHub Releases に配布用 ZIP を登録します。

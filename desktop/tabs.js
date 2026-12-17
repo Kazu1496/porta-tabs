@@ -329,7 +329,6 @@ class Tabs {
       case 'delete':
         return this.close(id, true);
       case 'switch':
-      case 'open':
         if (row) return this.open(row);
         break;
       case 'navigate':

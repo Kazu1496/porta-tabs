@@ -1,14 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { starter, validate } = require('../app/model');
-
-test('presets have unique keys and no preassigned container', () => {
-  assert.equal(new Set(starter.map((a) => a.id)).size, starter.length);
-  for (const row of starter) {
-    validate(row);
-    assert.equal(row.store, undefined);
-  }
-});
+const { validate } = require('../app/model');
 
 const site = { name: 'Studio', url: 'https://example.org/', service: 'custom', theme: 1 };
 for (const [label, input, expected] of [

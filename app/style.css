@@ -76,18 +76,6 @@ aside {
   flex-direction: column;
   overflow: auto;
 }
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font: bold 27px Arial;
-  letter-spacing: -1px;
-  padding-left: 12px;
-  margin-bottom: 40px;
-}
-.brand img {
-  width: 37px;
-}
 aside button {
   padding: 0 14px;
   justify-content: flex-start;
@@ -98,22 +86,10 @@ aside button {
   color: #525971;
   font-size: 13px;
 }
-aside img {
-  width: 19px;
-}
-aside .aws {
-  width: 23px;
-  margin: 0 -2px;
-}
 aside .selected {
   background: #efedff;
   color: #584adf;
   font-weight: 700;
-}
-.count {
-  margin-left: auto;
-  font-size: 12px;
-  opacity: 0.8;
 }
 h3 {
   font-size: 12px;
@@ -127,10 +103,6 @@ footer {
 }
 nav {
   padding-bottom: 30px;
-}
-#password svg:last-child {
-  margin-left: auto;
-  width: 14px;
 }
 main {
   margin-left: var(--side);
@@ -286,14 +258,9 @@ article {
   left: 19px;
   border: 1px solid #00000008;
 }
-.badge img,
-.badge svg {
+.badge img {
   width: 28px;
   height: 28px;
-}
-.badge .aws {
-  width: 36px;
-  height: 36px;
 }
 .star {
   top: 12px;
@@ -567,10 +534,6 @@ dialog small,
     padding: 12px;
     display: block;
   }
-  .brand {
-    float: left;
-    margin: 0;
-  }
   footer {
     display: flex;
     justify-content: flex-end;
@@ -592,9 +555,6 @@ dialog small,
   }
   aside {
     display: flex;
-  }
-  .brand {
-    position: absolute;
   }
   nav button {
     width: auto;
@@ -655,10 +615,6 @@ dialog small,
   }
   footer button {
     padding: 0 6px;
-  }
-  .brand {
-    font-size: 22px;
-    padding: 0;
   }
 }
 .desktop #setup p {
@@ -865,12 +821,6 @@ dialog small,
   background: transparent;
   overflow: visible;
 }
-.desktop aside .brand,
-.desktop aside #password,
-.desktop nav h3,
-.desktop aside .count {
-  display: none;
-}
 .desktop nav {
   display: flex;
   align-items: center;
@@ -1058,7 +1008,6 @@ dialog small,
   .desktop main {
     padding: 24px 20px;
   }
-  .desktop nav button img,
   .desktop nav svg {
     width: 15px;
   }
