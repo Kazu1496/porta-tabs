@@ -5,8 +5,8 @@ const {watch, focus} = require('../browser/sessions.js');
 
 function fixture() {
   const api = {}, fire = {};
-  const state = {reads:0, snapshots:[], invalidations:0, updates:[], selections:[]};
-  const tabs = [1,2,3].map(id => ({id,windowId:7, active:id === 1,
+  const state = {reads:0, snapshots:[], invalidations:0, updates:[], selections:[], moves:[]};
+  const tabs = [1,2,3].map((id,index) => ({id,index,windowId:7, active:id === 1,
     sessionId:id === 3 ? 'porta:personal' : 'porta:work'}));
   for (const name of ['onCreated','onAttached','onDetached','onUpdated','onRemoved','onReplaced','onMoved','onActivated'])
     api[name] = {addListener:fn => { fire[name] = fn; }};
@@ -21,6 +21,7 @@ function fixture() {
     replace:rows => state.snapshots.push(rows),
     update:(tab, change) => state.updates.push([tab.id,change]),
     activate:(tab, old) => state.selections.push([tab.id,old.id]),
+    move:tab => state.moves.push([tab.id,tab.index,tab.sessionId]),
     invalidate:() => state.invalidations++,
   });
   return {tabs,fire,load,state};
@@ -61,6 +62,45 @@ test('a burst of membership changes is reconciled from one fresh query', async (
   await Promise.all(events);
   assert.equal(state.reads,2);
   assert.deepEqual(state.snapshots.at(-1).map(t=>t.id),[2,3]);
+});
+
+test('repeated moves preserve session identities and selection without a reload', async () => {
+  const {fire,load,state} = fixture();
+  await load();
+  for (const [id,fromIndex,toIndex] of [[3,2,0],[1,1,2],[3,0,1]]) {
+    await fire.onMoved(id,{windowId:7,fromIndex,toIndex});
+  }
+  assert.deepEqual(state.moves,[[3,0,'porta:personal'],[1,2,'porta:work'],[3,1,'porta:personal']]);
+  assert.deepEqual(state.snapshots[0].map(tab => [tab.id,tab.index,tab.active]),
+    [[2,0,false],[3,1,false],[1,2,true]]);
+  assert.equal(state.reads,1);
+  assert.equal(state.invalidations,0);
+});
+
+for (const [id,fromIndex,toIndex] of [[1,1,2],[4,0,1],[1,0,-1],[1,0,3],[1,0,1.2],[1,undefined,1]]) {
+  test('reconcile a stale or invalid move ' + [id,fromIndex,toIndex], async () => {
+    const {fire,load,state} = fixture();
+    await load();
+    await fire.onMoved(id,{windowId:7,fromIndex,toIndex});
+    assert.equal(state.reads,2);
+    assert.deepEqual(state.moves,[]);
+  });
+}
+
+test('a pending window snapshot always takes precedence over an incremental move', async () => {
+  const {fire,load,state,tabs} = fixture();
+  await load();
+  const start = Promise.withResolvers(), finish = Promise.withResolvers();
+  state.hold = () => { start.resolve(); return finish.promise; };
+  const pending = load();
+  await start.promise;
+  tabs.push(tabs.shift());
+  tabs.forEach((t, i) => { t.index = i; });
+  fire.onMoved(1,{windowId:7,fromIndex:0,toIndex:2});
+  finish.resolve();
+  await pending;
+  assert.deepEqual(state.moves,[]);
+  assert.deepEqual(state.snapshots.at(-1).map(t => t.id),[2,3,1]);
 });
 
 for (const structural of [true,false]) test('updates during pending read, structural=' + structural, async () => {

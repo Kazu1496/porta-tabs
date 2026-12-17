@@ -16,6 +16,7 @@ import workspace
 
 def await_result(proc, result, deadline, profile):
     last = 'startup'
+    milestones = {}
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f'Porta stopped at {last} (exit {proc.returncode})')
@@ -29,13 +30,17 @@ def await_result(proc, result, deadline, profile):
         if status == 'pass':
             action = 'Ctrl+T' if sys.platform == 'linux' else 'tab button'
             print(f'PASS Porta native frame, session tab bar, wide/rail content resize, A/B routing, {action} and session HttpOnly cookies', flush=True)
-            return
+            return milestones
         if status == 'fail-old-frame':
             raise RuntimeError('旧レイアウトのブラウザです。コンパクト表示への差分更新を実行してください。')
         if status.startswith('fail-'):
             raise RuntimeError('Native frame check failed at ' + status[5:])
         if status.startswith('step-'):
             last = status[5:]
+        # The driver enters layout only after finding both saved session
+        # rows. Observe existing events without adding another browser probe.
+        if status in ('cookies-ready', 'step-layout') and status not in milestones:
+            milestones[status] = time.monotonic()
         print('[Porta frame] ' + status, flush=True)
     raise RuntimeError('Native frame timeout at ' + last)
 
@@ -108,9 +113,12 @@ def check(binary):
                    '--porta-lab-port=' + host.split(':')[1], '--porta-independent-tabs',
                    '--porta-frame-test', '--porta-shell-extension=' + sidebar.extension_id(folder),
                    f'http://{host}/a', f'http://{host}/b']
+        started = time.monotonic()
         with subprocess.Popen(command) as proc:
             try:
-                await_result(proc, result, time.monotonic() + 105, profile)
+                milestones = await_result(proc, result, time.monotonic() + 105, profile)
+                for name, observed in milestones.items():
+                    print(f'Porta startup {name} {round((observed - started) * 1000)} ms', flush=True)
             finally:
                 if proc.poll() is None:
                     proc.terminate()

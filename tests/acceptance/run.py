@@ -2,6 +2,7 @@
 import argparse
 import datetime
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -19,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CRITERIA = ROOT / "docs/acceptance.md"
 PIN = runpy.run_path(str(ROOT / "tests/partitions/run.py"))["VERSION"]
 
+BAR_BATCHES = ("24 title updates", "24 tab switches", "24 session switches", "24 tab moves")
+
 # A zero exit without the expected final postconditions is not a pass.
 PROOFS = {
     "home": [f"PASS home {mode} template {outcome}" for mode in ("native", "legacy")
@@ -26,7 +29,7 @@ PROOFS = {
     "omnibox": ["PASS stock Chrome: edit, Escape, Ctrl+T, switch with Ctrl+1, navigate in the intended tab"],
     "sidebar": ["PASS 1Password setup", "PASS session grouping", "PASS section controls, tab identity and drag",
                 "PASS section controls, tab identity and restart", "routing homes first", "routing panel first"],
-    "bar": ["PASS local favicon cache", "24 title updates", "24 tab switches",
+    "bar": ["PASS local favicon cache", *BAR_BATCHES,
             "PASS centered settings", "PASS section-local +", "PASS horizontal session tabs"],
     "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state
             for state in ("isolated", "shared", "unknown")],
@@ -44,6 +47,7 @@ PROOFS = {
 }
 NATIVE = {"frame": "PASS Porta native frame,", "isolated": "PASS isolated core (1Password not loaded)",
           "native-worker": "PASS isolated with 1Password worker (vault authentication not tested)"}
+STARTUP = re.compile(r"^Porta startup (cookies-ready|step-layout) ([0-9]{1,6}) ms$", re.MULTILINE)
 OPEN = {"device": ("MANUAL", "実機操作・実アカウントの確認が必要"),
         "release": ("GAP", "独自版ではアプリ内更新が未実装")}
 
@@ -101,15 +105,21 @@ def verdict(key, code, output, elapsed):
         return result("FAIL", reason, elapsed, missing=missing)
     metrics = {}
     if key == "bar":
-        for title in ("24 title updates", "24 tab switches"):
+        for title in BAR_BATCHES:
             try:
                 line = next(line for line in output.splitlines() if line.startswith(title + " "))
                 raw = json.loads(line[len(title):])
             except (StopIteration, ValueError):
                 return result("FAIL", "計測結果を読み取れません", elapsed)
-            if not isinstance(raw, dict) or any(raw.get(k) != 0 for k in ("queries", "reads", "rebuilds")):
-                return result("FAIL", "全件照会・設定再読込・一覧再構築を検出または計測値なし", elapsed)
-            metrics[title] = {k: v for k, v in raw.items() if isinstance(v, (float, int))}
+            if not isinstance(raw, dict) or any(type(raw.get(k)) is not int or raw[k] != 0
+                                                for k in ("queries", "reads", "rebuilds")):
+                return result("FAIL", f"{title} で全件照会・設定再読込・一覧再構築を検出または計測値なし", elapsed)
+            allowed = ("queries", "reads", "rebuilds", "lookups", "labels", "layouts", "taskMs", "medianMs", "p95Ms")
+            sample = {k: raw[k] for k in allowed
+                      if type(raw.get(k)) in (float, int) and math.isfinite(raw[k]) and raw[k] >= 0}
+            if title != "24 title updates" and not (0 <= sample.get("medianMs", -1) <= sample.get("p95Ms", -1)):
+                return result("FAIL", f"{title} の応答時間を確認できません", elapsed)
+            metrics[title] = sample
     return result("PASS", "正常終了・完了条件を確認", elapsed, checks=PROOFS[key], metrics=metrics)
 
 
@@ -141,16 +151,19 @@ def linux_suites(binary, crx, directory):
                     verifier["unpack_verified"](crx, extension)
                 else:
                     verifier["unpack"](extension)
-            # A separate X server, home directory and disposable profiles for each suite.
-            home = directory / key
-            home.mkdir()
-            env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
-                   "XDG_CACHE_HOME": str(home / ".cache"), "PYTHON": sys.executable,
-                   "PATH": str(ROOT / "node_modules/.bin") + os.pathsep + os.environ["PATH"]}
-            prefix = ["xvfb-run", "-a"]
-            if key in {"stock", "omnibox"}:
-                prefix += ["env", "PORTA_LIVE_TABS=1"]
-            outcome = verdict(key, *execute([*prefix, *command], 240, env))
+            # Electron creates userData under os.tmpdir(), not HOME. Scope
+            # both to this invocation and release them even on a failed run.
+            # Avoid nesting TMPDIR under the report workspace. Chromium's
+            # SingletonSocket path must fit in the Unix socket address.
+            with tempfile.TemporaryDirectory(prefix="porta-", dir=directory.parent) as tmp:
+                home = Path(tmp)
+                env = {**os.environ, "HOME": tmp, "TMPDIR": tmp, "XDG_CONFIG_HOME": str(home / ".config"),
+                       "XDG_CACHE_HOME": str(home / ".cache"), "PYTHON": sys.executable,
+                       "PATH": str(ROOT / "node_modules/.bin") + os.pathsep + os.environ["PATH"]}
+                prefix = ["xvfb-run", "-a"]
+                if key in {"stock", "omnibox"}:
+                    prefix += ["env", "PORTA_LIVE_TABS=1"]
+                outcome = verdict(key, *execute([*prefix, *command], 240, env))
         except (OSError, subprocess.CalledProcessError, RuntimeError, zipfile.BadZipFile) as exc:
             print(str(exc), file=sys.stderr)
             outcome = result("BLOCKED", "依存ツールまたは検証済み拡張を利用できません")
@@ -171,7 +184,7 @@ def execute_update(env):
             print(line, end="", flush=True)
             if line.strip() == "Porta AC07 BEGIN":
                 testing = True
-            elif testing and (line.startswith((*NATIVE.values(), "Verified 1Password CRX ")) or
+            elif testing and (line.startswith((*NATIVE.values(), "Verified 1Password CRX ")) or STARTUP.match(line) or
                               "frame_test.py" in line or "Unreviewed Web Store download" in line):
                 evidence.append(line)
     return proc.returncode, "".join(evidence), time.monotonic() - started
@@ -200,6 +213,10 @@ def native_results(code, output, duration, *, worker_only=False, update=False):
         else:
             position = found + len(marker)
             stage = result("PASS", "完了条件を確認", checks=[marker])
+            if key == "frame":
+                # Timings are optional diagnostics, never evidence of a pass.
+                for name, ms in STARTUP.findall(output):
+                    stage.setdefault("startup_ms", {}).setdefault(name, int(ms))
         if key == "native-worker":
             version = re.search(r"^Verified 1Password CRX ([0-9.]+)\s*$", output, re.MULTILINE)
             if version:

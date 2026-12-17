@@ -22,7 +22,7 @@ const PortaSessions = (() => {
   // Both native views consume window-scoped events. Keep the browser's
   // ownership snapshot until a structural change, never infer it from a URL.
   function watch(api, windowId, view) {
-    let byId = new Map(), active, pending = null, dirty = false;
+    let byId = new Map(), order = [], active, pending = null, dirty = false;
     const changes = new Map();
     function apply(id, fields) {
       const current = byId.get(id);
@@ -40,6 +40,7 @@ const PortaSessions = (() => {
             changes.clear();
             const tabs = await api.query({windowId});
             if (dirty) continue;
+            order = tabs;
             byId = new Map(tabs.map(tab => [tab.id, tab]));
             active = tabs.find(tab => tab.active);
             await view.replace(tabs);
@@ -84,7 +85,23 @@ const PortaSessions = (() => {
       if (pending) changes.set(id, fields);
       else apply(id, fields);
     });
-    for (const event of ['onRemoved','onDetached','onMoved','onAttached']) {
+    // onMoved changes order only. Never infer a move for a tear-off, a
+    // replacement, or a snapshot that may already include this event.
+    api.onMoved.addListener((id, {windowId:owner, fromIndex, toIndex}) => {
+      if (owner !== windowId) return;
+      if (pending || !view.move || !Number.isInteger(fromIndex) || !Number.isInteger(toIndex) ||
+          order[fromIndex]?.id !== id || !order[toIndex]) return invalidate();
+      const first = Math.min(fromIndex, toIndex), last = Math.max(fromIndex, toIndex);
+      for (let i = first; i <= last; i++) {
+        if (order[i].index !== i || order[i].windowId !== windowId) return invalidate();
+      }
+      if (fromIndex === toIndex) return;
+      const [tab] = order.splice(fromIndex, 1);
+      order.splice(toIndex, 0, tab);
+      for (let i = first; i <= last; i++) order[i].index = i;
+      view.move(tab);
+    });
+    for (const event of ['onRemoved','onDetached','onAttached']) {
       api[event].addListener((id, info) => {
         if ((info.windowId ?? info.oldWindowId ?? info.newWindowId) === windowId)
           return invalidate();
