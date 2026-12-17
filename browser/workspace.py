@@ -168,11 +168,12 @@ def fatal_location(stream):
 def run_browser(command, env):
     if sys.platform != "win32":
         return subprocess.run(command, check=True, env=env)
-    # This handle closes on exit. Never persist a browser log in the profile,
-    # send it anywhere or print the subprocess command on a crash.
+    # Chromium 156 forwards --enable-logging=stderr to child processes on
+    # non-official Windows builds. RouteStdioToConsole can then create a
+    # foreground console. FATAL still reaches redirected stderr with LOG_NONE.
+    # Keep the stream temporary and never expose the raw command or log.
     with tempfile.TemporaryFile() as diagnostics:
-        result = subprocess.run([command[0], "--enable-logging=stderr", "--log-level=3", *command[1:]],
-                                stderr=diagnostics, env=env)
+        result = subprocess.run([command[0], "--log-level=3", *command[1:]], stderr=diagnostics, env=env)
         if result.returncode:
             code = result.returncode & 0xffffffff
             location = fatal_location(diagnostics)
@@ -209,7 +210,7 @@ def launch(binary, profile):
                     print("WSLg の Wayland ソケットが見つからないため X11 を使います。", flush=True)
             print(f"Porta WSLg / {backend}", flush=True)
         if sys.platform == "win32":
-            print("Windows 検索互換モード v2 で起動します。", flush=True)
+            print("Windows 検索互換モード v3 で起動します。", flush=True)
         command = [binary, "--load-extension=" + str(folder), "--user-data-dir=" + str(profile), "--no-first-run",
                    "--no-default-browser-check", "--disable-background-mode",
                    *omnibox_switches(sys.platform),

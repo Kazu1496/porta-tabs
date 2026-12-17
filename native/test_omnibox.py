@@ -44,10 +44,24 @@ class OmniboxTest(unittest.TestCase):
             self.assertTrue(any(arg.startswith("--porta-shell-extension=") for arg in args[1:]))
             for switch in workspace.omnibox_switches("win32"):
                 self.assertEqual(args.count(switch), 1)
+            self.assertFalse(any(arg.split("=")[0] in {"--enable-logging", "--log-file"}
+                                 for arg in args[1:]))
+            self.assertEqual(args.count("--log-level=3"), 1)
             self.assertNotIn("--no-sandbox", args)
             self.assertNotIn("--disable-extensions", args)
             self.assertEqual(marker.read_bytes(), b"preserve")
             self.assertTrue(run.call_args.kwargs["stderr"].closed)
+
+    def test_windows_browser_only_adds_severity_filter_and_redirects_stderr(self):
+        command = ["chrome.exe", "--user-data-dir=profile", "--porta-independent-tabs"]
+        env = {"PORTA_EXAMPLE": "fixture"}
+        with patch.object(sys, "platform", "win32"), patch.object(subprocess, "run") as run:
+            run.return_value.returncode = 0
+            workspace.run_browser(command, env)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], [command[0], "--log-level=3", *command[1:]])
+        self.assertEqual(run.call_args.kwargs["env"], env)
+        self.assertTrue(run.call_args.kwargs["stderr"].closed)
 
     def test_extract_source_without_message_or_path(self):
         for line, location in (
@@ -68,7 +82,7 @@ class OmniboxTest(unittest.TestCase):
     def test_report_breakpoint_without_raw_command_even_without_fatal_line(self):
         for status, line in ((2147483651, b"[FATAL:browser/test.cc:321] secret"), (-2147483645, b"")):
             def crash(command, *, env, stderr):
-                self.assertIn("--enable-logging=stderr", command)
+                self.assertNotIn("--enable-logging=stderr", command)
                 self.assertIn("--log-level=3", command)
                 stderr.write(line)
                 return subprocess.CompletedProcess(command, status)
