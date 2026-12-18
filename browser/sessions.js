@@ -19,6 +19,81 @@ const PortaSessions = (() => {
     }
     return [...sessions.values()];
   }
+  // Page titles are untrusted display text. Never store one automatically
+  // or use it to select a partition, identify a tab, or bind a home page.
+  function pageName(tab, fallback) {
+    const title = tab?.title?.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+    if (!title || title === tab.url || /^(?:about:blank|data:|blob:|https?:\/\/|chrome(?:-extension)?:)/i.test(title))
+      return fallback;
+    return title.slice(0, 512).replace(/[\ud800-\udbff]$/, '') || fallback;
+  }
+  function representative(tabs, lastId) {
+    return tabs.find(tab => tab.active) || tabs.find(tab => tab.id === lastId) ||
+      tabs.reduce((a,b) => (b.lastAccessed || 0) > (a.lastAccessed || 0) ? b : a);
+  }
+
+  const prefix = 'sessionName:';
+  function areaFor(id) {
+    if (id === 'porta:personal' || id === 'porta:work') return 'local';
+    if (typeof id === 'string' && temporary.test(id)) return 'session';
+  }
+  function validName(text) {
+    return typeof text === 'string' && text.trim().length > 0 && text.length <= 64 &&
+      !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(text);
+  }
+  function names(storage, changed) {
+    // Cache one key per session. Notification and initial-read order can
+    // differ in two views. An old read may never override a rename or reset.
+    const cache = new Map();
+    function set(id, value) {
+      const name = validName(value) ? value.trim() : '';
+      const before = cache.get(id);
+      cache.set(id, name);
+      if ((before || '') !== name) changed(id);
+    }
+    storage.onChanged.addListener((changes, area) => {
+      for (const [key, change] of Object.entries(changes)) {
+        if (!key.startsWith(prefix)) continue;
+        const id = key.slice(prefix.length);
+        if (areaFor(id) === area && cache.has(id)) set(id, change.newValue);
+      }
+    });
+    // Read both areas in parallel on a membership snapshot. Selecting a
+    // previously inactive session must not trigger another storage read.
+    async function prime(rows) {
+      const ids = new Set(rows.filter(row => row.known).map(row => row.tabId));
+      for (const id of cache.keys()) if (!ids.has(id)) cache.delete(id);
+      await Promise.all(['local','session'].map(async area => {
+        const keys = [...ids].filter(id => areaFor(id) === area && !cache.has(id));
+        if (!keys.length) return;
+        for (const id of keys) cache.set(id, undefined);
+        try {
+          const data = await storage[area].get(keys.map(id => prefix + id));
+          for (const id of keys) {
+            if (!cache.has(id) || cache.get(id) !== undefined) continue;
+            const value = data[prefix + id];
+            cache.set(id, validName(value) ? value.trim() : '');
+          }
+        } catch {
+          for (const id of keys) if (cache.get(id) === undefined) cache.delete(id);
+        }
+      }));
+    }
+    const get = id => cache.get(id) || '';
+    async function save(id, value) {
+      const area = areaFor(id);
+      if (!area) throw Error('セッションを確認できません。');
+      const key = prefix + id;
+      if (value === null) await storage[area].remove(key);
+      else {
+        const name = typeof value === 'string' ? value.trim() : '';
+        if (!validName(name)) throw Error('名前を1〜64文字で入力してください。');
+        await storage[area].set({[key]:name});
+      }
+    }
+    return {get, save, prime};
+  }
+
   // Both views use the same window-scoped event rules. A view providing
   // membershipChanged also publishes its tab ID -> session map on replace.
   // Only Chromium can supply ownership. Never infer it from a URL.
@@ -198,6 +273,6 @@ const PortaSessions = (() => {
       if (!target.active) return api.update(id, {active:true});
     });
   }
-  return {group, watch, focus, withTab};
+  return {group, watch, focus, withTab, names, representative, pageName};
 })();
 if (typeof module !== 'undefined') module.exports = PortaSessions;

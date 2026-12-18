@@ -13,6 +13,17 @@
   const inactive = new Map();
   const membership = new Map();
   let revision = 0;
+  const names = PortaSessions.names(chrome.storage, id => {
+    if (id === selected) labelBar();
+  });
+  function labelBar() {
+    const active = visible.find(tab => tab.active);
+    const session = membership.get(active?.id);
+    const title = session?.known
+      ? names.get(selected) || PortaSessions.pageName(active, session.label)
+      : session?.label || 'セッション';
+    row.setAttribute('aria-label', title + 'のタブ');
+  }
   function svg(path) {
     const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     el.setAttribute('viewBox','0 0 16 16');
@@ -225,7 +236,7 @@
       if (row.children[i] !== wrap) row.insertBefore(wrap, row.children[i] || null);
     });
     while (inactive.size > 64) inactive.delete(inactive.keys().next().value);
-    row.setAttribute('aria-label', (current?.label || 'セッション') + 'のタブ');
+    labelBar();
     add.disabled = !current?.known;
     arrows();
     if (!prev.hidden && old !== String(visible.find(t => t.active)?.id)) reveal();
@@ -237,15 +248,19 @@
   const refresh = PortaSessions.watch(chrome.tabs, windowId, {
     membership,
     invalidate() { ++revision; },
-    replace(tabs) {
+    async replace(tabs) {
       ++revision;
       const groups = PortaSessions.group(tabs, windowId);
+      await names.prime(groups);
       membership.clear();
       for (const session of groups)
         for (const tab of session.tabs) membership.set(tab.id, session);
       render(membership.get(tabs.find(tab => tab.active)?.id));
     },
-    update:renderTab,
+    update(tab, fields) {
+      renderTab(tab);
+      if (tab.active && ('title' in fields || 'url' in fields)) labelBar();
+    },
     membershipChanged(session, tab, added) {
       ++revision;
       if (!added) inactive.delete(tab.id);
@@ -286,6 +301,7 @@
       if (!session || session.tabId !== selected) return render(session);
       if (previous) renderTab(previous);
       renderTab(next);
+      labelBar();
       if (!prev.hidden) reveal();
     },
   });

@@ -37,6 +37,7 @@ PROOFS = {
             "PASS section-local +", "PASS child request checks only the active tab",
             "PASS rapid reselection keeps the requested session and tab",
             "PASS close ignores stale replies after reselection and window transfer",
+            "PASS session names follow titles, override, reload, move, reset and temporary lifetime scope",
             "PASS horizontal session tabs"],
     "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state
             for state in ("isolated", "shared", "unknown")],
@@ -56,7 +57,7 @@ OPEN = {"device": ("MANUAL", "実機操作・実アカウントの確認が必�
 
 # Keep the IDs stable. Removing a single row from a multi-case suite must fail CI.
 GROUP_KEYS = (
-    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 11, ("sidebar",) * 4, ("sidebar",),
+    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 12, ("sidebar",) * 4, ("sidebar",),
     ("stock",) * 3 + ("worker", "kit", "kit"),
     ("frame",) * 2 + ("isolated",) * 4 + ("native-worker",),
     ("device",) * 5, ("release",),

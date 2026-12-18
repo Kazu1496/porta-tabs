@@ -38,8 +38,24 @@
 <dialog id="moveTab" class="organize" aria-labelledby="moveTitle">
   <h2 id="moveTitle">セクションを移動</h2>
   <p id="movingTab"></p>
+  <button type="button" id="renameSession" data-i="pencil" hidden>名前を変更</button>
+  <h3 id="moveHeading" hidden>セクションを移動</h3>
   <div id="destinations"></div>
   <button id="cancelMove">キャンセル</button>
+</dialog>
+<dialog id="sessionEditor" class="organize" aria-labelledby="sessionTitle">
+  <form id="sessionForm">
+    <h2 id="sessionTitle">セッション名を変更</h2>
+    <label>セッション名<input id="sessionName" maxlength="64" autocomplete="off" spellcheck="false"
+      aria-describedby="sessionHint sessionError" placeholder="名前を入力"></label>
+    <p id="sessionHint"></p>
+    <p id="sessionError" role="alert"></p>
+    <div class="actions">
+      <button type="button" id="resetSession">自動に戻す</button>
+      <button type="button" id="cancelSession">キャンセル</button>
+      <button type="submit" class="primary" id="commitSession">保存</button>
+    </div>
+  </form>
 </dialog>
 <dialog id="settings" aria-labelledby="passwordHeading">
   <nav aria-label="設定">

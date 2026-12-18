@@ -64,8 +64,19 @@
 .dense.shell dialog button.primary { background:#2268b9; color:white }
 .dense.shell dialog button.primary:hover { background:#2e79cc }
 .dense.shell dialog :is(input,select) { color:white; background:#1c1e22; border-color:#494e57 }
-.dense.shell dialog :is(#deleteSection,#sectionError,#saveError,#storeError) { color:#ffa6a6 }
+.dense.shell dialog :is(#deleteSection,#sectionError,#sessionError,#saveError,#storeError) { color:#ffa6a6 }
 .dense.shell dialog .danger { background:#a53042 }
+.dense.shell .organize .actions { gap:8px; margin-top:21px }
+.dense.shell .organize .actions button { border-color:transparent; height:38px; box-shadow:none }
+.dense.shell .organize .actions button:not(.primary) { color:#e2e6ef }
+.organize #resetSession { margin-right:auto }
+.organize #renameSession { gap:8px }
+.organize #moveHeading { font-size:13px; margin:20px 0 8px }
+.dense.shell #moveHeading { color:var(--dim); padding-top:15px; border-top:1px solid #ffffff18 }
+.dense.shell #renameSession, .dense.shell #resetSession { color:var(--blue) }
+.dense.shell #sessionHint { font-weight:400; color:#bdc5d2 }
+.dense.shell #sessionName { padding:10px 12px; font-size:15px }
+.dense.shell #sessionName:focus { outline:2px solid #8ac4ff; outline-offset:1px }
 .dense.shell dialog #destinations { display:grid; gap:5px }
 .dense.shell dialog #destinations button:disabled { color:var(--blue); background:#293a4f }
 .dense.shell #settings[open] { display:grid; grid-template-columns:198px minmax(0,1fr); width:min(700px,calc(100% - 32px)); padding:0 }

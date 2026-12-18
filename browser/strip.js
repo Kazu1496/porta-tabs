@@ -23,7 +23,7 @@
   let selection = 0;
   let reload, savedRead, stateRead, selectedRow, bound = {};
   let compact = false;
-  let editor, layout, session;
+  let editor, layout, session, names;
   function setCompact(value) {
     compact = value;
     root.classList.toggle('compact', compact);
@@ -147,26 +147,51 @@
     }
     return heading;
   }
+  function currentTab(row) {
+    return PortaSessions.representative(row.tabs, lastActive.get(row.tabId));
+  }
+  function displayName(row) {
+    if (!row.known) return '通常 · ' + row.tabs[0].id;
+    return names.get(row.tabId) || PortaSessions.pageName(currentTab(row), row.label);
+  }
+  function refreshName(row) {
+    if (!row?.known) return;
+    const label = displayName(row);
+    if (row.caption === label) return;
+    row.caption = label;
+    if ($('#quick').value.trim()) return draw();
+    const line = sessionLines.get(row.tabId);
+    if (line) labelSession(line, row);
+  }
+  function labelSession(line, row) {
+    const label = row.caption;
+    const button = line.querySelector('.siteName');
+    button.title = label + '（' + (row.known && row.label !== label ? row.label + '・' : '') + row.tabs.length + ' タブ）';
+    button.setAttribute('aria-label', label);
+    const title = line.querySelector('.siteTitle');
+    if (title.textContent !== label) title.textContent = label;
+    const edit = line.querySelector('.organizeAction');
+    if (edit) {
+      edit.title = label + (row.known ? 'の名前・セクションを変更' : 'のセクションを移動');
+      edit.setAttribute('aria-label', edit.title);
+    }
+  }
   function sessionRow(row, container, section) {
     const current = row.tabs.find(t => t.active);
-    const label = row.known ? row.label : '通常 · ' + row.tabs[0].id;
     const line = element('div', 'sessionRow site opened' + (current ? ' chosen' : ''));
     line.dataset.slot = row.slot || 'other';
     const button = element('button', 'siteName');
-    button.title = label + '（' + row.tabs.length + ' タブ）';
-    button.setAttribute('aria-label', label);
     if (current) button.setAttribute('aria-current', 'true');
     const mini = element('span', 'mini');
     mini.append(icon(row.slot === 'b' ? 'work' : row.slot === 'a' ? 'person' : 'session'));
-    button.append(mini, element('span', 'siteTitle', label.replace('一時セッション · ', '一時 · ')),
+    button.append(mini, element('span', 'siteTitle'),
       element('span', 'tabCount', String(row.tabs.length)));
     button.onclick = async () => {
       // Re-selecting the active session emits no activation event, but
       // still supersedes any earlier click awaiting a tab lookup.
       const ticket = ++selection;
       // A surviving row may outlive its original tab and its last selection.
-      const id = lastActive.get(row.tabId) ??
-        row.tabs.reduce((a,b) => b.lastAccessed > a.lastAccessed ? b : a).id;
+      const id = currentTab(row).id;
       const currentRequest = () => ticket === selection && membership.get(id) === row;
       if (row.known) {
         await PortaSessions.focus(chrome.tabs, windowId, row.tabId, id, currentRequest)
@@ -179,9 +204,15 @@
     };
     line.append(button);
     if (!compact && section) {
-      line.append(actionButton(label + 'のセクションを移動', 'more', () => editor.choose(row, section.id)));
+      line.append(actionButton('セッションの操作', 'more', () => editor.choose(row, section.id)));
       editor.draggable(line, row);
     }
+    if (row.known) button.onkeydown = event => {
+      if (event.key !== 'F2') return;
+      event.preventDefault();
+      editor.rename(row);
+    };
+    labelSession(line, row);
     sessionLines.set(row.tabId, line);
     container.append(line);
   }
@@ -193,7 +224,7 @@
       remove:shell ? () => tabs.includes(tab) && chrome.tabs.remove(tab.id) : undefined,
     })) : [row]);
     const matches = items.filter(row =>
-      [title, row.session?.label, row.label, row.url, row.page].join(' ').toLowerCase().includes(q));
+      [title, row.session?.label, row.caption, row.label, row.url, row.page].join(' ').toLowerCase().includes(q));
     if (!matches.length && (!section || (compact && !dense) || q)) return;
     const key = section?.id || title;
     const container = element('div', 'tabGroup');
@@ -281,6 +312,7 @@
     sessionLines.clear();
     $('#tabs').replaceChildren();
     if (sessions) {
+      if (bar) for (const row of sessions) row.caption = displayName(row);
       for (const section of PortaSections.groups(layout, session, sessions))
         group(section.name, section.rows, editor ? section : undefined);
     } else {
@@ -363,7 +395,10 @@
     const row = membership.get(tab.id);
     const previous = selectedRow;
     selectedRow = row;
-    if (row) lastActive.set(row.tabId, tab.id);
+    if (row) {
+      lastActive.set(row.tabId, tab.id);
+      refreshName(row);
+    }
     const slot = row?.slot;
     ids = slot && bound[slot] ? {[slot]:tab.id} : {};
     setSelection(ids[slot] ? slot : undefined);
@@ -437,6 +472,8 @@
             !row.tabs.some(tab => tab.url === config.origin + '/' + row.slot));
         }
         if (bar) {
+          await names.prime(sessions);
+          if (revision !== ticket) return;
           membership.clear();
           for (const row of sessions)
             for (const tab of row.tabs) membership.set(tab.id, row);
@@ -495,6 +532,7 @@
     };
     $('#newSite').onclick = add;
     if (bar) {
+      names = PortaSessions.names(chrome.storage, id => refreshName(sessions?.find(row => row.tabId === id)));
       root.classList.add('withBar');
       $('#tabs').setAttribute('aria-label', 'セッション一覧');
       $('#quick').placeholder = 'セッションを検索';
@@ -556,7 +594,9 @@
       layout = PortaSections.defaults();
       session = {};
       editor = createSectionEditor({
-        layout:() => layout, explain,
+        layout:() => layout, explain, names,
+        findSession:id => sessions?.find(row => row.tabId === id && row.known),
+        automaticName:row => PortaSessions.pageName(currentTab(row), row.label),
         async reveal(id) {
           $('#quick').value = '';
           folded.delete(id);
@@ -600,10 +640,11 @@
         replace:refresh, activate, membership,
         membershipChanged(row, tab, added) {
           if (!added && lastActive.get(row.tabId) === tab.id) lastActive.delete(row.tabId);
+          refreshName(row);
           const line = sessionLines.get(row.tabId);
           if (line) {
             line.querySelector('.tabCount').textContent = String(row.tabs.length);
-            line.querySelector('.siteName').title = row.label + '（' + row.tabs.length + ' タブ）';
+            labelSession(line, row);
           }
           orderSession(row);
         },
@@ -616,7 +657,10 @@
         invalidate() { ++revision; ++selection; setSelection(); },
         update(tab, change) {
           // Home sets its title only after both Cookie probes succeeded.
-          if (('title' in change || 'url' in change) && (!bound.a || !bound.b)) reload();
+          if ('title' in change || 'url' in change) {
+            if (!bound.a || !bound.b) reload();
+            else refreshName(membership.get(tab.id));
+          }
         },
       });
       chrome.storage.onChanged.addListener((changes, area) => {

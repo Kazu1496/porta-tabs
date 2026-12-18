@@ -1,6 +1,6 @@
 'use strict';
 
-function createSectionEditor({layout, reveal, explain}) {
+function createSectionEditor({layout, reveal, explain, names, findSession, automaticName}) {
   const $ = selector => document.querySelector(selector);
   const dialog = $('#sectionEditor');
   const form = $('#sectionForm');
@@ -85,8 +85,55 @@ function createSectionEditor({layout, reveal, explain}) {
       explain('移動できませんでした', 'タブと移動先を確認して、もう一度お試しください。');
     }
   }
+  function rename(row) {
+    const id = row.tabId;
+    const current = findSession(id);
+    if (!current) return;
+    const dialog = $('#sessionEditor'), input = $('#sessionName');
+    const reset = $('#resetSession'), save = $('#commitSession');
+    const alias = names.get(id);
+    input.value = alias || automaticName(current).slice(0, input.maxLength).replace(/[\ud800-\udbff]$/, '');
+    reset.hidden = !alias;
+    $('#sessionHint').textContent = (alias ? '「自動に戻す」でページタイトルに連動します。'
+      : '保存するとページを切り替えても名前が変わりません。') +
+      (current.slot ? '固定した名前は次回も残ります。' : '一時セッションの名前は終了時に消えます。');
+    $('#sessionError').textContent = '';
+    async function commit(value) {
+      if (save.disabled) return;
+      if (!findSession(id)) {
+        $('#sessionError').textContent = 'このセッションは閉じられました。';
+        return;
+      }
+      reset.disabled = save.disabled = true;
+      try {
+        await names.save(id, value);
+        dialog.close();
+      } catch (error) {
+        $('#sessionError').textContent = error.message;
+        input.focus();
+      } finally {
+        reset.disabled = save.disabled = false;
+      }
+    }
+    $('#sessionForm').onsubmit = event => {
+      event.preventDefault();
+      commit(input.value);
+    };
+    $('#cancelSession').onclick = () => dialog.close();
+    reset.onclick = () => commit(null);
+    dialog.showModal();
+    input.select();
+  }
+
   function choose(row, current) {
-    $('#movingTab').textContent = row.label;
+    const editable = sessionsOnly && row.known;
+    $('#moveTitle').textContent = editable ? 'セッションの設定' : 'セクションを移動';
+    $('#movingTab').textContent = row.caption || row.label;
+    $('#renameSession').hidden = $('#moveHeading').hidden = !editable;
+    $('#renameSession').onclick = editable ? () => {
+      picker.close();
+      rename(row);
+    } : null;
     const options = $('#destinations');
     options.replaceChildren();
     for (const section of layout().list) {
@@ -139,5 +186,5 @@ function createSectionEditor({layout, reveal, explain}) {
   $('#cancelSection').onclick = () => dialog.close();
   $('#addSection').hidden = false;
   $('#addSection').onclick = () => edit(null);
-  return {edit, choose, move, draggable, dropTarget};
+  return {edit, choose, rename, move, draggable, dropTarget};
 }

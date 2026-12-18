@@ -90,7 +90,7 @@ async function run() {
     const session = name => side.getByRole('button', {name, exact:true});
     const tab = name => bar.getByRole('tab', {name, exact:true});
     const selected = name => bar.getByRole('tab', {name, selected:true, exact:true}).waitFor();
-    await session('仕事用').waitFor();
+    await session(titles[0]).waitFor();
     await selected(titles[0]);
     assert.equal(await side.locator('.sessionRow').count(), 3);
     assert.equal(await side.locator('.addTab,.dismiss,[data-tab-id],.sessionHeading').count(), 0);
@@ -198,11 +198,66 @@ async function run() {
     console.log('PASS centered settings, section and saved-site dialogs over the entire test window');
     await tab(titles[2]).click();
     await selected(titles[2]);
-    await session('個人用').click();
+    await session(titles[1]).click();
     await selected(titles[1]);
     assert.equal(await bar.getByRole('tab').count(), 1);
-    await session('仕事用').click();
+    await session(titles[2]).click();
     await selected(titles[2]);
+    const workName = '開発チーム';
+    const setTitle = (i, value) => pages[i].evaluate(title => { document.title = title; }, value);
+    const nameField = side.locator('#sessionName');
+    const sessionAction = slot => side.locator('.sessionRow[data-slot=' + slot + '] .organizeAction');
+    const namesStored = () => worker.evaluate(async () => {
+      const read = async area => Object.fromEntries(Object.entries(await area.get(null))
+        .filter(([key]) => key.startsWith('sessionName:')));
+      return [await read(chrome.storage.local), await read(chrome.storage.session)];
+    });
+    // Browser titles follow the last viewed tab of each session. Websites
+    // must not persist a title or supply markup to the sidebar.
+    await setTitle(2, '受信トレイ <未読 3>');
+    await session('受信トレイ <未読 3>').waitFor();
+    await setTitle(3, 'バックグラウンド');
+    await tab('バックグラウンド').waitFor();
+    await session('受信トレイ <未読 3>').waitFor();
+    assert.deepEqual(await namesStored(), [{}, {}]);
+    await sessionAction('b').click();
+    await side.locator('#renameSession').click();
+    await modal('#sessionEditor');
+    assert.equal(await nameField.inputValue(), '受信トレイ <未読 3>');
+    await nameField.fill('   ');
+    await side.locator('#commitSession').click();
+    await side.locator('#sessionError').getByText(/1〜64/).waitFor();
+    await nameField.fill('  ' + workName + '  ');
+    await nameField.press('Enter');
+    await panelWidth(206);
+    await session(workName).waitFor();
+    await bar.getByRole('tablist', {name:workName + 'のタブ'}).waitFor();
+    await setTitle(2, titles[2]);
+    await setTitle(3, titles[3]);
+    await tab(titles[3]).click();
+    await selected(titles[3]);
+    await session(workName).waitFor();
+    await tab(titles[2]).click();
+    await selected(titles[2]);
+    await side.locator('#quick').fill('開発');
+    assert.equal(await side.locator('.sessionRow').count(), 1);
+    await side.locator('#quick').fill('');
+    await session(workName).press('F2');
+    await modal('#sessionEditor');
+    if (process.env.PORTA_NAME_PREVIEW)
+      await host.screenshot({path:process.env.PORTA_NAME_PREVIEW,animations:'disabled'});
+    await nameField.fill('キャンセル');
+    await nameField.press('Escape');
+    await panelWidth(206);
+    await session(workName).waitFor();
+    assert.deepEqual(await namesStored(), [{'sessionName:porta:work':workName}, {}]);
+    await panel.evaluate(el => new Promise(resolve => {
+      el.addEventListener('load', () => resolve(), {once:true});
+      el.contentWindow.location.reload();
+    }));
+    await session(workName).waitFor();
+    await selected(titles[2]);
+    assert.deepEqual((await list()).map(t => t.id), ids);
     const tabWindow = host.locator('[name=tabbar]');
     // Click away and immediately click back while the first lookup is
     // delayed. Clicking the already active row emits no onActivated event.
@@ -304,11 +359,17 @@ async function run() {
       }
     }
     console.log('PASS close ignores stale replies after reselection and window transfer');
-    await side.getByRole('button',{name:'仕事用のセクションを移動'}).click();
+    await side.getByRole('button',{name:workName + 'の名前・セクションを変更'}).click();
     await modal('#moveTab');
     await side.locator('#destinations').getByRole('button',{name:'プライベート'}).click();
     await side.locator('[data-section=private] .sessionRow[data-slot=b]').waitFor();
     await selected(titles[2]);
+    await session(workName).press('F2');
+    await side.locator('#resetSession').click();
+    await panelWidth(206);
+    await session(titles[2]).waitFor();
+    assert.deepEqual(await namesStored(), [{}, {}]);
+    await bar.getByRole('tablist', {name:titles[2] + 'のタブ'}).waitFor();
     // When the first tab crosses another session in the same section, its
     // position in the sidebar must follow the real order of the two groups.
     const firstSession = slot => side.locator(
@@ -326,7 +387,7 @@ async function run() {
     await side.locator('#updatePane').waitFor();
     await host.keyboard.press('Escape');
     await panelWidth(60);
-    await session('仕事用').waitFor();
+    await session(titles[2]).waitFor();
     assert.equal(await side.locator('.sessionRow:visible').count(),3);
     await side.locator('#collapse').click();
     await panelWidth(206);
@@ -336,12 +397,12 @@ async function run() {
     await panelWidth(206);
     await host.setViewportSize({width:490,height:760});
     await bar.locator('#next:visible').waitFor();
-    await session('個人用').click();
+    await session(titles[1]).click();
     await selected(titles[1]);
     await bar.locator('#next').waitFor({state:'hidden'});
     // Reorder a hidden session and verify the latest order on its return.
     await worker.evaluate(id => chrome.tabs.move(id,{index:2}), ids[3]);
-    await session('仕事用').click();
+    await session(titles[2]).click();
     await selected(titles[2]);
     await bar.locator('#next:visible').waitFor();
     assert.deepEqual(await bar.getByRole('tab').allTextContents(), [titles[0], titles[3], titles[2]]);
@@ -364,9 +425,16 @@ async function run() {
     await tab(titles[3]).click({button:'middle'});
     await tab(titles[3]).waitFor({state:'detached'});
     await side.locator('.chosen .tabCount').getByText('1',{exact:true}).waitFor();
-    await session('一時セッション · abcdef').click();
+    await session(titles[4]).click();
     await selected(titles[4]);
     assert.equal(await bar.getByRole('tab').count(), 1);
+    await session(titles[4]).press('F2');
+    await nameField.fill('調査');
+    await side.locator('#commitSession').click();
+    await panelWidth(206);
+    await session('調査').waitFor();
+    assert.deepEqual(await namesStored(), [{}, {['sessionName:' + sessions[ids[4]]]:'調査'}]);
+    console.log('PASS session names follow titles, override, reload, move, reset and temporary lifetime scope');
     const create = async (group, serial, suffix) => {
       const add = group.locator('.addSession');
       await add.click();
