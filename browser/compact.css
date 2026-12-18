@@ -73,7 +73,7 @@
 #settings nav h2 { padding-left:10px; margin-bottom:21px }
 #settings nav button { width:100%; gap:10px; justify-content:flex-start; height:40px; margin:4px 0; padding-inline:12px; background:none }
 #settings nav button[aria-pressed=true] { color:var(--blue); background:#293a4f }
-#settings nav button:hover, #settings #settingsClose:hover { background:#ffffff15 }
+#settings nav button[aria-pressed=false]:hover, #settings #settingsClose:hover { background:#ffffff15 }
 #settings img, #settings svg { width:18px; height:18px; flex:none }
 #settings svg { stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
 #settings .panes { min-width:0; position:relative; padding:26px 30px; min-height:min(380px,70vh) }
@@ -82,6 +82,14 @@
 #settings .help { background:#323439; border-radius:7px; padding:15px 18px; margin:18px 0 }
 #settings .help h3 { display:flex; gap:9px; align-items:center; margin:0 0 7px; font-size:14px; color:white }
 #settings .help svg { color:var(--blue) }
+#settings #buildCard { background:#30343b; margin-bottom:21px }
+#settings #buildInfo { white-space:pre-line; font-variant-numeric:tabular-nums; user-select:text }
+#settings .copyLine { display:flex; align-items:center; gap:7px 12px; flex-wrap:wrap; margin-top:12px }
+#settings #copyBuild { color:var(--blue); border:1px solid #93c7ff45; padding:7px 11px }
+#settings #copyStatus { color:#bfdbfa; font-size:12px }
+#settings #updateMethod { margin:0 0 8px; font-size:14px; color:#f2f4fb }
+#settings #updateFile:not([hidden]) { display:block; margin-top:9px; padding:10px 13px; color:var(--blue); background:#1c1e22; border-radius:6px; overflow-wrap:anywhere; font-size:13px }
+#settings #updateNote { margin-top:9px; color:#b2b8c3 }
 #settings #passwordStore, #settings #newBookmark { margin:20px 0 0 auto; min-height:38px }
 #settings #savedList { max-height:50vh; overflow:auto; scrollbar-width:thin }
 #settings #savedList button { padding:9px; justify-content:flex-start }

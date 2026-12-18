@@ -37,6 +37,8 @@ def await_result(proc, result, deadline, profile):
             raise RuntimeError('Native frame check failed at ' + status[5:])
         if status.startswith('step-'):
             last = status[5:]
+            if re.fullmatch(r'ui-[0-9a-f]{12}', last):
+                print('Porta UI ' + last[3:], flush=True)
         # The driver enters layout only after finding both saved session
         # rows. Observe existing events without adding another browser probe.
         if status in ('cookies-ready', 'step-layout') and status not in milestones:

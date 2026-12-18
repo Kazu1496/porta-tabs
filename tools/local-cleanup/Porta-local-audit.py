@@ -9,7 +9,9 @@ import ctypes
 import sys
 import uuid
 
+# Format 1 stores directories by position. Keep slot 1 for older backups only.
 REL = ('node_modules', 'tests/extension/node_modules', 'tests/passkey-lab/node_modules')
+ACTIVE = (REL[0], REL[2])
 PREFIX = '.porta-deps-retired-'
 
 def fail(message):
@@ -108,7 +110,7 @@ def main():
     if a.repo:
         root = repo_path(a.repo)
         entries = []
-        for rel in REL:
+        for rel in ACTIVE:
             target = plain(root / rel)
             if not target.exists():
                 print('ABSENT', rel)

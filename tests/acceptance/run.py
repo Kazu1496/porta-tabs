@@ -30,7 +30,9 @@ PROOFS = {
     "sidebar": ["PASS 1Password setup", "PASS session grouping", "PASS section controls, tab identity and drag",
                 "PASS section controls, tab identity and restart", "routing homes first", "routing panel first"],
     "bar": ["PASS local favicon cache", *BAR_BATCHES,
-            "PASS centered settings", "PASS section-local +", "PASS horizontal session tabs"],
+            "PASS centered settings", "PASS update instructions and version-only copy",
+            "PASS section-local +", "PASS child request checks only the active tab",
+            "PASS horizontal session tabs"],
     "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state
             for state in ("isolated", "shared", "unknown")],
     "stock": [f"PASS stock {PIN} restart", 'site markers (A,B,default) ["b","b","b"]',
@@ -38,16 +40,11 @@ PROOFS = {
               "shared storage observed (stock control)"],
     "worker": [f"PASS stock {PIN} {stage} 3 standard tabs, 1 window, shared control extension 1 official worker"
                for stage in ("fresh", "restart")] + ["PASS virtual CTAP2 simulated sync"],
-    "electron": ["ok 1 - bookmarks:", "ok 2 - same site:", "ok 3 - 1Password:", "ok 4 - local passkey kit:",
-                 "ok 5 - popup:", "# pass 5", "# fail 0", "# skipped 0", "# cancelled 0", "# todo 0"],
-    "desktop": ["Tab UI, cookie and storage isolation", "global 1Password controls passed"],
-    "credentials": ["Settings, private one-shot fill", "authentication passed with a virtual authenticator"],
-    "chooser": ["Modal selection, search, cancellation, navigation guard and provider status passed"],
-    "external": ["Browser cookie isolation and reuse passed"],
 }
 NATIVE = {"frame": "PASS Porta native frame,", "isolated": "PASS isolated core (1Password not loaded)",
           "native-worker": "PASS isolated with 1Password worker (vault authentication not tested)"}
 STARTUP = re.compile(r"^Porta startup (cookies-ready|step-layout) ([0-9]{1,6}) ms$", re.MULTILINE)
+UI_ID = re.compile(r"^Porta UI ([0-9a-f]{12})$", re.MULTILINE)
 OPEN = {"device": ("MANUAL", "実機操作・実アカウントの確認が必要"),
         "release": ("GAP", "独自版ではアプリ内更新が未実装")}
 
@@ -58,7 +55,6 @@ GROUP_KEYS = (
     ("stock",) * 3 + ("worker", "kit", "kit"),
     ("frame",) * 2 + ("isolated",) * 4 + ("native-worker",),
     ("device",) * 5, ("release",),
-    ("electron",) * 5 + ("desktop", "credentials", "chooser", "external"),
 )
 CASE_KEYS = {f"AC{group:02}-{i:02}": key for group, keys in enumerate(GROUP_KEYS, 1)
              for i, key in enumerate(keys, 1)}
@@ -96,9 +92,6 @@ def execute(cmd, timeout, env):
 
 def verdict(key, code, output, elapsed):
     missing = [part for part in PROOFS[key] if part not in output]
-    if key == "electron":
-        missing.extend(part for part in PROOFS[key] if part.startswith("# ") and
-                       part not in output.splitlines() and part not in missing)
     if code or missing:
         print(output[-1800:], file=sys.stderr, flush=True)
         reason = f"終了コード {code}" if code else "完了条件を確認できません"
@@ -120,7 +113,10 @@ def verdict(key, code, output, elapsed):
             if title != "24 title updates" and not (0 <= sample.get("medianMs", -1) <= sample.get("p95Ms", -1)):
                 return result("FAIL", f"{title} の応答時間を確認できません", elapsed)
             metrics[title] = sample
-    return result("PASS", "正常終了・完了条件を確認", elapsed, checks=PROOFS[key], metrics=metrics)
+    stage = result("PASS", "正常終了・完了条件を確認", elapsed, checks=PROOFS[key], metrics=metrics)
+    if key == "bar" and (match := UI_ID.search(output)):
+        stage["ui_id"] = match[1]
+    return stage
 
 
 def linux_suites(binary, crx, directory):
@@ -136,11 +132,6 @@ def linux_suites(binary, crx, directory):
         ("kit", ["node", "tests/passkey-lab/ui-test.cjs", binary]),
         ("stock", ["node", "tests/partitions/check.cjs", "stock", binary, "--core-only"]),
         ("worker", ["node", "tests/partitions/check.cjs", "stock", binary, extension / "unpacked"]),
-        ("electron", ["node", "--test", "--test-reporter=tap", "--test-concurrency=1", "tests/e2e/porta.test.cjs"]),
-        ("desktop", ["electron", "tests/desktop.cjs"]),
-        ("credentials", ["electron", "tests/credentials.cjs"]),
-        ("chooser", ["electron", "tests/chooser.cjs"]),
-        ("external", ["node", "tests/browser.cjs"]),
     ]:
         print(f"RUN {key}", flush=True)
         try:
@@ -151,15 +142,12 @@ def linux_suites(binary, crx, directory):
                     verifier["unpack_verified"](crx, extension)
                 else:
                     verifier["unpack"](extension)
-            # Electron creates userData under os.tmpdir(), not HOME. Scope
-            # both to this invocation and release them even on a failed run.
             # Avoid nesting TMPDIR under the report workspace. Chromium's
             # SingletonSocket path must fit in the Unix socket address.
             with tempfile.TemporaryDirectory(prefix="porta-", dir=directory.parent) as tmp:
                 home = Path(tmp)
                 env = {**os.environ, "HOME": tmp, "TMPDIR": tmp, "XDG_CONFIG_HOME": str(home / ".config"),
-                       "XDG_CACHE_HOME": str(home / ".cache"), "PYTHON": sys.executable,
-                       "PATH": str(ROOT / "node_modules/.bin") + os.pathsep + os.environ["PATH"]}
+                       "XDG_CACHE_HOME": str(home / ".cache"), "PYTHON": sys.executable}
                 prefix = ["xvfb-run", "-a"]
                 if key in {"stock", "omnibox"}:
                     prefix += ["env", "PORTA_LIVE_TABS=1"]
@@ -184,7 +172,9 @@ def execute_update(env):
             print(line, end="", flush=True)
             if line.strip() == "Porta AC07 BEGIN":
                 testing = True
-            elif testing and (line.startswith((*NATIVE.values(), "Verified 1Password CRX ")) or STARTUP.match(line) or
+            elif testing and (line.strip() in ("Porta engine reused", "Porta engine rebuilt") or
+                              line.startswith((*NATIVE.values(), "Verified 1Password CRX ")) or
+                              STARTUP.match(line) or UI_ID.match(line) or
                               "frame_test.py" in line or "Unreviewed Web Store download" in line):
                 evidence.append(line)
     return proc.returncode, "".join(evidence), time.monotonic() - started
@@ -215,6 +205,8 @@ def native_results(code, output, duration, *, worker_only=False, update=False):
             stage = result("PASS", "完了条件を確認", checks=[marker])
             if key == "frame":
                 # Timings are optional diagnostics, never evidence of a pass.
+                if match := UI_ID.search(output):
+                    stage["ui_id"] = match[1]
                 for name, ms in STARTUP.findall(output):
                     stage.setdefault("startup_ms", {}).setdefault(name, int(ms))
         if key == "native-worker":
@@ -222,6 +214,10 @@ def native_results(code, output, duration, *, worker_only=False, update=False):
             if version:
                 stage["note"] += "（1Password " + version[1] + "）"
         command = "native/build.py update" if update else "native/build.py test"
+        if update and key == "frame":
+            modes = re.findall(r"^Porta engine (reused|rebuilt)$", output, re.MULTILINE)
+            if len(modes) == 1:
+                stage["engine"] = modes[0]
         if worker_only:
             command += " --worker-only"
         stage.update(test=command, total_seconds=round(duration, 1))

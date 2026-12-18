@@ -5,15 +5,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(sys._MEIPASS) / 'browser' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
-APP = ROOT.parent / 'app'
 ASSETS = {
-    'style.css': APP / 'style.css',
+    'style.css': ROOT / 'style.css',
     'home.css': ROOT / 'home.css',
     'compact.css': ROOT / 'compact.css',
     'compact.js': ROOT / 'compact.js',
     'strip.js': ROOT / 'strip.js',
-    'porta.svg': APP / 'icons/porta.svg',
-    'key.svg': APP / 'icons/key.svg',
+    'porta.svg': ROOT / 'porta.svg',
+    'key.svg': ROOT / 'key.svg',
 }
 SLOTS = {"a": "個人用", "b": "仕事用"}
 
@@ -31,6 +30,16 @@ def template(name, temporary, *, shell=False):
 
 def extension_id(folder):
     return path_id(str(folder.resolve()), sys.platform)
+
+
+def ui_id(files):
+    # Only the shipped sidebar and tab strip. Do not include the profile
+    # path, launch port, platform, or the synthetic test drivers.
+    digest = hashlib.sha256()
+    for name, data in sorted(files.items()):
+        digest.update(name.encode() + b'\0')
+        digest.update(hashlib.sha256(data.replace(b'\r\n', b'\n')).digest())
+    return digest.hexdigest()[:12]
 
 
 def path_id(path, platform):
@@ -70,12 +79,14 @@ def prepare(profile, host, temporary, *, shell=False):
         del manifest['content_scripts'], manifest['action']
         config['homeTitles'] = {slot: label + ' — Porta' for slot, label in SLOTS.items()}
     files = {name: path.read_bytes() for name, path in ASSETS.items()}
-    files['config.js'] = ('const config = ' + json.dumps(config) + ';').encode()
     for script in ('sections.js', 'section-editor.js', 'sessions.js', 'tabbar.html', 'tabbar.css', 'tabbar.js'):
         files[script] = (ROOT / script).read_bytes()
     files['worker.js'] = (ROOT / 'worker.js').read_bytes()
     files['panel.html'] = template('panel.html', temporary).encode()
     files['manifest.json'] = json.dumps(manifest).encode()
+    if shell:
+        config.update(uiId=ui_id(files), platform=sys.platform, packaged=bool(getattr(sys, 'frozen', False)))
+    files['config.js'] = ('const config = ' + json.dumps(config) + ';').encode()
     for name, data in files.items():
         target = folder / name
         if target.is_symlink():

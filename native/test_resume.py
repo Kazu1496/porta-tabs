@@ -1,4 +1,5 @@
 """Exercise the Windows resume entry point with a synthetic interrupted build."""
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -138,6 +139,76 @@ class ResumeTest(unittest.TestCase):
         check.assert_called_once_with(self.work, out / 'chrome.exe', 'win32', npm=npm, worker_only=False)
         self.assertEqual(obj.read_bytes(), b'keep')
 
+    def engine(self, system):
+        binary = self.existing(system)
+        binary.write_bytes(b'launcher')
+        image = (binary.with_name('chrome.dll') if system == 'win32' else
+                 build.launcher.workspace.engine_image(binary, system))
+        image.parent.mkdir(exist_ok=True, parents=True)
+        image.write_bytes(b'engine')
+        for name in build.sources.files(build.sources.WINDOWS_PATCHES):
+            source = self.work / 'src' / name
+            source.parent.mkdir(exist_ok=True, parents=True)
+            source.write_bytes(b'patched')
+        return binary, image, source
+
+    def test_only_a_successful_build_can_enable_reuse_and_tests_still_run(self):
+        for system in ('win32', 'darwin'):
+            with self.subTest(system=system), tempfile.TemporaryDirectory() as temp, \
+                    patch.object(sys, 'argv', ['build.py', 'update']), \
+                    patch.object(build.launcher, 'host', return_value=system), \
+                    patch.object(build, 'location', return_value=Path(temp)), \
+                    patch.object(build.common, 'check_revision') as revision, \
+                    patch.object(build.common, 'run') as commands, \
+                    patch.object(build, 'doctor', return_value={}) as doctor, patch.object(build.node_tools, 'use'), \
+                    patch.object(build.sources, 'patch_checkout') as apply, patch.object(build, 'run_ninja') as ninja, \
+                    patch.object(build, 'verify_browser') as verify, patch.object(build.common, 'copy_lab'):
+                self.work = Path(temp)
+                self.engine(system)
+                with patch.object(build, 'check', side_effect=RuntimeError('AC07 failed')), \
+                        self.assertRaisesRegex(RuntimeError, 'AC07 failed'):
+                    build.main()
+                self.assertFalse((self.work / build.RECEIPT).exists())
+                # Run the real check() through mocked commands after the failure.
+                build.main()
+                self.assertTrue((self.work / build.RECEIPT).is_file())
+                commands.reset_mock()
+                verify.reset_mock()
+                build.main()
+                self.assertEqual(revision.call_count, 6)
+                self.assertEqual([m.call_count for m in (doctor, apply, ninja)], [2, 2, 2])
+                verify.assert_called_once()
+                self.assertEqual(commands.call_count, 2)
+                self.assertIn('frame_test.py', str(commands.call_args_list[0]))
+                self.assertIn('--isolated', commands.call_args_list[1].args)
+                with patch.object(build, 'verify_browser', side_effect=RuntimeError('bad CPU')), \
+                        self.assertRaisesRegex(RuntimeError, 'bad CPU'):
+                    build.main()
+
+    def test_reuse_rejects_stale_inputs_and_corrupt_receipts(self):
+        system = 'win32'
+        binary, image, source = self.engine(system)
+        receipt = build.tested_engine(binary, system, build.build_inputs(self.work, system))
+        build.record_engine(self.work, receipt)
+        self.assertTrue(build.can_reuse(self.work, binary, system))
+        for path in (binary, image, source):
+            with self.subTest(file=path.name):
+                data = path.read_bytes()
+                stamp = path.stat()
+                path.write_bytes(b'x' * len(data))
+                os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                self.assertFalse(build.can_reuse(self.work, binary, system))
+                path.write_bytes(data)
+        for obj, key, value in ((build.common, 'DEPOT', 'next'), (build.common, 'REVISION', 'other'),
+                                (build, 'gn_args', lambda _: 'changed'),
+                                (build.sources, 'WINDOWS_PATCHES', build.sources.PATCHES)):
+            with self.subTest(key=key), patch.object(obj, key, value):
+                self.assertFalse(build.can_reuse(self.work, binary, system))
+        self.assertTrue(build.can_reuse(self.work, binary, system))
+        for data in (b'', receipt[:-1], receipt + b'x', bytes(len(receipt))):
+            with self.subTest(size=len(data)):
+                (self.work / build.RECEIPT).write_bytes(data)
+                self.assertFalse(build.can_reuse(self.work, binary, system))
 
     def test_worker_retry_validates_existing_build_and_skips_rebuild_and_frame(self):
         build.claim(self.work, 'win32')

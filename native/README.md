@@ -1,6 +1,6 @@
 # Porta ネイティブ開発版
 
-Windows x64 と Apple シリコン Mac を対象に、各 OS 上で独自 Chromium 156.0.8078.80 をビルドします。通常の操作には各 OS のウィンドウ、描画、入力機能を使います。左側のセッションと上部の横タブは従来の Porta と同じ構成です。WSL、Docker、Electron は不要です。
+Windows x64 と Apple シリコン Mac を対象に、各 OS 上で独自 Chromium 156.0.8078.80 をビルドします。通常の操作には各 OS のウィンドウ、描画、入力機能を使います。左側のセッションと上部の横タブは従来の Porta と同じ構成です。WSL と Docker は不要です。
 
 現段階はソースと検証手順の提供です。Windows と Mac のフルビルド、実機のパスキー認証、速度改善は未確認です。開発版には発行元署名、Apple Developer ID 署名・公証、自動更新がありません。セキュリティ警告が出た場合は実行を中止し、保護機能は有効なままにしてください。
 
@@ -9,16 +9,22 @@ Windows x64 と Apple シリコン Mac を対象に、各 OS 上で独自 Chromi
 ## 横タブ版からコンパクト表示に更新する
 
 1. Porta を閉じ、新しいソースを別フォルダーに展開します。既存の Chromium 作業先と利用中のプロファイルはそのまま使います。独自の作業先を指定している場合は前と同じ `PORTA_NATIVE_HOME` を使ってください。
-2. Windows は **Porta-Update-Windows.cmd**、Apple シリコン Mac は **Porta-Update-Mac.command** を開きます。前回の作業先、ビルド設定、ソースのリビジョンを確認し、既存の出力先で差分ビルドします。Windows は最大 2 並列です。作業先が見つからない場合は新規ビルドを始めずに停止します。
+2. Windows は **Porta-Update-Windows.cmd**、Apple シリコン Mac は **Porta-Update-Mac.command** を開きます。前回の作業先、ビルド設定、ソースのリビジョンを確認し、必要な場合だけ既存の出力先で差分ビルドします。Windows は最大 2 並列です。作業先が見つからない場合は新規ビルドを始めずに停止します。
 3. 一時プロファイルで AC07 の7件を実行します。試験中はブラウザが複数回開閉します。結果を展開先の `out/acceptance-update/index.html` と `results.json` に保存し、全7件が合格すると、通常のプロファイルで Porta が起動します。次回からは **Porta-Native.cmd** または **Porta-Native.command** の **4** で起動できます。
 
 更新用ファイルはこのソースに含まれる変更を適用します。GitHub から最新版を自動取得する機能はありません。コンパイルする量は既存の出力とツールの状態で変わります。テスト用の依存関係や公式拡張の取得にはネット接続が必要です。更新して試験後に終了する場合は、展開先で Windows は `py -3 -X utf8 -B tests/acceptance/run.py --native --update`、Mac は `python3 -B tests/acceptance/run.py --native --update` を実行します。
 
+この版での初回更新時は差分ビルドを行います。ビルドと自動試験が成功すると、作業先の `.porta-tested-engine` に SHA-256 の照合値を保存します。次回以降は OS、CPU、Chromium と depot_tools の版、GN 設定、パッチとその適用先、実行ファイルおよび DLL または Framework が一致すれば GN と Ninja を省略します。自動試験は毎回実行し、レポートに本体を再利用したかどうかを表示します。手動でコンパイラーやパッチ対象外のソースを変更した場合は、メニュー **2** でビルドしてください。
+
 途中で止まった場合は、端末のエラーとレポートを確認してください。コンパイルが中断して実行ファイルがない場合、Windows は **Porta-Resume-Windows.cmd**、Mac は **Porta-Native.command** の **2** で再開できます。公式拡張の取得だけで停止した場合は [AC07-07 の再試験](../docs/acceptance.md#公式拡張の取得で停止した場合) ができます。テスト結果の共有には生のビルドログを含まない `results.json` を使ってください。
+
+通常起動時には、起動用フォルダーの `engine-offsets.bin` に保存した4か所で毎回ブラウザ本体の機能を確認します。照合できなければ本体内を再検索します。ローカルの照合値と位置情報は署名検証には使えません。`python3 -B native/benchmark_offsets.py` で、128 MiB の模擬ファイルを使った検索と再照合の時間だけを計測できます。
 
 セクションの「＋」でそのセクションに一時セッションを追加します。タブバーの「＋」は現在のセッションと Cookie を共有するタブを開きます。セクションを変更しても Cookie の共有範囲は変わりません。一時セッションは再起動時に復元されません。
 
 サイドバーは通常 206 px、アイコン表示 60 px です。設定、アップデート、保存したサイトは共通の設定画面から選択できます。Esc で閉じると元の表示幅に戻ります。横タブの右端にある点の部分でウィンドウを移動できます。
+
+「アップデート」の「バージョン情報をコピー」で、OS、ソース版かパッケージ版か、Chromium の版、UI ID を共有できます。UI ID はサイドバーと横タブのファイルから計算した12桁の識別子です。試験レポートの UI ID と一致するか確認できます。プロファイルの場所、セッション名、閲覧先、認証情報は含みません。
 
 ## 初回の準備
 
@@ -104,7 +110,7 @@ Chromium 156.0.8078.80 の `location_bar_view.cc:1972` は、候補が閉じた�
 
 - ホームで Cookie 分離の確認が終わるまでログイン操作を待ちます。確認が失敗したら終了してください。同一セッションで上部の ＋、Ctrl+T（Mac は ⌘T）、リンクを新しいタブで開く操作を試します。ログイン状態が同じセッション内で共有され、左側の別セッションには引き継がれないことを確認します。
 - サイドバーを折りたたんで再度開き、ウィンドウボタンと横タブが重ならないこと、拡大・縮小時にも操作できることを確認します。
-- 通常のプレビュー用データは Windows の `%LOCALAPPDATA%\Porta\ChromiumPreview`、Mac の `~/Library/Application Support/Porta/ChromiumPreview` に保存します。WSL 版や Electron 版からの移行は行いません。1Password はプレビュー用プロファイルに一度設定すると全セッションで利用できます。
+- 通常のプレビュー用データは Windows の `%LOCALAPPDATA%\Porta\ChromiumPreview`、Mac の `~/Library/Application Support/Porta/ChromiumPreview` に保存します。WSL や旧アプリのデータは移行しません。1Password はプレビュー用プロファイルに一度設定すると全セッションで利用できます。
 - メニュー 5 は独立した `manual-profile` を使います。検証用の保管庫を使い、[公式拡張](https://chromewebstore.google.com/detail/aeblfdkhhhdcdjpifhhbdiojplfjncoa) を設定します。A で登録し B で認証した際に、両方で 1Password が表示されて署名が検証され、A の Cookie が B から見えないことを確認します。[確認手順](../tests/passkey-lab/README.md) に従ってテスト項目の削除とサインアウトを行います。サーバーは 15 分で停止します。
 - 自動検証は横タブの ＋、セッション内の HttpOnly Cookie 共有、セッション間分離、再起動、仮想 WebAuthn、公式拡張のワーカー起動を対象とします。Windows・Mac のキー操作や実際の保管庫認証は含みません。公式拡張の配布ファイルが変更されるとハッシュ検証で停止します。
 

@@ -148,6 +148,35 @@ async function run() {
     if (process.env.PORTA_SETTINGS_PREVIEW) await host.screenshot({path:process.env.PORTA_SETTINGS_PREVIEW});
     await side.locator('[data-settings=update]').click();
     await side.locator('#updatePane').getByText(/Chromium 156/).waitFor();
+    const details = await side.locator('#buildInfo').textContent();
+    assert.match(details, /^Porta 開発版 · Linux · ソース版\nChromium 156\.0\.8078\.80\nUI ID [a-f0-9]{12}$/);
+    assert.ok(await side.locator('#updateFile').isHidden());
+    // Keep the real system clipboard untouched, including on failure.
+    await panel.evaluate(el => {
+      const win = el.contentWindow;
+      Object.defineProperty(win.navigator, 'clipboard', {value:{writeText:async text => { win.copied = text; }}});
+    });
+    await side.locator('#copyBuild').click();
+    await side.getByText('コピーしました', {exact:true}).waitFor();
+    assert.equal(await panel.evaluate(el => el.contentWindow.copied), details);
+    await panel.evaluate(el => {
+      el.contentWindow.navigator.clipboard.writeText = async () => { throw Error('denied'); };
+    });
+    await side.locator('#copyBuild').click();
+    await side.getByText('選択範囲をコピーしてください').waitFor();
+    assert.equal(await panel.evaluate(el => el.contentWindow.getSelection().toString()), details);
+    for (const [platform, filename] of [['win32','Porta-Update-Windows.cmd'], ['darwin','Porta-Update-Mac.command']]) {
+      // Only change the displayed source platform inside this Linux fixture.
+      await side.locator('#buildInfo').evaluate((el, name) => { config.platform = name; }, platform);
+      await side.locator('[data-settings=update]').click();
+      assert.equal(await side.locator('#updateFile:visible').textContent(), filename);
+      await modal('#settings');
+      if (platform === 'win32' && process.env.PORTA_UPDATE_PREVIEW)
+        await host.screenshot({path:process.env.PORTA_UPDATE_PREVIEW,animations:'disabled'});
+    }
+    await side.locator('#buildInfo').evaluate(() => { config.platform = 'linux'; });
+    console.log('Porta UI ' + details.slice(-12));
+    console.log('PASS update instructions and version-only copy with manual fallback');
     await side.locator('[data-settings=saved]').click();
     await side.getByText('資料').waitFor();
     await side.locator('#newBookmark').click();
@@ -170,8 +199,37 @@ async function run() {
     assert.equal(await bar.getByRole('tab').count(), 1);
     await session('仕事用').click();
     await selected(titles[2]);
+    const tabWindow = host.locator('[name=tabbar]');
+    const stats = () => tabWindow.evaluate(el => el.contentWindow.viewStats);
+    const beforeAdd = await stats();
     await bar.locator('#add').click();
     await host.waitForFunction(id => document.querySelector('[name=tabbar]').contentWindow.location.hash === '#child-' + id + '-1',ids[2]);
+    const afterAdd = await stats();
+    assert.equal(afterAdd.queries, beforeAdd.queries);
+    assert.equal(afterAdd.lookups, beforeAdd.lookups + 1);
+    // Hold a live response across another activation in the same session.
+    // Even an originally active parent must not receive this stale request.
+    await tabWindow.evaluate(el => {
+      const win = el.contentWindow, api = win.chrome.tabs, get = api.get;
+      const held = Promise.withResolvers();
+      api.get = async id => {
+        const tab = await get(id);
+        win.addPending = true;
+        await held.promise;
+        return tab;
+      };
+      const request = win.document.querySelector('#add').onclick();
+      win.finishAdd = async () => { held.resolve(); await request; api.get = get; };
+    });
+    await host.waitForFunction(() => document.querySelector('[name=tabbar]').contentWindow.addPending, null,
+      {timeout:3000});
+    await worker.evaluate(id => chrome.tabs.update(id, {active:true}), ids[0]);
+    await selected(titles[0]);
+    await tabWindow.evaluate(el => el.contentWindow.finishAdd());
+    assert.equal(await tabWindow.evaluate(el => el.contentWindow.location.hash), '#child-' + ids[2] + '-1');
+    await tab(titles[2]).click();
+    await selected(titles[2]);
+    console.log('PASS child request checks only the active tab and rejects stale replies');
     await side.getByRole('button',{name:'仕事用のセクションを移動'}).click();
     await modal('#moveTab');
     await side.locator('#destinations').getByRole('button',{name:'プライベート'}).click();

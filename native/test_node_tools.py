@@ -112,7 +112,7 @@ class TestNodeTools(unittest.TestCase):
                 patch("shutil.which", side_effect=which), patch("shutil.disk_usage", return_value=Mock(free=667*build.GB)), \
                 patch.object(node_tools, "download", side_effect=self.archive) as get, \
                 patch.object(subprocess, "check_output", side_effect=version), \
-                patch.object(build, "compile_browser") as compile_browser, patch.object(build, "check") as check, \
+                patch.object(build, "compile_browser", return_value=None) as compile_browser, patch.object(build, "check") as check, \
                 redirect_stdout(output):
             with patch.object(sys, "argv", ["build.py", "doctor"]):
                 build.main()

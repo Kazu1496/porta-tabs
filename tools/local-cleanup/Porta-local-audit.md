@@ -41,19 +41,18 @@ WSL 端末の例:
 python3 -B /mnt/c/path/to/Porta-local-audit.py --repo /home/porta/path/to/porta-tabs
 ```
 
-既定は dry-run で、指定した repo 内の次の 3 箇所だけを調べます。各場所に隣接する `package-lock.json` が必要です。
+既定は dry-run で、指定した repo 内の次の 2 箇所だけを調べます。各場所に隣接する `package-lock.json` が必要です。
 
 - `node_modules`
-- `tests/extension/node_modules`
 - `tests/passkey-lab/node_modules`
 
 `CANDIDATE` は再生成できる依存フォルダーの存在と論理ファイルサイズ、`ABSENT` は未導入です。候補表示だけでは「現在不要」と確定しません。リンク・ジャンクション等の reparse point が対象パスにあれば停止します。書き込みは同じ OS のローカルファイルシステムに限定し、WSL の Windows マウント、Windows の UNC/WSL 共有、repo 内の別マウントを拒否します。依存内部のリンク先は走査・削除しません。論理サイズは実際に解放できるディスク容量とは異なります。
 
-任意の WSL キャッシュ調査は Ubuntu-24.04 の porta ユーザーで `bash /mnt/c/path/to/Porta-local-audit.sh`。環境を取り違えると停止します。共有 npm / Electron / Playwright / apt キャッシュの容量とツールの場所だけ表示します。これらは他プロジェクトでも使うため、本ツールの退避・削除対象ではありません。Node/npm の設定・認証情報は読みません。
+任意の WSL キャッシュ調査は Ubuntu-24.04 の porta ユーザーで `bash /mnt/c/path/to/Porta-local-audit.sh`。環境を取り違えると停止します。共有 npm / Playwright / apt キャッシュの容量とツールの場所だけ表示します。これらは他プロジェクトでも使うため、本ツールの退避・削除対象ではありません。Node/npm の設定・認証情報は読みません。
 
 ## 候補の退避・復元・確定削除
 
-Docker 側で必要な作業を実行できることを先に確認してください。依存を退避すると、その repo でホスト上の Electron 起動・テスト・パッケージ作成はできなくなります。WSL の保護対象ビルドと手動検証用 lab はそのまま残ります。
+Docker 側で必要な作業を実行できることを先に確認してください。依存を退避すると、その repo でNode.js を使うテストを実行するには依存の復元または再取得が必要になります。WSL の保護対象ビルドと手動検証用 lab はそのまま残ります。
 
 以下は WSL の例です。PowerShell では先頭を `py -3 .\Porta-local-audit.py` に置き換えられます。
 
@@ -68,7 +67,7 @@ python3 -B Porta-local-audit.py --restore /actual/porta-tabs/.porta-deps-retired
 python3 -B Porta-local-audit.py --purge /actual/porta-tabs/.porta-deps-retired-<ID> --confirm-retired-only
 ```
 
-`<ID>` を含む例のパスは実際の出力に置き換えてください。退避中は容量が減りません。復元先に既存の依存があれば上書きせず停止します。退避フォルダーや manifest は編集・移動せず、復元または削除が済むまで保持してください。退避フォルダーは commit や Docker build context に含めないでください。確定削除後は退避から戻せません。再導入には lockfile に対応する npm 依存の取得と、Electron 等のインストール処理が必要です。
+`<ID>` を含む例のパスは実際の出力に置き換えてください。退避中は容量が減りません。復元先に既存の依存があれば上書きせず停止します。退避フォルダーや manifest は編集・移動せず、復元または削除が済むまで保持してください。退避フォルダーは commit や Docker build context に含めないでください。確定削除後は退避から戻せません。再導入には lockfile に対応する npm 依存の取得が必要です。
 
 削除しても WSL/Docker の仮想ディスクファイルや F ドライブの占有量が自動で縮小するとは限りません。VHD の圧縮・Docker prune・apt autoremove はこの手順には含めません。
 

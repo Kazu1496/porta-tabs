@@ -69,7 +69,9 @@
         (await active())?.width === work.width;
     });
     click('[data-settings=update]');
-    await until('updates', () => !document.querySelector('#updatePane').hidden);
+    await until('updates', () => !document.querySelector('#updatePane').hidden &&
+      /^[0-9a-f]{12}$/.test(config.uiId) && document.querySelector('#buildInfo').textContent.includes(config.uiId));
+    await report('step-ui-' + config.uiId);
     click('#settingsClose');
     await until('modal-closed', () => innerWidth === 206);
     click('[data-section=work] .addSession');

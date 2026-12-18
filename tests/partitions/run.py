@@ -163,8 +163,7 @@ def stock(root):
 
 
 def install_official(root):
-    # Use the same pinned CRX verifier as the Electron lab. Both scripts are
-    # named run.py, so importing by basename can silently load this module.
+    # Both scripts are named run.py. Resolve the shared CRX verifier by path.
     verifier = runpy.run_path(str(HERE.parent / "extension/run.py"))
     verifier["unpack"](root)
 

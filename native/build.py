@@ -1,13 +1,15 @@
 """Build Porta on the target desktop, without WSL or cross-compilation."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import partial
+import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests/partitions"))
@@ -199,6 +201,74 @@ def run_ninja(src, exe, system, jobs):
             print(f"Windows のメモリ不足を検出しました。並列数を {jobs} に下げて再開します。", flush=True)
 
 
+RECEIPT = ".porta-tested-engine"
+DIGEST_SIZE = hashlib.sha256().digest_size
+RECEIPT_SIZE = 3 * DIGEST_SIZE  # managed inputs, launcher, engine
+
+
+def build_inputs(work, system):
+    # Only Porta's managed inputs are covered. A manual toolchain or upstream
+    # change outside this set requires an explicit build (menu option 2).
+    patches = sources.WINDOWS_PATCHES if system == "win32" else sources.PATCHES
+    digest = hashlib.sha256()
+    for value in ("v1", identity(system), VERSION, common.DEPOT, gn_args(system)):
+        digest.update(value.encode("ascii") + b"\0")
+    try:
+        for patch in patches:
+            digest.update(patch.name.encode() + b"\0" + hashlib.sha256(patch.read_bytes()).digest())
+        for name in sources.files(patches):
+            path = work / "src" / name
+            if path.is_symlink() or not path.is_file():
+                return None
+            digest.update(name.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    except OSError:
+        return None
+    return digest.digest()
+
+
+def tested_engine(binary, system, inputs):
+    if inputs is None:
+        return None
+    try:
+        hashes = [inputs]
+        for path in (binary, launcher.workspace.engine_image(binary, system)):
+            if not path.is_file():
+                return None
+            with path.open("rb") as stream:
+                hashes.append(hashlib.file_digest(stream, "sha256").digest())
+        return b"".join(hashes)
+    except (OSError, RuntimeError):
+        return None
+
+
+def can_reuse(work, binary, system):
+    # An optimization only. 'check' still checks the CPU, live capabilities
+    # and all native test stages, even when the local receipt matches.
+    path = work / RECEIPT
+    with suppress(OSError):
+        if not path.is_symlink() and path.is_file():
+            with path.open("rb") as stream:
+                saved = stream.read(RECEIPT_SIZE + 1)
+            if len(saved) == RECEIPT_SIZE:
+                inputs = build_inputs(work, system)
+                return saved[:DIGEST_SIZE] == inputs and saved == tested_engine(binary, system, inputs)
+    return False
+
+
+def record_engine(work, receipt):
+    if receipt is None:
+        return
+    path = work / RECEIPT
+    try:
+        if not path.is_symlink():
+            with tempfile.TemporaryDirectory(dir=work) as temp:
+                pending = Path(temp) / RECEIPT
+                pending.write_bytes(receipt)
+                pending.replace(path)
+    except OSError:
+        print("ビルドの照合情報を保存できませんでした。次回は差分ビルドします。")
+
+
 def prepare_update(work, system):
     # Never initialize a checkout or run gclient sync on the update path.
     out = work / "src/out/Porta"
@@ -214,7 +284,6 @@ def prepare_update(work, system):
         raise RuntimeError(f"既存のビルド設定が異なります。{out / 'args.gn'}")
     for name, revision in (("depot_tools", common.DEPOT), ("src", common.REVISION)):
         common.check_revision(work / name, revision)
-    return doctor(work, system)
 
 
 def compile_browser(work, system, jobs, paths=None):
@@ -250,16 +319,19 @@ def compile_browser(work, system, jobs, paths=None):
             args.write_text(gn_args(system), encoding="ascii")
         elif args.read_text(encoding="ascii") != gn_args(system):
             raise RuntimeError(f"既存のビルド設定が異なります。{args}")
-        rebuild(work, system, jobs)
+        return rebuild(work, system, jobs)
 
 
 def rebuild(work, system, jobs):
     src = work / "src"
     suffix = ".bat" if system == "win32" else ""
     sources.patch_checkout(src, system)
+    inputs = build_inputs(work, system)
     common.run(src, work / "depot_tools" / ("gn" + suffix), "gen", "out/Porta")
     run_ninja(src, work / "depot_tools" / ("autoninja" + suffix), system, jobs)
-    verify_browser(launcher.browser(src / "out/Porta", system), system)
+    binary = launcher.browser(src / "out/Porta", system)
+    verify_browser(binary, system)
+    return tested_engine(binary, system, inputs)
 
 
 def verify_browser(binary, system):
@@ -310,15 +382,23 @@ def main():
     with launcher.exclusive(work / ".build.lock"):
         if args.action == "run":
             return launcher.start(binary)
+        receipt = None
         if args.action == "update":
-            paths = prepare_update(work, system)
+            prepare_update(work, system)
+            reuse = can_reuse(work, binary, system)
+            if not reuse:
+                paths = doctor(work, system)
         with node_tools.use(work, system) as npm:
             if args.action == "build":
-                compile_browser(work, system, args.jobs, paths)
+                receipt = compile_browser(work, system, args.jobs, paths)
             elif args.action == "update":
-                with build_environment(work, system, paths):
-                    rebuild(work, system, args.jobs or (2 if system == "win32" else None))
+                if reuse:
+                    print("前回の試験に合格したブラウザと一致しました。再ビルドを省き、自動試験を実行します。")
+                else:
+                    with build_environment(work, system, paths):
+                        receipt = rebuild(work, system, args.jobs or (2 if system == "win32" else None))
                 print("Porta AC07 BEGIN", flush=True)
+                print("Porta engine " + ("reused" if reuse else "rebuilt"), flush=True)
             elif args.action == "passkey":
                 verify_browser(binary, system)
                 lab = common.copy_lab(work, npm)
@@ -327,6 +407,7 @@ def main():
                 import bundle
                 return bundle.package(work, system, LABEL[system], partial(check, npm=npm))
             check(work, binary, system, npm=npm, worker_only=args.worker_only)
+            record_engine(work, receipt)
 
 
 if __name__ == "__main__":

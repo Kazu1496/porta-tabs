@@ -6,7 +6,7 @@
 
 ## 試作の構成
 
-Chromium Embedded Framework（CEF 156.0.34、Chromium 156.0.8078.129）で、Electron を使わずに動く小さな C++ アプリを作りました。Chromium 本体のソースは変更していません。Porta のアイコンとスタイルを使ったサイドバー、個人用と仕事用の表示領域を一つのウィンドウに配置しています。各領域は独立した永続プロファイル（`CefRequestContext`）を使います。
+Chromium Embedded Framework（CEF 156.0.34、Chromium 156.0.8078.129）で、小さな C++ アプリを作りました。Chromium 本体のソースは変更していません。Porta のアイコンとスタイルを使ったサイドバー、個人用と仕事用の表示領域を一つのウィンドウに配置しています。各領域は独立した永続プロファイル（`CefRequestContext`）を使います。
 
 [CEF の仕様](https://github.com/chromiumembedded/cef/blob/69a489b1dd77e5af1f2523665120b4f882cd39d6/include/internal/cef_types_runtime.h#L39-L58) では、Chrome 方式の表示領域はウィンドウごとに一つまでです。このため、独自 UI 用の Alloy 方式を二つ置く構成と、個人用だけ Chrome 方式にする比較構成を試しました。
 
@@ -14,13 +14,13 @@ Chromium Embedded Framework（CEF 156.0.34、Chromium 156.0.8078.129）で、Ele
 
 ## 確認結果
 
-[Windows x64 と macOS arm64 の実行ログ](https://github.com/Kazu1496/porta-tabs/actions/runs/49059324511) · [現行 Electron との比較](../extension/README.md)
+[Windows x64 と macOS arm64 の実行ログ](https://github.com/Kazu1496/porta-tabs/actions/runs/49059324511) · [公式拡張の照合方法](../extension/README.md)
 
 | 検証項目 | 観測したこと |
 | --- | --- |
 | タブの切り替え | サイドバーで A → B → A と操作し、選択した表示領域だけが実際に描画されることを確認 |
 | 同一サイトのログイン状態 | サーバーが受け取る HttpOnly Cookie とページの localStorage の両方で、A と B の値が混ざらず、ブラウザ再起動後にも復元 |
-| 1Password 公式拡張 8.12.48.25 | 両プロファイルで有効。Electron で必要だった API 補完を加えずにサービスワーカーを検出。起動の検出だけでは初期化完了や保管庫への接続を判定できない |
+| 1Password 公式拡張 8.12.48.25 | 両プロファイルで有効。追加の API 補完なしでサービスワーカーを検出。起動の検出だけでは初期化完了や保管庫への接続を判定できない |
 | 拡張の設定 | 同じ検証用拡張の `chrome.storage.local` は初回どちらも空。再起動後は A に a、B に b が残る。拡張を各タブに入れるだけでは設定は共通にならない |
 | ネイティブメッセージング | macOS と Linux で両プロファイルから同じテスト用プログラムに通信できた。Windows はレジストリにテスト用ホストを登録せず、この項目を省略 |
 | パスキー | Chromium の仮想認証器で登録と認証に成功。1Password のパスキー選択、Windows Hello、実際の GitHub アカウントは未検証 |

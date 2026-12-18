@@ -14,8 +14,8 @@ const [binary, unpacked] = process.argv.slice(2);
 const compare = process.argv.includes('--compare');
 const files = {
   '/sidebar': [join(__dirname, 'sidebar.html'), 'text/html'],
-  '/style.css': [join(__dirname, '../../app/style.css'), 'text/css'],
-  '/porta.svg': [join(__dirname, '../../app/icons/porta.svg'), 'image/svg+xml'],
+  '/style.css': [join(__dirname, '../../browser/style.css'), 'text/css'],
+  '/porta.svg': [join(__dirname, '../../browser/porta.svg'), 'image/svg+xml'],
 };
 const site = createServer((req, res) => {
   res.setHeader('Cache-Control', 'no-store');

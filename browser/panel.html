@@ -61,11 +61,18 @@
     </section>
     <section id="updatePane" data-pane="update" hidden>
       <h2 id="updateHeading">アップデート</h2>
-      <div class="help">
-        <h3><img src="porta.svg" alt="">Porta 開発版</h3>
-        <p>Chromium 156.0.8078.80</p>
+      <div class="help" id="buildCard">
+        <h3><img src="porta.svg" alt="">現在のバージョン</h3>
+        <p id="buildInfo"></p>
+        <div class="copyLine">
+          <button id="copyBuild" type="button">バージョン情報をコピー</button>
+          <span id="copyStatus" role="status"></span>
+        </div>
       </div>
-      <p>この開発版の更新には、新しいソースと差分ビルドが必要です。ビルドを始める前に Porta を終了してください。</p>
+      <h3 id="updateMethod">手動で更新</h3>
+      <p id="updateIntro"></p>
+      <code id="updateFile"></code>
+      <p id="updateNote"></p>
     </section>
     <section id="savedPane" data-pane="saved" hidden>
       <h2 id="savedHeading">保存したサイト</h2>

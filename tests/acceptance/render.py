@@ -5,7 +5,7 @@ from html import escape as e
 
 LABELS = {"PASS": "合格", "FAIL": "要調査", "BLOCKED": "未実行", "MANUAL": "実機確認待ち", "GAP": "未実装"}
 GROUPS = {"01": "ホーム", "02": "アドレスバー", "03": "横タブ", "04": "セクション",
-          "05": "拡張導線", "06": "対照試験", "07": "独自版", "08": "実機", "09": "配布", "10": "旧版"}
+          "05": "拡張導線", "06": "対照試験", "07": "独自版", "08": "実機", "09": "配布"}
 
 
 def render(data):
@@ -13,6 +13,8 @@ def render(data):
     status = lambda case: suites[case["suite"]]["status"]
     counts = Counter(map(status, cases))
     native = data["target"] == "native"
+    ui_id = suites.get("frame" if native else "bar", {}).get("ui_id")
+    ui_label = "　｜　UI ID " + e(ui_id) if ui_id else ""
     overall = "要調査" if counts["FAIL"] else "総合判定は保留"
     title = "独自版の自動試験" if native else "Linux の自動試験"
     if native:
@@ -66,8 +68,12 @@ def render(data):
         <p>一時プロファイルでブラウザの起動を要求してから、各通知を受け取るまでの時間です。
         試験の待機時間を含みます。通常利用時の描画完了時間は計測していません。</p>'''
     scope = ("独自ビルドの AC07 を対象にしました。他環境で実施する試験はこの結果に含めません。" if native else
-             "共通UI 22件、標準Chromeの対照試験6件、旧Electron版の回帰9件が自動試験の対象です。"
+             "共通 UI 22件と標準 Chrome の対照試験6件を自動で確認します。"
              "独自ブラウザでの分離と実際の1Password認証は別に確認します。")
+    if data.get("update"):
+        mode = suites.get("frame", {}).get("engine")
+        scope = {"reused": "前回と同じ Chromium 本体を再利用しました。",
+                 "rebuilt": "Chromium の差分ビルドを実行しました。"}.get(mode, "") + scope
     if data.get("worker_only"):
         title = "AC07-07　公式拡張の再試験"
         scope = "再試験はAC07-07の1件だけです。AC07-01〜06は初回のレポートを参照してください。"
@@ -91,7 +97,7 @@ td{{border:0;padding:5px 14px}}tr{{border-bottom:2px solid #e5e7f3;padding:10px 
 td:nth-child(3):before{{content:"合格条件　";font-weight:bold}}}}@media print{{nav{{display:none}}tr{{break-inside:avoid}}}}
 </style>
 <header><div><b>Porta　 /　受け入れ試験</b><h1>{title}　 · 　{overall}</h1>
-<span>{e(data["host"])}　｜　Chromium {e(data["version"])}　｜　{data["started"][:16].replace("T"," ")} UTC 開始</span></div></header>
+<span>{e(data["host"])}　｜　Chromium {e(data["version"])}{ui_label}　｜　{data["started"][:16].replace("T"," ")} UTC 開始</span></div></header>
 <main><p>{scope}</p><p>各行はシナリオです。同じ試験キーの行は一括実行し、すべての判定を通過したときに合格とします。P0 は継続利用の前提、P1 は日常操作・配布の要件です。</p>
 {performance}<nav><button value="" aria-pressed="true">すべて <b>{len(cases)}</b></button>{buttons}
 <input type="search" placeholder="ID・機能・条件で検索" aria-label="シナリオ検索"></nav>

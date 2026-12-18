@@ -1,5 +1,7 @@
 """Offline tests shared by the hosted Windows, Apple silicon and Linux jobs."""
 import os
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import queue
 import struct
@@ -164,8 +166,12 @@ class NativeTest(unittest.TestCase):
                     self.assertFalse(any(str(arg).startswith("--ozone-platform") for arg in args))
                     js = (profile.parent / "porta-sidebar/frame_test.js").read_text(encoding="utf8")
                     self.assertIn("globalThis.portaUseTabButton = true", js)
+                    return {"cookies-ready": deadline - 104, "step-layout": deadline - 103}
                 wait.side_effect = check
-                frame_test.check(Path("fixture"))
+                with redirect_stdout(StringIO()) as output:
+                    frame_test.check(Path("fixture"))
+                self.assertRegex(output.getvalue(), r"Porta startup cookies-ready \d+ ms")
+                self.assertRegex(output.getvalue(), r"Porta startup step-layout \d+ ms")
                 wait.assert_called_once()
 
     def test_native_test_rejects_keys_and_incomplete_cookie_sequence(self):
@@ -182,4 +188,17 @@ class NativeTest(unittest.TestCase):
     def test_launcher_assets_are_present_without_test_drivers(self):
         assets = list(bundle.resources())
         self.assertTrue(all(p.is_file() and "test" not in p.name for p in assets))
+        self.assertTrue({"style.css", "porta.svg", "key.svg"} <= {p.name for p in assets})
+        self.assertEqual({p.parent for p in assets}, {bundle.ROOT / "browser"})
         launcher.smoke()
+
+    def test_freeze_includes_browser_resources_and_platform_icon(self):
+        for system, suffix in (("win32", "ico"), ("darwin", "icns")):
+            with self.subTest(system=system), patch.object(bundle.subprocess, "run") as invoke:
+                bundle.freeze(self.root, system)
+                command = invoke.call_args.args[0]
+                icon = command[command.index("--icon") + 1]
+                self.assertEqual(icon, bundle.ROOT / "native/assets" / f"porta.{suffix}")
+                self.assertTrue(icon.is_file())
+                data = [command[i + 1] for i, arg in enumerate(command) if arg == "--add-data"]
+                self.assertCountEqual(data, [f"{path}:browser" for path in bundle.resources()])

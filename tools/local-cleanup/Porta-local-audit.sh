@@ -13,7 +13,7 @@ else
   printf '%s\n' 'Protected Chromium executable: not found/executable; verify environment before cleanup'
 fi
 printf '%s\n' 'Shared caches: sizes only, NOT deletion authorization'
-for p in /home/porta/.npm/_cacache /home/porta/.cache/electron /home/porta/.cache/ms-playwright /var/cache/apt/archives; do
+for p in /home/porta/.npm/_cacache /home/porta/.cache/ms-playwright /var/cache/apt/archives; do
   if [ -L "$p" ]; then printf 'SKIP symlink: %s\n' "$p"
   elif [ -d "$p" ]; then du -sxh -- "$p"
   else printf 'ABSENT: %s\n' "$p"; fi

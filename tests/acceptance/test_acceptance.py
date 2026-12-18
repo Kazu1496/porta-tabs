@@ -18,8 +18,8 @@ class AcceptanceTests(unittest.TestCase):
         self.cases = run.scenarios(self.source)
 
     def test_scope(self):
-        self.assertEqual(len(self.cases), 50)
-        for keys, count in ((run.PROOFS, 37), (run.NATIVE, 7), (run.OPEN, 6)):
+        self.assertEqual(len(self.cases), 41)
+        for keys, count in ((run.PROOFS, 28), (run.NATIVE, 7), (run.OPEN, 6)):
             with self.subTest(count=count):
                 self.assertEqual(sum(c["suite"] in keys for c in self.cases), count)
 
@@ -36,13 +36,6 @@ class AcceptanceTests(unittest.TestCase):
                 with self.subTest(suite=key):
                     self.assertEqual(run.verdict(key, 1, "\n".join(proof), 3)["status"], "FAIL")
                     self.assertEqual(run.verdict(key, 0, "\n".join(proof[:-1]), 3)["status"], "FAIL")
-
-    def test_skipped_tap(self):
-        output = "\n".join(run.PROOFS["electron"])
-        self.assertEqual(run.verdict("electron", 0, output, 1)["status"], "PASS")
-        with redirect_stderr(StringIO()):
-            for bad in (output.replace("pass 5", "pass 50"), output.replace("skipped 0", "skipped 1")):
-                self.assertEqual(run.verdict("electron", 0, bad, 1)["status"], "FAIL")
 
     def test_measurement_requires_zero_full_refreshes(self):
         sample = dict(queries=0, reads=0, rebuilds=0, medianMs=2, p95Ms=4, unwanted=99)
@@ -106,7 +99,8 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertEqual([v["status"] for v in actual.values()], expected)
 
     def test_native_timing_diagnostics_cannot_replace_or_leak_into_other_checks(self):
-        lines = ["Porta startup cookies-ready 700 ms", "Porta startup step-layout 1000 ms",
+        lines = ["Porta UI 123456789abc PRIVATE", "Porta UI f00000000001",
+                 "Porta startup cookies-ready 700 ms", "Porta startup step-layout 1000 ms",
                  "Porta startup step-layout 2000 ms", "Porta startup step-layout 34 ms PRIVATE",
                  "Porta startup other 9 ms"]
         for code, markers, retry, measured in ((0, [], False, False), (0, [*run.NATIVE.values()], False, True),
@@ -118,6 +112,7 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertEqual(stages["frame"].get("startup_ms"),
                                  {"cookies-ready": 700, "step-layout": 1000} if measured else None)
                 self.assertNotIn("PRIVATE", json.dumps(stages))
+                self.assertEqual(stages["frame"].get("ui_id"), "f00000000001" if measured else None)
                 self.assertNotIn("startup_ms", stages["native-worker"])
 
     def test_incremental_update_only_uses_the_current_test_phase(self):
@@ -130,7 +125,8 @@ class AcceptanceTests(unittest.TestCase):
             (1, [begin, 'frame_test.py failed'], 0, 5),
             (1, [begin, frame, core, 'Unreviewed Web Store download'], 6, 1),
             (1, [begin, frame, core, worker], 6, 0),
-            (0, ["Porta startup step-layout 1 ms", begin, frame, "Porta startup step-layout 1234 ms",
+            (0, ["Porta engine rebuilt", "Porta startup step-layout 1 ms", begin,
+                 "Porta engine reused", "Porta UI abc123000000", frame, "Porta startup step-layout 1234 ms",
                  core, verified, worker], 7, 0),
         ):
             with self.subTest(code=code, lines=lines), tempfile.TemporaryDirectory() as tmp, \
@@ -158,14 +154,27 @@ class AcceptanceTests(unittest.TestCase):
                 self.assertNotIn('PRIVATE_BUILD_OUTPUT', report + html)
                 self.assertIn(f'対象 7 件中 {passed} 件合格', html)
                 if passed == 7:
+                    self.assertIn('Chromium 本体を再利用', html)
+                    self.assertIn('UI ID abc123000000', html)
+                    self.assertIn('"reused"', report)
                     self.assertIn('保存済みセッション 2 行の検出', html)
                     self.assertIn('1,234 ms', html)
                 result = json.loads(report)
                 self.assertTrue(result['update'])
                 self.assertEqual(result['counts'].get('PASS', 0), passed)
-                self.assertEqual(result['counts']['BLOCKED'], 37 + blocked)
+                self.assertEqual(result['counts']['BLOCKED'], 28 + blocked)
                 self.assertEqual(result['suites']['frame']['test'], 'native/build.py update')
                 self.assertFalse((Path(tmp) / 'out/acceptance').exists())
+
+    def test_engine_diagnostics_cannot_prove_a_pass(self):
+        for output, mode in (("Porta engine rebuilt", "rebuilt"), ("Porta engine reused", "reused"),
+                             ("Porta engine reused PRIVATE", None),
+                             ("Porta engine rebuilt\nPorta engine reused", None)):
+            with self.subTest(output=output):
+                frame = dict(run.native_results(1, output, 3, update=True))['frame']
+                self.assertEqual(frame.get('engine'), mode)
+                self.assertEqual(frame['status'], 'BLOCKED')
+                self.assertNotIn("PRIVATE", str(frame))
 
     def test_update_never_counts_worker_only_or_control_runs(self):
         for flags in (['--native', '--worker-only'], ['--stock', 'chrome'], ['--check']):
@@ -221,7 +230,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertNotIn("<script>example", html)
         self.assertIn("&lt;script&gt;example", html)
         report = json.loads(raw)
-        self.assertEqual(report["counts"], dict(PASS=5, BLOCKED=39, MANUAL=5, GAP=1))
+        self.assertEqual(report["counts"], dict(PASS=5, BLOCKED=30, MANUAL=5, GAP=1))
         self.assertEqual([c["status"] for c in report["cases"] if c["id"].startswith("AC07")],
                          ["BLOCKED"] * 7)
 

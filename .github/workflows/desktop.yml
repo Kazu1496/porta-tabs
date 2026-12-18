@@ -1,4 +1,4 @@
-name: Porta Desktop
+name: Porta Chromium
 on:
   workflow_dispatch:
   pull_request:
@@ -10,7 +10,7 @@ permissions:
 jobs:
   unit:
     name: Unit tests (${{ matrix.name }})
-    strategy: &targets
+    strategy:
       fail-fast: false
       matrix:
         include:
@@ -39,31 +39,6 @@ jobs:
           python -B -m unittest discover -s native -b
           python -m pip install -r native/requirements.txt
           python -B native/bundle.py --smoke
-
-  e2e:
-    name: E2E (${{ matrix.name }})
-    strategy: *targets
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm ci --no-audit --no-fund
-      - run: npm ci --prefix tests/passkey-lab --ignore-scripts --no-audit --no-fund
-      - run: npm run test:e2e
-        timeout-minutes: 4
-      - run: npm run smoke
-        timeout-minutes: 2
-      - run: npx --no-install electron tests/credentials.cjs
-        timeout-minutes: 2
-      - run: npx --no-install electron tests/chooser.cjs
-        timeout-minutes: 2
-      - run: node tests/browser.cjs
-        timeout-minutes: 2
 
   chromium-home:
     name: Chromium workspace checks
@@ -103,21 +78,19 @@ jobs:
 
   required:
     name: Porta Required
-    needs: [unit, e2e, chromium-home]
+    needs: [unit, chromium-home]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Require every platform to pass both suites
+      - name: Require platform units and Chromium workspace checks
         env:
           WORKSPACE: ${{ needs.chromium-home.result }}
           UNIT: ${{ needs.unit.result }}
-          E2E: ${{ needs.e2e.result }}
         run: |
-          echo "Unit=$UNIT E2E=$E2E"
+          echo "Unit=$UNIT Workspace=$WORKSPACE"
           test "$WORKSPACE" = success
           test "$UNIT" = success
-          test "$E2E" = success
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -130,129 +103,3 @@ jobs:
         run: |
           docker compose --profile chromium config --quiet
           docker compose run --rm --build unit
-
-  desktop:
-    needs: required
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-    strategy: *targets
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm ci --no-audit --no-fund
-      - run: npm run package
-      - name: Verify and archive Mac application
-        if: runner.os == 'macOS'
-        run: |
-          bundle=out/Porta-darwin-arm64/Porta.app
-          codesign --force --deep --sign - "$bundle"
-          codesign --verify --deep --strict "$bundle"
-          lipo "$bundle/Contents/MacOS/Porta" -verify_arch arm64
-          "$bundle/Contents/MacOS/Porta" &
-          pid=$!
-          sleep 5
-          kill -0 "$pid"
-          kill "$pid"
-          ditto -c -k --sequesterRsrc --keepParent "$bundle" Porta-macOS-arm64.zip
-      - name: Verify and archive Windows application
-        if: runner.os == 'Windows'
-        run: |
-          $proc = Start-Process -FilePath .\out\Porta-win32-x64\Porta.exe -PassThru
-          Start-Sleep -Seconds 6
-          $proc.Refresh()
-          if ($proc.HasExited -or !$proc.MainWindowHandle.ToInt64()) { throw 'Porta window missing' }
-          $proc.CloseMainWindow()
-          if (!$proc.WaitForExit(10000)) { throw 'Porta did not exit' }
-          7z a -tzip Porta-Windows-x64.zip .\out\Porta-win32-x64
-      - name: Stage the archive and restart via the native updater
-        run: npx --no-install electron tests/stage.cjs
-        timeout-minutes: 2
-      - name: Confirm upgraded Mac app started
-        if: runner.os == 'macOS'
-        run: |
-          for i in {1..40}; do
-            pid=$(pgrep -f '/Update test/Porta.app/Contents/MacOS/Porta' | head -1 || true)
-            if [[ -n "$pid" ]]; then break; fi
-            sleep 1
-          done
-          test -n "$pid"
-          sleep 3
-          kill -0 "$pid"
-          kill "$pid"
-          test -f "out/Update test"/.porta-update-*/previous/old.txt
-      - name: Confirm upgraded Windows app started
-        if: runner.os == 'Windows'
-        run: |
-          $path = Join-Path $pwd 'out\Update test\Porta-win32-x64\Porta.exe'
-          for ($i=0; $i -lt 45; $i++) {
-            $proc = Get-Process -Name Porta -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $path -and $_.MainWindowHandle.ToInt64() }
-            if ($proc) { break }
-            Start-Sleep -Seconds 1
-          }
-          if (!$proc) {
-            Get-Process -Name Porta -ErrorAction SilentlyContinue | Format-List Path,Id,MainWindowHandle
-            throw 'Upgraded window missing'
-          }
-          $proc.CloseMainWindow()
-          if (!(Test-Path 'out/Update test/.porta-update-*/previous/old.txt')) { throw 'Backup missing' }
-      - name: Show updater diagnostics on failure
-        if: failure()
-        shell: bash
-        run: |
-          if [[ -d "out/Update test" ]]; then
-            find "out/Update test" -maxdepth 3 -type d
-            cat "out/Update test"/.porta-update-*/install.log || true
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Porta-${{ matrix.name }}
-          path: Porta-*.zip
-          if-no-files-found: error
-          compression-level: 0
-
-  release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release v')
-    needs: desktop
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          path: release
-          merge-multiple: true
-      - name: Publish tested packages to private GitHub Releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="v$(node -p "require('./package.json').version")"
-          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$(git log -1 --format=%s)" == "Release $tag" ]]
-          gh release create "$tag" release/Porta-Windows-x64.zip release/Porta-macOS-arm64.zip \
-            --target "$GITHUB_SHA" --title "Porta $tag" \
-            --notes 'Windows x64 / Mac Apple シリコン向け試験版。発行元署名・公証はありません。インストールとアプリ内更新の手順は README をご覧ください。'
-
-  verify-download:
-    needs: release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: Check published files with the in-app downloader
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node tests/published.cjs

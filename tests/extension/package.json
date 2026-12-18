@@ -1,7 +1,0 @@
-{
-  "name": "porta-ext-lab",
-  "private": true,
-  "dependencies": {
-    "electron-chrome-extensions": "4.10.0"
-  }
-}
