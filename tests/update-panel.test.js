@@ -6,8 +6,8 @@ const {resolve} = require('node:path');
 const {updateDetails} = require('../browser/compact.js');
 
 for (const [platform, name, file] of [
-  ['win32','Windows x64','Porta-Update-Windows.cmd'],
-  ['darwin','macOS arm64','Porta-Update-Mac.command'],
+  ['win32','Windows x64','Porta.cmd'],
+  ['darwin','macOS arm64','Porta.command'],
   ['linux','Linux',undefined],
 ]) for (const packaged of [true, false]) {
   test('update instructions for ' + platform + ', packaged=' + packaged, () => {
@@ -16,7 +16,10 @@ for (const [platform, name, file] of [
     assert.equal(result.info, 'Porta 開発版 · ' + name + ' · ' + (packaged ? 'パッケージ版' : 'ソース版') +
       '\nChromium 156.0.8078.80\nUI ID a123456789ab');
     assert.equal(result.file, packaged ? undefined : file);
-    if (result.file) assert.ok(existsSync(resolve(__dirname, '..', result.file)));
+    if (result.file) {
+      assert.ok(existsSync(resolve(__dirname, '..', result.file)));
+      assert.match(result.note, /U .*Enter.*全7件合格/);
+    }
     if (packaged) assert.match(result.intro, /自動更新は未対応/);
   });
 }

@@ -4,7 +4,7 @@ Docker 集約後の **Windows / WSL に直接入れた Porta 固有の依存関�
 
 ## Windows 11 での診断
 
-リポジトリの `tools/local-cleanup` または Windows に展開した `Porta-Docker-cleanup.zip` のフォルダーを開いて、`Porta-Check-Local.cmd` をダブルクリックしてください。入力欄に `Porta-Build.cmd`（または `portabuild.cmd`）、`compose.yaml`、`package.json` のある Porta リポジトリの Windows フォルダーパスを貼り付けます。
+リポジトリの `tools/local-cleanup` または Windows に展開した `Porta-Docker-cleanup.zip` のフォルダーを開いて、`Porta-Check-Local.cmd` をダブルクリックしてください。入力欄に `Porta.cmd`、`compose.yaml`、`package.json` のある Porta リポジトリの Windows フォルダーパスを貼り付けます。
 
 この起動ファイルは診断だけです。Windows PATH 上の Node/npm/Python/Git/Docker の有無、Docker Desktop のローカル Linux engine にある Compose の Chromium volume、既存 WSL `Ubuntu-24.04` のツールと完成ビルドの存在、Windows repo の依存フォルダーの存在を表示します。パス・volume 名は原則表示しません。入力欄自体や WSL 標準エラーにはパス等が見えることがあります。
 

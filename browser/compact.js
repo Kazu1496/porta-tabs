@@ -10,8 +10,8 @@ function updateDetails({platform, packaged, uiId}) {
   if (platform === 'linux') return {info, intro:'更新前に一時セッションの作業を保存し、Porta を終了してください。',
     note:'WSL で更新する場合は、新しいソースの tests/partitions/WSL.md を確認してください。'};
   return {info, intro:'一時セッションの作業を保存して Porta を終了し、新しいソースのフォルダーで次のファイルを開きます。',
-    file:platform === 'win32' ? 'Porta-Update-Windows.cmd' : 'Porta-Update-Mac.command',
-    note:'必要な場合のみ差分ビルドを行います。自動試験が全7件合格すると Porta が開きます。'};
+    file:platform === 'win32' ? 'Porta.cmd' : 'Porta.command',
+    note:'U を入力して Enter を押すと差分更新を開始します。自動試験が全7件合格すると Porta が開きます。'};
 }
 
 if (typeof module !== 'undefined') module.exports = {updateDetails};

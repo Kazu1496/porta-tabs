@@ -168,11 +168,12 @@ async function run() {
     await side.locator('#copyBuild').click();
     await side.getByText('選択範囲をコピーしてください').waitFor();
     assert.equal(await panel.evaluate(el => el.contentWindow.getSelection().toString()), details);
-    for (const [platform, filename] of [['win32','Porta-Update-Windows.cmd'], ['darwin','Porta-Update-Mac.command']]) {
+    for (const [platform, filename] of [['win32','Porta.cmd'], ['darwin','Porta.command']]) {
       // Only change the displayed source platform inside this Linux fixture.
       await side.locator('#buildInfo').evaluate((el, name) => { config.platform = name; }, platform);
       await side.locator('[data-settings=update]').click();
       assert.equal(await side.locator('#updateFile:visible').textContent(), filename);
+      assert.match(await side.locator('#updateNote:visible').textContent(), /U .*Enter.*全7件合格/);
       await modal('#settings');
       if (platform === 'win32' && process.env.PORTA_UPDATE_PREVIEW)
         await host.screenshot({path:process.env.PORTA_UPDATE_PREVIEW,animations:'disabled'});

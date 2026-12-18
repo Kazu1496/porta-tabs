@@ -4,9 +4,16 @@ Porta は独自 Chromium を使ったブラウザの開発プレビューです�
 
 ## Windows x64・Mac（Apple シリコン）向けネイティブ版
 
-[ビルドと検証の手順](native/README.md) を用意しました。Windows での初回準備は **Porta-Setup-Windows.cmd** を開いてください。Windows は **Porta-Native.cmd**、Mac は **Porta-Native.command** で事前チェックを実行できます。初回は各 OS で独自 Chromium をビルドします。ソースには実行ファイルを含みません。
+ZIP を新しいフォルダーにすべて展開し、Windows は **Porta.cmd**、Mac は **Porta.command** を開きます。以前の ZIP に上書きすると古い起動ファイルが残ります。
 
-**コンパクト表示への更新**　横タブ版をビルド済みの端末で Porta を閉じ、新しいソースを別フォルダーに展開します。Windows は **Porta-Update-Windows.cmd**、Apple シリコン Mac は **Porta-Update-Mac.command** を開きます。初回は差分ビルドし、次回からは本体とビルド条件が一致すれば再利用します。毎回、自動試験の結果を `out/acceptance-update` に保存し、7件すべて合格すると Porta が開きます。[詳しい手順と停止時の対応](native/README.md#横タブ版からコンパクト表示に更新する)
+| やりたいこと | メニューの操作 |
+| --- | --- |
+| ビルド済みの Porta を開く | **Enter** |
+| 新しいソースに更新して開く | Porta を終了し、新しいフォルダーで **U** → **Enter** |
+| 既存のビルドをテストする | **3** → **Enter** |
+| 初回のセットアップ | [ビルドと検証の手順](native/README.md#初回の準備) に従い、Windows は **S**、Mac は **1** から開始 |
+
+ソースには実行ファイルを含みません。初回は各 OS で独自 Chromium をビルドします。**U** は既存のビルドを確認し、必要な場合に差分ビルドします。自動試験の結果は `out/acceptance-update` に保存され、7件すべて合格すると Porta が開きます。[各キーの一覧](native/README.md#メニュー) · [更新手順](native/README.md#横タブ版からコンパクト表示に更新する)
 
 セクション横の「＋」で、そこに独立した一時セッションを追加します。画面上部の「＋」では、選択中のセッションにタブを追加します。一時セッションは再起動で復元されません。1Password 設定、アップデート、保存したサイトはウィンドウ中央の設定画面で切り替えられます。
 
@@ -21,7 +28,7 @@ Porta は独自 Chromium を使ったブラウザの開発プレビューです�
 ## 既存の Linux・WSL 版を開く
 
 1. Windows 11 と WSLg で [Linux x64 版をビルド](tests/partitions/WSL.md) します。以前に固定 A/B 版を作成済みならそのまま使えます。
-2. [ソース一式](https://github.com/Kazu1496/porta-tabs/archive/refs/heads/main.zip) を展開して **Porta.cmd** を開きます。個人用と仕事用の 2 枚が開きます。起動時の Cookie 検査が完了してから、両方で同じサイトを開いてみてください。
+2. [ソース一式](https://github.com/Kazu1496/porta-tabs/archive/refs/heads/main.zip) を展開し、`tests/partitions/Porta-WSL.cmd` で **1** を選びます。個人用と仕事用の 2 枚が開きます。起動時の Cookie 検査が完了してから、両方で同じサイトを開いてみてください。
 3. 各タブのホームで HTTPS の URL か検索語を入力します。検索には Google を使用します。Cookie の分離を確認できない場合は、入力を止めてブラウザを終了してください。検査対象は起動時の 2 枚の localhost 用 Cookie です。アドレスバーや他の画面での操作は制限しません。
 
 [差分ビルド](tests/partitions/WSL.md#追加パッチを適用する場合) 後は、サイトを開いても左側にタブ一覧が残ります。Porta ロゴ横のボタンで名前付き表示とアイコン表示を切り替えられます。ツールバーの「仕事用」「個人用」などのボタンで、同じホストを開いたタブを選べます。旧ビルドではホームの「サイドバーを固定」を使ってください。保存したサイトは両方のタブで共通です。[サイドバーの動作と権限](tests/partitions/WSL.md#サイドバー) も確認してください。

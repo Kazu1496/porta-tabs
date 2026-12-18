@@ -88,9 +88,9 @@
 **更新済みで試験だけを行う場合**は以下の手順を使います。
 
 1. 通常の Porta を閉じます。ビルド済みの端末で新しいソース ZIP を別フォルダーに展開します。Windows の既定の作業先は F ドライブがある場合 `F:\PortaNative` です。以前に別の作業先を指定した場合は同じ `PORTA_NATIVE_HOME` を使います。
-2. Windows は **Porta-Acceptance-Windows.cmd** を起動します。Mac は展開先で `python3 -B tests/acceptance/run.py --native` を実行します。メニュー3と同じ AC07 の7件を専用の一時プロファイルで実施します。再ビルドは行いません。必要に応じて専用 Node.js、npm パッケージ、ハッシュを固定した公式拡張を取得するのでネット接続が必要です。
+2. Windows は **Porta.cmd**、Mac は **Porta.command** を開き、**3** を入力して Enter を押します。AC07 の7件を専用の一時プロファイルで実施します。再ビルドは行いません。必要に応じて専用 Node.js、npm パッケージ、ハッシュを固定した公式拡張を取得するのでネット接続が必要です。
 3. 展開先の `out/acceptance/index.html` で AC07 の結果を確認します。共有用の `results.json` には生のログを含めていません。AC07 以外の自動試験にはこの実行の結果がないため「未実行」と表示します。
-4. AC08 は実機で別に確認します。Windows は **Porta-Search-Windows.cmd** で検索互換モード v3 を起動できます。AC08-03 は **Porta-Native.cmd** のメニュー5（Mac は `python3 -B native/build.py passkey`）の検証用プロファイルを使用してください。公式拡張のワーカー起動だけでは本人認証の合格になりません。
+4. AC08 は実機で別に確認します。Windows は **Porta.cmd** で Enter を押すと検索互換モード v3 で起動します。AC08-03 は両 OS ともメニュー **5** の検証用プロファイルを使用してください。公式拡張のワーカー起動だけでは本人認証の合格になりません。
 
 ### 起動時の計測
 
@@ -98,7 +98,7 @@ AC07 の画面試験が合格すると、ブラウザの起動要求から Cooki
 
 ### 公式拡張の取得で停止した場合
 
-`PASS frame` と `PASS isolated` が出ている場合、Windows は **Porta-Retry-1Password-Windows.cmd**、Mac は `python3 -B tests/acceptance/run.py --native --worker-only` で AC07-07 だけを再実行できます。初回と同じ独自ブラウザを使ってください。再試験は `out/acceptance-worker` に保存し、前回分は上書きしません。検証済みの公式 CRX を一時プロファイルで読み込み、拡張有効時の分離・リンク・仮想署名・再起動を再確認します。保管庫の認証は含みません。未確認の配布ファイルは展開前に停止します。
+`PASS frame` と `PASS isolated` が出ている場合、Windows は **Porta.cmd**、Mac は **Porta.command** を開き、**R** を入力して Enter を押すと AC07-07 だけを再実行できます。初回と同じ独自ブラウザを使ってください。再試験は `out/acceptance-worker` に保存し、前回分は上書きしません。検証済みの公式 CRX を一時プロファイルで読み込み、拡張有効時の分離・リンク・仮想署名・再起動を再確認します。保管庫の認証は含みません。未確認の配布ファイルは展開前に停止します。
 
 Chrome Web Store の配布物が更新され、手元に[照合済みの公式 CRX](../tests/extension/README.md) がある場合は、展開先でファイルの場所を指定できます。次のパスは手元のファイルに合わせて変更してください。
 
