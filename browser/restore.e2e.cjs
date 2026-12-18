@@ -8,6 +8,49 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
+// Exercise the actual layout driver in the extension. Skip the first native
+// expansion while keeping its committed URL, modelling a stale 60px surface.
+async function verifyExpansion(host, windowId, origin, home, messages) {
+  await host.setViewportSize({width:206,height:760});
+  await host.addScriptTag({url:origin + '/frame_test.js'});
+  let requests = 0, narrow = false;
+  const resize = frame => {
+    if (frame !== host.mainFrame()) return;
+    const hash = new URL(frame.url()).hash;
+    if (hash === '#rail') {
+      narrow = true;
+      return host.setViewportSize({width:60,height:760});
+    }
+    if (narrow && hash === '#wide' && ++requests === 2)
+      return host.setViewportSize({width:206,height:760});
+  };
+  host.on('framenavigated',resize);
+  try {
+    await host.evaluate(async ({windowId,home}) => {
+      const active = async () => {
+        const [tab] = await chrome.tabs.query({windowId,active:true});
+        return {...tab,width:1240-innerWidth};
+      };
+      const click = selector => document.querySelector(selector).click();
+      const until = async (name,condition) => {
+        await sendFrameEvent('http://' + home + '/frame/', 'step-' + name);
+        for (let attempt = 0; attempt < 100; ++attempt) {
+          if (await condition()) return;
+          await new Promise(resolve => setTimeout(resolve,50));
+        }
+        throw Error('Layout timeout at ' + name + ' width ' + innerWidth);
+      };
+      await checkFrameLayout({active,click,until});
+    }, {windowId,home});
+    assert.equal(requests,2);
+    assert.deepEqual(messages,['layout','work','navigation','rail','personal','wide-signal','wide-panel','wide-content']);
+    console.log('PASS frame callbacks and 206 -> 60 -> 206 after a missed expansion (simulated native layout)');
+  } finally {
+    host.off('framenavigated',resize);
+    await host.setViewportSize({width:1024,height:760});
+  }
+}
+
 async function run(binary) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'porta-resume-'));
   const profile = path.join(root, 'profile');
@@ -19,6 +62,7 @@ async function run(binary) {
         'from sidebar import prepare, Path; import sys; print(prepare(Path(sys.argv[1]), sys.argv[2], True, shell=True))',
         profile, home], {cwd:__dirname, encoding:'utf8'}).trim();
       fs.writeFileSync(path.join(folder, 'fixture.html'), '<!doctype html><title>Porta</title>');
+      if (round === 1) fs.copyFileSync(path.join(__dirname,'frame_test.js'),path.join(folder,'frame_test.js'));
       context = await chromium.launchPersistentContext(profile, {
         executablePath:binary, headless:false, chromiumSandbox:true,
         ignoreDefaultArgs:['--disable-extensions'],
@@ -32,6 +76,11 @@ async function run(binary) {
       await context.route('http://localhost:*/*', route => route.fulfill({
         contentType:'text/html', body:'<meta charset=utf-8><title>' + (route.request().url().endsWith('/a') ? '個人用' : '仕事用') + ' — Porta</title>',
       }));
+      const messages = [];
+      await context.route('http://' + home + '/frame/step-*', route => {
+        messages.push(route.request().url().split('/step-')[1]);
+        return route.fulfill({headers:{'Access-Control-Allow-Origin':origin},body:'Porta frame test'});
+      });
       await context.route('https://example.test/**', route => route.fulfill({
         contentType:'text/html', body:'<title>Example</title>',
       }));
@@ -74,6 +123,7 @@ async function run(binary) {
       };
       await wait(async id => (await chrome.storage.session.get(id + ':restored'))[id + ':restored']);
       if (round === 1) {
+        await verifyExpansion(host,windowId,origin,home,messages);
         await host.locator('[data-section=work] .addSession').click();
         await host.locator('[data-section=work] .sessionRow[data-slot=other]').waitFor();
         await host.evaluate(async ({ids,windowId}) => {

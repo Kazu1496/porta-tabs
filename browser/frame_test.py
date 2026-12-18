@@ -74,6 +74,11 @@ def check(binary):
                 return self.reply(200, f'<title>{title}</title>'.encode(), 'text/html', cookie)
             if self.valid_host() and self.path.startswith(prefix):
                 status = self.path[len(prefix):]
+                origins = self.headers.get_all('Origin')
+                if origins and origins != [panel_origin]:
+                    return self.reply(403)
+                if status == 'step-restart' and not origins:
+                    return self.reply(403)
                 if sessions.handle(self, result, status) is not False:
                     return
                 if not re.fullmatch(r'pass|(?:step|fail)-[a-z0-9-]{1,48}', status):
@@ -86,7 +91,7 @@ def check(binary):
                 if status == 'step-restart':
                     self.server.probe = workspace.Probe()
                     self.server.reported = False
-                self.reply(200, b'Porta frame test')
+                self.reply(200, b'Porta frame test', origin=panel_origin if origins else None)
                 result.put(status)
                 return
             if self.path in ('/a', '/b'):
@@ -108,6 +113,7 @@ def check(binary):
             workspace.serve(True, shell=True) as host:
         profile = Path(tmp).resolve() / 'profile'
         folder = sidebar.prepare(profile, host, True, shell=True)
+        panel_origin = 'chrome-extension://' + sidebar.extension_id(folder)
         # Only the disposable extension gets this driver. No CDP or real vault.
         bar = folder / 'tabbar.html'
         bar.write_bytes(bar.read_bytes().replace(
@@ -121,7 +127,8 @@ def check(binary):
         if not keyboard:
             # Never send system-wide keyboard events to a user's desktop.
             driver = 'globalThis.portaUseTabButton = true;\n' + driver
-        (folder / 'frame_test.js').write_text(driver.replace('@endpoint@', 'http://' + host + prefix), encoding='utf8')
+        (folder / 'frame_test.js').write_text(
+            driver.replace('@endpoint@', 'http://' + host + prefix) + '\nrunNativeFrame();\n', encoding='utf8')
         with (folder / 'worker.js').open('a', encoding='utf8') as worker:
             worker.write(f"\nfetch('http://{host}{prefix}step-worker', "
                          "{mode:'no-cors', credentials:'omit'}).catch(() => {});\n")

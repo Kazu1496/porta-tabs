@@ -155,10 +155,24 @@ function compactFrame({drawSaved, explain, move, reload}) {
   $('#newSite').onclick = () => open('saved');
   $('#settingsClose').onclick = () => settings.close();
 
+  let resizeCheck;
   function signal() {
+    clearTimeout(resizeCheck);
     if (!root.classList.contains('shell') || (pending && !pending.tab)) return;
     const state = $('dialog[open]') ? 'modal' : root.classList.contains('compact') ? 'rail' : 'wide';
-    if (location.hash !== '#' + state) location.replace('#' + state);
+    const hash = '#' + state;
+    if (location.hash !== hash) location.replace(hash);
+    if (state === 'modal') return;
+    // A tab activation and a frame resize can overlap. The fragment may
+    // already be committed while BrowserView still has the previous width.
+    // Re-assert the same layout once, never toggle or replay a tab request.
+    resizeCheck = setTimeout(() => {
+      if (pending || !root.classList.contains('shell') || $('dialog[open]') ||
+          root.classList.contains('compact') !== (state === 'rail') ||
+          !['#rail','#wide'].includes(location.hash) ||
+          innerWidth !== (state === 'wide' ? 60 : 206)) return;
+      history.replaceState(history.state, '', hash);
+    }, 500);
   }
   // Includes the edit, move, add bookmark and error dialogs. Switching from
   // one to another in a single event must not collapse the native surface.

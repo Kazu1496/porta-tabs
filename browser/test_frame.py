@@ -36,7 +36,9 @@ class FrameTest(unittest.TestCase):
                 self.assertIn('Max-Age=600', header)
                 self.assertIn(b'created-1', body)
                 self.assertIn(b'created-2', request('saved-2', cookie)[2])
-                self.assertEqual(request('step-restart')[0], 200)
+                extension = frame_test.sidebar.extension_id(profile.parent / 'porta-sidebar')
+                self.assertEqual(request('step-restart')[0], 403)
+                self.assertEqual(request('step-restart', {'Origin': 'chrome-extension://' + extension})[0], 200)
                 return receive(proc, events, deadline, profile)
             for name in ('1', '2'):
                 self.assertEqual(request('saved-' + name)[0], 403)
@@ -172,8 +174,22 @@ class FrameTest(unittest.TestCase):
             driver = (folder / 'frame_test.js').read_text(encoding='utf8')
             self.assertIn('async function checkSessions', driver)
             self.assertIn('await checkSessions(', driver)
+            self.assertTrue(driver.rstrip().endswith('runNativeFrame();'))
             endpoint = driver.split("const endpoint = 'http://")[1].split("'")[0]
             host, prefix = endpoint.split('/', 1)
+            panel = 'chrome-extension://' + frame_test.sidebar.extension_id(folder)
+            for origin, expected in ((panel, 200), ('https://example.test', 403), ('null', 403)):
+                client = http.client.HTTPConnection(host, timeout=3)
+                try:
+                    client.request('GET', '/' + prefix + 'step-wide-panel', headers={'Origin': origin})
+                    response = client.getresponse()
+                    self.assertEqual(response.status, expected)
+                    self.assertEqual(response.getheader('Access-Control-Allow-Origin'),
+                                     panel if expected == 200 else None)
+                finally:
+                    client.close()
+            self.assertEqual(events.get(timeout=1), 'step-wide-panel')
+            self.assertTrue(events.empty())
             for event, expected in (('step-panel', 200), ('bad/status', 400), ('pass', 403)):
                 client = http.client.HTTPConnection(host, timeout=3)
                 try:

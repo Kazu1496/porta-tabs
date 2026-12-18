@@ -39,6 +39,7 @@ PROOFS = {
             "PASS rapid reselection keeps the requested session and tab",
             "PASS close ignores stale replies after reselection and window transfer",
             "PASS session names follow titles, override, reload, move, reset and temporary lifetime scope",
+            "PASS frame callbacks and 206 -> 60 -> 206 after a missed expansion",
             "PASS restart with four tabs, selected tab, persistent name and section",
             "PASS horizontal session tabs"],
     "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state
