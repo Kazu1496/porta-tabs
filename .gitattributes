@@ -5,3 +5,4 @@ docker/*.sh text eol=lf
 tools/local-cleanup/*.sh text eol=lf
 native/*.patch text eol=lf
 *.command text eol=lf
+native/mac-icon.patch whitespace=-space-before-tab

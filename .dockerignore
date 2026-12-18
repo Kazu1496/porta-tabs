@@ -16,6 +16,7 @@
 !native/assets/*
 !native/*.py
 !native/*.patch
+!native/setup.nsi
 !tools/
 !tools/check_local.py
 !tools/local-cleanup/

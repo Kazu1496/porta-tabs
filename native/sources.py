@@ -12,9 +12,37 @@ PATCHES = [HERE / (name + ".patch") for name in (
     "chromium", "independent-tabs", "porta-shell", "session-tabs", "session-links", "session-bar",
     "caption", "compact-frame",
 )]
-WINDOWS_PATCHES = [*PATCHES, Path(__file__).with_name("windows-acl.patch")]
+NATIVE = Path(__file__).parent
+WIN_ICON = NATIVE / "windows-icon.patch"
+MAC_ICON = NATIVE / "mac-icon.patch"
+WINDOWS_PATCHES = [*PATCHES, NATIVE / "windows-acl.patch", WIN_ICON]
+MAC_PATCHES = [*PATCHES, MAC_ICON]
+ICON_INPUTS = {
+    WIN_ICON: "chrome/app/porta.ico",
+    MAC_ICON: "chrome/app/porta.icns",
+}
+
 HASHES = {posixpath.normpath("chrome/browser/ui/" + key): value for key, value in SOURCES.items()}
 HASHES["testing/scripts/common.py"] = "5260da3b661b5ec14ae76064d74ea183f7a4dcffa158ba68e8a98bce045c318d"
+
+
+HASHES.update({
+    "chrome/app/chrome_exe.rc": "2ad48370adfcc2a4406132ca559773ec75cbc04a84e66111b5b0133cd9e1dca0",
+    "chrome/app/chrome_dll.rc": "a9c034c151c9aaba5f3b2a60669b73ecfc2ec119613d669fc1cbf68987ecf399",
+    "chrome/browser/ui/views/frame/browser_window_property_manager_win.cc": "1cfde103e2e5b602519e10ba9d123932e10a4b7a922da05cc6ba5bd2d96ea92a",
+    "chrome/BUILD.gn": "2948066d8d6f3a5de35a6bf1ced0edc8274e862b4b4da525f0afa59a0f56cb6b",
+    "chrome/app/chrome_main_mac.mm": "4c6d0561bd0dcca14f2b9f78dba76002e76e0b472933c3ccee00546bc7e2b250",
+    "chrome/app/app-Info.plist": "b9086affccae0673758bbf886e836ad637e4bc9b37849498498a06f69c8edba5",
+})
+
+
+def series(system):
+    return WINDOWS_PATCHES if system == "win32" else MAC_PATCHES
+
+
+def icons(patches):
+    return {name: NATIVE / "assets" / Path(name).name
+            for patch, name in ICON_INPUTS.items() if patch in patches}
 
 
 def files(patches=PATCHES):
@@ -40,6 +68,11 @@ def assemble(clean, src=None, *, patches=PATCHES):
         originals[name] = path.read_bytes()
     for patch in patches:
         subprocess.run(["git", "apply", "--whitespace=error", patch], cwd=clean, check=True)
+    # Stage dedicated resources next to the .rc inputs. Never overwrite the
+    # upstream icons, nor a file from an unrelated checkout.
+    for name, asset in icons(patches).items():
+        (clean / name).write_bytes(asset.read_bytes())
+        originals[name] = None
     return originals
 
 
@@ -57,7 +90,8 @@ def install(src, clean, originals):
     changes = {}
     for name, original in originals.items():
         target = src / name
-        actual, wanted = target.read_bytes(), (clean / name).read_bytes()
+        actual = target.read_bytes() if original is not None or target.exists() else None
+        wanted = (clean / name).read_bytes()
         if target.is_symlink() or (actual not in (original, wanted) and
                                    hashlib.sha256(actual).hexdigest() != PREVIOUS_FRAME.get(name)):
             raise RuntimeError(f"既存の変更を保護するため停止しました。{target}")
@@ -71,14 +105,15 @@ def install(src, clean, originals):
 def patch_checkout(src, system):
     with tempfile.TemporaryDirectory(prefix="porta-patch-") as directory:
         clean = Path(directory)
-        originals = assemble(clean, src, patches=WINDOWS_PATCHES if system == "win32" else PATCHES)
+        originals = assemble(clean, src, patches=series(system))
         print("更新ファイル数", install(src, clean, originals))
 
 
 def verify():
     with tempfile.TemporaryDirectory(prefix="porta-patch-") as directory:
         clean = Path(directory)
-        originals = assemble(clean, patches=WINDOWS_PATCHES)
+        combined = [*WINDOWS_PATCHES, MAC_ICON]
+        originals = assemble(clean, patches=combined)
         subprocess.run([sys.executable, "-X", "utf8", "-B", Path(__file__).with_name("check_acl.py"),
                         clean / "testing/scripts/common.py"], check=True)
         # Exercise the same two-file upgrade used by Windows --resume and Mac.
@@ -96,7 +131,11 @@ def verify():
                     install(previous, clean, subset) != 0):
                 raise RuntimeError("Incremental frame upgrade failed")
             print("PASS native frame upgrade and repeat install")
-        for patch in reversed(WINDOWS_PATCHES):
+        for name, asset in icons(combined).items():
+            if (clean / name).read_bytes() != asset.read_bytes():
+                raise RuntimeError(f"Icon staging failed: {name}")
+            del originals[name]
+        for patch in reversed(combined):
             subprocess.run(["git", "apply", "--reverse", patch], cwd=clean, check=True)
         if any((clean / name).read_bytes() != data for name, data in originals.items()):
             raise RuntimeError("Native patch reversal failed")

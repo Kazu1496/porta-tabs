@@ -5,6 +5,10 @@ function updateDetails({platform, packaged, uiId}) {
   const version = /^[0-9a-f]{12}$/.test(uiId) ? uiId : '不明';
   const info = 'Porta 開発版 · ' + os + ' · ' + (packaged ? 'パッケージ版' : 'ソース版') +
     '\nChromium 156.0.8078.80\nUI ID ' + version;
+  if (packaged && platform !== 'linux') return {
+    info, intro:'自動更新は未対応です。一時セッションの作業を保存して Porta を終了し、新しいソースのメニューで I を選びます。',
+    note:platform === 'win32' ? 'セットアップ画面で更新してください。保存したセッションは引き継がれます。' :
+      '開いたディスクイメージから Porta.app を「アプリケーション」にドラッグして置き換えてください。'};
   if (packaged) return {info, intro:'自動更新は未対応です。Porta を終了し、新しい開発版を別のフォルダーに展開してください。',
     note:'起動時にセキュリティ警告が出た場合は、実行を中止してください。'};
   if (platform === 'linux') return {info, intro:'更新前に一時セッションの作業を保存し、Porta を終了してください。',

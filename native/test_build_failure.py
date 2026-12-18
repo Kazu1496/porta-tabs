@@ -62,7 +62,8 @@ class BuildFailureTest(unittest.TestCase):
         name = 'testing/scripts/common.py'
         self.assertIn(name, sources.HASHES)
         self.assertNotIn(name, sources.files(sources.PATCHES))
-        self.assertEqual(set(sources.files(sources.WINDOWS_PATCHES)) - set(sources.files()), {name})
+        self.assertIn(name, sources.files(sources.WINDOWS_PATCHES))
+        self.assertNotIn(name, sources.files(sources.MAC_PATCHES))
 
     def test_out_of_memory_diagnostics(self):
         for text, expected in (

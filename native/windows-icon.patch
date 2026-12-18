@@ -1,0 +1,53 @@
+diff --git a/chrome/app/chrome_exe.rc b/chrome/app/chrome_exe.rc
+--- a/chrome/app/chrome_exe.rc
++++ b/chrome/app/chrome_exe.rc
+@@ -56,7 +56,7 @@
+ #elif BUILDFLAG(GOOGLE_CHROME_FOR_TESTING_BRANDING)
+ IDR_MAINFRAME           ICON       "theme\\google_chrome\\google_chrome_for_testing\\win\\chrome.ico"
+ #else
+-IDR_MAINFRAME           ICON       "theme\\chromium\\win\\chromium.ico"
++IDR_MAINFRAME           ICON       "porta.ico"
+ #endif
+
+ // Start a naming scheme to keep icons in order. A leading X is used to keep
+diff --git a/chrome/app/chrome_dll.rc b/chrome/app/chrome_dll.rc
+--- a/chrome/app/chrome_dll.rc
++++ b/chrome/app/chrome_dll.rc
+@@ -174,7 +174,7 @@
+ #elif BUILDFLAG(GOOGLE_CHROME_FOR_TESTING_BRANDING)
+ IDR_MAINFRAME       ICON                        "theme\google_chrome\google_chrome_for_testing\win\chrome.ico"
+ #else
+-IDR_MAINFRAME       ICON                        "theme\chromium\win\chromium.ico"
++IDR_MAINFRAME       ICON                        "porta.ico"
+ #endif
+
+ // We include these resources because all ICON types need to be in the
+diff --git a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
+--- a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
++++ b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
+@@ -71,6 +71,25 @@
+                 profile->GetPath())
+           : shell_integration::win::GetAppUserModelIdForBrowser(
+                 profile->GetPath());
++  // Only a packaged Porta window can relaunch the local server and its
++  // profile. Never save the temporary localhost URLs or switches in a pin.
++  const auto* process = base::CommandLine::ForCurrentProcess();
++  if (process->HasSwitch("porta-shell-extension") &&
++      (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL ||
++       browser->GetType() == BrowserWindowInterface::Type::TYPE_POPUP)) {
++    const auto program = process->GetProgram();
++    const auto dir = program.DirName();
++    if (dir.BaseName().value() == L"engine") {
++      const auto launcher = dir.DirName().Append(L"Porta.exe");
++      ui::win::SetAppDetailsForWindow(
++          L"Porta.Desktop", launcher, 0,
++          base::CommandLine(launcher).GetCommandLineString(), L"Porta", hwnd_);
++    } else {
++      ui::win::SetAppDetailsForWindow(L"Porta.Source", program, 0, L"", L"",
++                                      hwnd_);
++    }
++    return;
++  }
+   // Apps set their relaunch details based on app's details.
+   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_APP ||
+       browser->GetType() == BrowserWindowInterface::Type::TYPE_APP_POPUP) {

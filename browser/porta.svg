@@ -1,1 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect x="1" y="1" width="38" height="38" rx="12" fill="#6053ed"/><path d="M10 30V18a10 10 0 0 1 20 0v12h-5V18a5 5 0 0 0-10 0v12Z" fill="#fff"/><path d="M18 30V18a2 2 0 0 1 4 0v9Z" fill="#bdbbff"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <defs>
+    <linearGradient id="tile" x2=".8" y2="1">
+      <stop stop-color="#8974ff"/><stop offset=".48" stop-color="#4729ed"/><stop offset="1" stop-color="#180677"/>
+    </linearGradient>
+    <linearGradient id="door" x2=".9" y2="1">
+      <stop stop-color="#e0e1ff"/><stop offset="1" stop-color="#a1a4ff"/>
+    </linearGradient>
+  </defs>
+  <rect x=".8" y=".8" width="38.4" height="38.4" rx="9" fill="url(#tile)"/>
+  <path d="M8 32V19a12 12 0 0 1 24 0v13Z" fill="#170665" opacity=".6"/>
+  <path d="M12.5 33.3V13.5l10 3v13Z" fill="url(#door)"/>
+  <path d="M7.5 32V19.5a12.5 12.5 0 0 1 25 0V32h-5V19.5a7.5 7.5 0 0 0-15 0V32Z" fill="#fff"/>
+</svg>
