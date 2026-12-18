@@ -36,6 +36,35 @@ def packaged(exe, system):
     return browser(root, system)
 
 
+# Chromium 156 chrome/installer/setup/configure_app_container_sandbox.cc.
+# The build output's ACL is not carried through chrome.7z, NSIS or a ZIP.
+CHROME_INSTALL_CAPABILITIES = (
+    "S-1-15-3-1024-3424233489-972189580-2057154623-747635277-1604371224-316187997-3786583170-1043257646",
+    "S-1-15-3-1024-2302894289-466761758-1166120688-1039016420-2430351297-4240214049-4028510897-3317428798",
+)
+
+
+def prepare_windows_engine(exe):
+    # Only the bundled engine needs these two read/execute grants. Never
+    # apply them to the launcher, the build tree or the user's profile.
+    binary = packaged(exe, "win32")
+    engine = binary.parent
+    if (not binary.is_file() or engine.resolve() != exe.parent.resolve() / "engine"
+            or binary.resolve() != engine.resolve() / "chrome.exe"):
+        raise RuntimeError("同梱の engine フォルダーを確認できません。")
+    system = Path(os.environ.get("SystemRoot", ""))
+    if not system.is_absolute():
+        raise RuntimeError("Windows のシステムフォルダーが見つかりません。")
+    args = [system / "System32/icacls.exe", engine]
+    for sid in CHROME_INSTALL_CAPABILITIES:
+        args.extend(["/grant", f"*{sid}:(OI)(CI)(RX)"])
+    result = subprocess.run([*args, "/q"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                            timeout=30)
+    if result.returncode:
+        raise RuntimeError(f"Chromium のサンドボックス用アクセス権を設定できません（icacls {result.returncode}）。")
+
+
 def profile_dir(system):
     if system == "win32":
         root = Path(os.environ.get("LOCALAPPDATA", ""))
@@ -115,13 +144,21 @@ def main():
     step = "起動"
     try:
         system = host()
+        exe = Path(sys.executable).resolve()
         if system == "win32":
             # Don't let the PyInstaller loader change DLL resolution in Chromium.
             import ctypes
             if not ctypes.windll.kernel32.SetDllDirectoryW(None):
                 raise ctypes.WinError()
+            if sys.argv[1:] == ["--prepare-install"]:
+                step = "セットアップ"
+                prepare_windows_engine(exe)
+                return smoke()
+            # The development ZIP has no installer to restore inherited ACLs.
+            if (exe.parent / ".porta-portable").is_file():
+                prepare_windows_engine(exe)
         provider = ReleaseUpdate(system, profile_dir(system).parent / "Updates")
-        candidate = start(packaged(Path(sys.executable).resolve(), system), provider=provider)
+        candidate = start(packaged(exe, system), provider=provider)
         if candidate:
             step = "更新"
             provider.apply(candidate)

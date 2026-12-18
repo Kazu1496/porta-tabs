@@ -1,4 +1,5 @@
 """Native shell smoke test. Uses only a disposable profile and extension."""
+from contextlib import nullcontext
 from pathlib import Path
 import queue
 import re
@@ -116,11 +117,26 @@ def check(binary):
                    '--porta-frame-test', '--porta-shell-extension=' + sidebar.extension_id(folder),
                    f'http://{host}/a', f'http://{host}/b']
         started = time.monotonic()
-        with subprocess.Popen(command) as proc:
+        # Match the Windows launcher. A redirected temporary file also works
+        # before the extension has sent its first callback. Never enable
+        # Chromium's console logging or print raw stderr/profile paths.
+        windows = sys.platform == 'win32'
+        if windows:
+            command.insert(1, '--log-level=3')
+        with (tempfile.TemporaryFile() if windows else nullcontext()) as diagnostics, \
+                subprocess.Popen(command, stderr=diagnostics) as proc:
             try:
                 milestones = await_result(proc, result, time.monotonic() + 105, profile)
                 for name, observed in milestones.items():
                     print(f'Porta startup {name} {round((observed - started) * 1000)} ms', flush=True)
+            except RuntimeError as error:
+                if diagnostics is None or not proc.poll():
+                    raise
+                location = workspace.fatal_location(diagnostics)
+                detail = f'0x{proc.returncode & 0xffffffff:08X}'
+                if location:
+                    detail += f' 停止箇所 {location}'
+                raise RuntimeError(f'{error} {detail}') from None
             finally:
                 if proc.poll() is None:
                     proc.terminate()

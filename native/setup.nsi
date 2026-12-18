@@ -141,7 +141,9 @@ Section
   IfErrors fail
   WriteUninstaller "$Pending\Uninstall.exe"
   IfErrors fail
-  ExecWait '"$Pending\Porta.exe" --check-assets' $0
+  ; NSIS extraction does not preserve the staged Chromium sandbox ACL.
+  ; Prepare the new engine and check its UI before replacing any install.
+  ExecWait '"$Pending\Porta.exe" --prepare-install' $0
   IfErrors fail
   StrCmp $0 0 0 fail
   SetOutPath "$LOCALAPPDATA\Programs"
