@@ -82,8 +82,11 @@ def windows(stage, app):
     shutil.copyfile(HERE / "setup.nsi", script)
     shutil.copyfile(HERE / "assets/porta.ico", stage / "porta.ico")
     (stage / "remove.nsh").write_text(removal_list(app), encoding="utf-8-sig")
+    print("Windows インストーラーの作成ツール（NSIS）を取得・検証しています。", flush=True)
+    makensis = compiler(stage)
+    print("Porta を圧縮してインストーラーを作成しています。完了まで数分かかる場合があります。", flush=True)
     # Use paths relative to the staging directory even for a Japanese source path.
-    subprocess.run([compiler(stage), "/INPUTCHARSET", "UTF8", "/V2", f"/DPORTA_VERSION={APP_VERSION}", script.name], cwd=stage, check=True)
+    subprocess.run([makensis, "/INPUTCHARSET", "UTF8", "/V2", f"/DPORTA_VERSION={APP_VERSION}", script.name], cwd=stage, check=True)
     return stage / "Porta-Setup-Windows-x64.exe"
 
 
