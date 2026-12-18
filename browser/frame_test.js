@@ -38,6 +38,24 @@
     if (!globalThis.chrome?.tabs?.query || !chrome.storage?.session) {
       return await report('fail-api', true);
     }
+    const persistent = new URLSearchParams(location.search).get('persist') === '1';
+    const restart = persistent && config.platform === 'win32';
+    const savedId = restart && (await chrome.storage.local.get('restartProbe')).restartProbe;
+    if (savedId) {
+      await until('restored-session', async () => {
+        const state = await chrome.storage.session.get(windowId + ':restored');
+        if (!state[windowId + ':restored']) return false;
+        const all = await tabs();
+        const saved = all.filter(tab => tab.sessionId === savedId);
+        return saved.length === 2 && saved[0].title === 'restored-1' &&
+          saved[1].title === 'restored-2' && saved[1].active &&
+          all.filter(t => t.sessionId === 'porta:personal').length === 3 &&
+          all.filter(t => t.sessionId === 'porta:work').length === 1 &&
+          all.length === 6 &&
+          document.querySelector('[data-section=private] .sessionRow.chosen .siteTitle')?.textContent === '保存テスト';
+      });
+      return await report('pass', true);
+    }
     await until('binding', async () => {
       const state = await chrome.storage.session.get(null);
       return state[windowId + ':a'] && state[windowId + ':b'] &&
@@ -74,7 +92,8 @@
     await report('step-ui-' + config.uiId);
     click('#settingsClose');
     await until('modal-closed', () => innerWidth === 206);
-    click('[data-section=work] .addSession');
+    document.querySelector('[data-section=work] .addSession')
+      .dispatchEvent(new MouseEvent('click', {shiftKey:true, bubbles:true}));
     await until('independent', async () => {
       const current = await tabs();
       const added = current.find(t => !before.some(old => old.id === t.id));
@@ -85,6 +104,12 @@
       document.querySelector('[data-section=work] .sessionRow[data-slot=other].chosen'));
     phase = 'session-metadata';
     await checkSessions({tabs, active, until, click}, endpoint);
+    if (restart) {
+      await report('step-restart');
+      // Close only the window under test in the disposable profile.
+      await chrome.windows.remove(windowId);
+      return;
+    }
     await report('pass', true);
   } catch {
     await report('fail-' + phase + '-' + innerWidth, true);

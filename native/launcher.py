@@ -132,8 +132,11 @@ def smoke():
             folder = workspace.sidebar.prepare(root / "profile", origin, True, shell=True, updates=updates)
             config = (folder / "config.js").read_text(encoding="utf-8")
             data = json.loads(config.removeprefix("const config = ").removesuffix(";"))
+            panel = (folder / "panel.html").read_bytes()
             if (not (folder / "tabbar.html").is_file()
-                    or b'id="updateAction"' not in (folder / "panel.html").read_bytes()
+                    or b'src="restore.js"' not in panel
+                    or not (folder / "restore.js").is_file()
+                    or b'id="updateAction"' not in panel
                     or data.get("updates") != updates.config()):
                 raise RuntimeError("Porta UI または更新機能が見つかりません。")
 

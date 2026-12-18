@@ -79,7 +79,7 @@ def prepare(profile, host, temporary, *, shell=False, updates=None):
         del manifest['content_scripts'], manifest['action']
         config['homeTitles'] = {slot: label + ' — Porta' for slot, label in SLOTS.items()}
     files = {name: path.read_bytes() for name, path in ASSETS.items()}
-    for script in ('sections.js', 'section-editor.js', 'sessions.js', 'tabbar.html', 'tabbar.css', 'tabbar.js'):
+    for script in ('sections.js', 'section-editor.js', 'sessions.js', 'restore.js', 'tabbar.html', 'tabbar.css', 'tabbar.js'):
         files[script] = (ROOT / script).read_bytes()
     files['worker.js'] = (ROOT / 'worker.js').read_bytes()
     files['panel.html'] = template('panel.html', temporary).encode()

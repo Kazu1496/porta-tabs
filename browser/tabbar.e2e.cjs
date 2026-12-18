@@ -509,4 +509,5 @@ async function run() {
     fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
   }
 }
-run().catch(error => { console.error(error); process.exitCode = 1; });
+run().then(() => require('./restore.e2e.cjs')(process.argv[2]))
+  .catch(error => { console.error(error); process.exitCode = 1; });

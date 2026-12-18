@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def resources():
     for name in ("home.html", "home.js", "legacy.html", "panel.html", "strip.html",
-                 "sections.js", "section-editor.js", "sessions.js", "tabbar.html", "tabbar.css",
+                 "sections.js", "section-editor.js", "sessions.js", "restore.js", "tabbar.html", "tabbar.css",
                  "tabbar.js", "worker.js"):
         yield ROOT / "browser" / name
     yield from launcher.workspace.sidebar.ASSETS.values()

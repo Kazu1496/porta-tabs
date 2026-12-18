@@ -1,0 +1,219 @@
+diff --git a/chrome/browser/ui/browser_tabstrip.cc b/chrome/browser/ui/browser_tabstrip.cc
+index 4e9bfe7..004801f 100644
+--- a/chrome/browser/ui/browser_tabstrip.cc
++++ b/chrome/browser/ui/browser_tabstrip.cc
+@@ -5,6 +5,8 @@
+ #include "chrome/browser/ui/browser_tabstrip.h"
+
+ #include <optional>
++#include <string>
++#include <string_view>
+
+ #include "base/base64.h"
+ #include "base/command_line.h"
+@@ -95,7 +97,7 @@ static constexpr char kPortaStartPage[] = R"html(<!doctype html>
+   <dl>
+     <dt>Cookie</dt><dd>別のセッションとは分けて管理します。</dd>
+     <dt>1Password</dt><dd>共通の設定を使います。</dd>
+-    <dt>一時セッション</dt><dd>復元の対象外です。必要な内容は閉じる前に保存してください。</dd>
++    <dt>再起動</dt><dd>保存セッションのタブを復元します。Shift＋追加で作る一時セッションは対象外です。</dd>
+   </dl>
+ </main>
+ </body>
+@@ -165,8 +167,26 @@ content::WebContents* AddAndReturnTabAt(
+   return params.navigated_or_inserted_contents;
+ }
+
++static content::WebContents* OpenPortaTab(
++    BrowserWindowInterface* browser,
++    const content::StoragePartitionConfig& config,
++    bool foreground) {
++  // Share the storage partition without an opener relationship.
++  GURL url("data:text/html;charset=utf-8;base64," +
++           base::Base64Encode(kPortaStartPage));
++  NavigateParams params(browser, url, ui::PAGE_TRANSITION_TYPED);
++  params.porta_lab_partition = config;
++  params.disposition = foreground ? WindowOpenDisposition::NEW_FOREGROUND_TAB
++                                  : WindowOpenDisposition::NEW_BACKGROUND_TAB;
++  params.web_app_navigation_data.emplace();
++  params.web_app_navigation_data->SetNavigationCapturingForceOff(true);
++  Navigate(&params);
++  return params.navigated_or_inserted_contents;
++}
++
+ content::WebContents* AddPortaChild(BrowserWindowInterface* browser,
+-                                    std::optional<int> source_id) {
++                                    std::optional<int> source_id,
++                                    std::string_view saved_key) {
+   const auto* command = base::CommandLine::ForCurrentProcess();
+   const auto shell = command->GetSwitchValueASCII("porta-shell-extension");
+   if (shell.size() != 32 ||
+@@ -181,6 +201,28 @@ content::WebContents* AddPortaChild(BrowserWindowInterface* browser,
+     return nullptr;
+   }
+
++  // Only the trusted sidebar supplies a saved key. Never accept a path,
++  // domain, URL or storage configuration from a navigation or a web page.
++  if (!saved_key.empty()) {
++    if (source_id) {
++      return nullptr;
++    }
++    const bool fresh = saved_key == "fresh";
++    const bool home = saved_key == "personal" || saved_key == "work";
++    const std::string name = fresh
++        ? base::Uuid::GenerateRandomV4().AsLowercaseString()
++        : std::string(saved_key);
++    if (!home && (!base::Uuid::ParseLowercase(name).is_valid() ||
++                  name.size() != 36 || name[14] != '4' ||
++                  std::string_view("89ab").find(name[19]) == std::string_view::npos)) {
++      return nullptr;
++    }
++    const auto config = content::StoragePartitionConfig::Create(
++        browser->GetProfile(), home ? "portalab" : "portatabs", name,
++        /*in_memory=*/false);
++    return OpenPortaTab(browser, config, fresh);
++  }
++
+   auto* tabs = browser->GetTabStripModel();
+   auto* source = tabs->GetActiveWebContents();
+   if (source_id) {
+@@ -202,16 +244,7 @@ content::WebContents* AddPortaChild(BrowserWindowInterface* browser,
+     return nullptr;
+   }
+
+-  // Share the storage partition without an opener relationship.
+-  GURL url("data:text/html;charset=utf-8;base64," +
+-           base::Base64Encode(kPortaStartPage));
+-  NavigateParams params(browser, url, ui::PAGE_TRANSITION_TYPED);
+-  params.porta_lab_partition = config;
+-  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
+-  params.web_app_navigation_data.emplace();
+-  params.web_app_navigation_data->SetNavigationCapturingForceOff(true);
+-  Navigate(&params);
+-  return params.navigated_or_inserted_contents;
++  return OpenPortaTab(browser, config, true);
+ }
+
+ void AddTabAt(BrowserWindowInterface* browser,
+diff --git a/chrome/browser/ui/browser_tabstrip.h b/chrome/browser/ui/browser_tabstrip.h
+index f88a120..d9728fd 100644
+--- a/chrome/browser/ui/browser_tabstrip.h
++++ b/chrome/browser/ui/browser_tabstrip.h
+@@ -6,6 +6,7 @@
+ #define CHROME_BROWSER_UI_BROWSER_TABSTRIP_H_
+
+ #include <optional>
++#include <string_view>
+
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+@@ -31,7 +32,8 @@ namespace chrome {
+
+ // A missing ID requests the active tab. An invalid source never opens a tab.
+ content::WebContents* AddPortaChild(BrowserWindowInterface* browser,
+-                                    std::optional<int> source_id);
++                                    std::optional<int> source_id,
++                                    std::string_view saved_key = {});
+
+ // Adds a tab to the tab strip of the specified browser and loads |url| into it.
+ // If |url| is an empty URL, then the new tab-page is laoded. An |index| of -1
+diff --git a/chrome/browser/ui/navigator/browser_navigator_params.h b/chrome/browser/ui/navigator/browser_navigator_params.h
+index a798465..bac76b2 100644
+--- a/chrome/browser/ui/navigator/browser_navigator_params.h
++++ b/chrome/browser/ui/navigator/browser_navigator_params.h
+@@ -58,9 +58,9 @@ inline std::string PortaSessionId(const content::StoragePartitionConfig& config)
+         (name == "personal" || name == "work")) {
+       return "porta:" + name;
+     }
+-    if (config.partition_domain() == "portatabs" && config.in_memory() &&
++    if (config.partition_domain() == "portatabs" &&
+         base::Uuid::ParseLowercase(name).is_valid()) {
+-      return "porta:temporary:" + name;
++      return (config.in_memory() ? "porta:temporary:" : "porta:saved:") + name;
+     }
+   }
+   return "porta:other";
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index b8847e7..d9a156a 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -455,7 +455,7 @@ class PortaFrame final : public content::WebContentsObserver,
+   PortaFrame(BrowserView* owner, const std::string& extension_id)
+       : owner_(owner),
+         page_("chrome-extension://" + extension_id + "/panel.html?window=" +
+-              base::NumberToString(owner->browser()->GetSessionID().id()) + "&bar=1&layout=b"),
++              base::NumberToString(owner->browser()->GetSessionID().id()) + "&bar=1&layout=b&persist=1"),
+         bar_page_("chrome-extension://" + extension_id + "/tabbar.html?window=" +
+                   base::NumberToString(owner->browser()->GetSessionID().id()) + "&layout=b") {
+     auto* toolbar = owner->toolbar();
+@@ -686,6 +686,9 @@ class PortaFrame final : public content::WebContentsObserver,
+     if (id == "porta:work") {
+       return u"仕事用";
+     }
++    if (id.starts_with("porta:saved:")) {
++      return u"保存セッション · " + base::ASCIIToUTF16(id.substr(id.size() - 6));
++    }
+     if (id.starts_with("porta:temporary:")) {
+       return u"一時セッション · " + base::ASCIIToUTF16(id.substr(id.size() - 6));
+     }
+@@ -759,16 +762,15 @@ class PortaFrame final : public content::WebContentsObserver,
+   }
+
+   // Acknowledge the *returned* tab, even if another tab opened or became
+-  // active in between. No site URL, partition ID or section name crosses
+-  // this boundary. Do not navigate during DidFinishNavigation.
+-  void NotifyCreated(int request, int tab_id) {
++  // active in between. No site URL crosses this boundary. Only acknowledge
++  // the exact trusted panel request, outside DidFinishNavigation.
++  void NotifyCreated(int request, int tab_id, const GURL& expected) {
+     if (!ready_ || !host_) {
+       return;
+     }
+     auto* contents = host_->host_contents();
+     const auto& url = contents->GetLastCommittedURL();
+-    if (url.GetWithoutRef() != page_ ||
+-        url.ref() != "new-" + base::NumberToString(request)) {
++    if (url != expected || url.GetWithoutRef() != page_) {
+       return;
+     }
+     content::NavigationController::LoadURLParams params(
+@@ -821,9 +823,10 @@ class PortaFrame final : public content::WebContentsObserver,
+     } else if (ready_ && url.ref().starts_with("new-") &&
+                base::CommandLine::ForCurrentProcess()->HasSwitch(
+                    "porta-independent-tabs")) {
+-      // The automated test reaches this point after wide -> rail -> wide.
+-      // A second tab strip or hidden sidebar must never produce a passing run.
+-      if (base::CommandLine::ForCurrentProcess()->HasSwitch("porta-frame-test")) {
++      // Check layout on the explicit temporary creation after wide -> rail
++      // -> wide. Restoring a saved tab can precede the first layout pass.
++      if (url.ref().find('-', 4) == std::string_view::npos &&
++          base::CommandLine::ForCurrentProcess()->HasSwitch("porta-frame-test")) {
+         auto* strip = owner_->tab_strip_view();
+         if ((strip && strip->IsDrawn()) || !panel_ || !panel_->IsDrawn() ||
+             !bar_ || !bar_->IsDrawn() || bar_->width() < 120 ||
+@@ -834,14 +837,22 @@ class PortaFrame final : public content::WebContentsObserver,
+         }
+         Trace("native-sidebar-and-tabbar");
+       }
++      const auto token = url.ref().substr(4);
++      const auto sep = token.find('-');
+       int request = 0;
+-      if (!base::StringToInt(url.ref().substr(4), &request) || request <= 0) {
++      if (!base::StringToInt(token.substr(0, sep), &request) || request <= 0 ||
++          (sep != std::string_view::npos && sep + 1 == token.size())) {
+         return;
+       }
++      const GURL expected(url);
+       auto weak = weak_.GetWeakPtr();
+-      auto* tab = chrome::AddAndReturnTabAt(owner_->browser(), GURL(), -1, true);
++      auto* tab = sep == std::string_view::npos
++                      ? chrome::AddAndReturnTabAt(owner_->browser(), GURL(), -1, true)
++                      : chrome::AddPortaChild(owner_->browser(), std::nullopt,
++                                              token.substr(sep + 1));
+       int id = tab ? sessions::SessionTabHelper::IdForTab(tab).id() : 0;
+       base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+-          FROM_HERE, base::BindOnce(&PortaFrame::NotifyCreated, weak, request, id));
++          FROM_HERE, base::BindOnce(&PortaFrame::NotifyCreated, weak, request, id,
++                                    expected));
+     }
+   }

@@ -180,28 +180,39 @@ function compactFrame({drawSaved, explain, move, reload}) {
     signal();
   }
   function fail() {
+    const reject = pending.reject;
     finish();
+    if (reject) return reject(Error('復元するタブを確認できませんでした。'));
     explain('セッションの追加', '作成したセッションを確認できませんでした。「その他」を確認してください。');
   }
-  function create(section) {
-    if (pending) return;
-    pending = {section, request:++serial, timer:setTimeout(fail, 10000)};
+  function create(section, key = '', resolve, reject) {
+    if (pending) return reject?.(Error('作成中です。'));
+    pending = {section, key, resolve, reject, request:++serial, timer:setTimeout(fail, 10000)};
     for (const button of document.querySelectorAll('.addSession')) button.disabled = true;
-    location.replace('#new-' + pending.request);
+    location.replace('#new-' + pending.request + (key ? '-' + key : ''));
+  }
+  function restore(key) {
+    return new Promise((resolve, reject) => create(null, key, resolve, reject));
   }
   window.addEventListener('hashchange', () => {
     const match = /^#created-(\d+)-(\d+)$/.exec(location.hash);
     if (!pending || pending.tab || !match || Number(match[1]) !== pending.request) return;
     pending.tab = Number(match[2]);
     if (!Number.isSafeInteger(pending.tab) || pending.tab <= 0) return fail();
+    if (pending.resolve) {
+      const {resolve, tab} = pending;
+      finish();
+      return resolve(tab);
+    }
     signal();
     reload();
   });
   function reconcile(rows) {
     if (!pending?.tab) return;
     // onCreated can precede the first commit and sessionId. Wait for both the
-    // native acknowledgement and a verified temporary partition in this window.
-    const row = rows.find(row => row.known && !row.slot && row.tabs.some(t => t.id === pending.tab));
+    // native acknowledgement and the requested partition type in this window.
+    const row = rows.find(row => row.known && !row.slot && !!row.persistent === (pending.key === 'fresh') &&
+      row.tabs.some(t => t.id === pending.tab));
     if (!row) return;
     const destination = pending.section;
     finish();
@@ -209,5 +220,5 @@ function compactFrame({drawSaved, explain, move, reload}) {
     // Don't await a second snapshot while the current one is being rendered.
     void move(row, destination);
   }
-  return {signal, create, reconcile, busy:() => !!pending};
+  return {signal, create, restore, reconcile, busy:() => !!pending};
 }

@@ -80,7 +80,7 @@ function createSectionEditor({layout, reveal, explain, names, findSession, autom
 
   async function move(row, id) {
     try {
-      await apply({type:'move', id, slot:row.slot, tabId:row.tabId});
+      await apply({type:'move', id, slot:row.persistent ? row.tabId : row.slot, tabId:row.tabId});
     } catch {
       explain('移動できませんでした', 'タブと移動先を確認して、もう一度お試しください。');
     }
@@ -96,7 +96,7 @@ function createSectionEditor({layout, reveal, explain, names, findSession, autom
     reset.hidden = !alias;
     $('#sessionHint').textContent = (alias ? '「自動に戻す」でページタイトルに連動します。'
       : '保存するとページを切り替えても名前が変わりません。') +
-      (current.slot ? '固定した名前は次回も残ります。' : '一時セッションの名前は終了時に消えます。');
+      (current.slot || current.persistent ? '固定した名前は次回も残ります。' : '一時セッションの名前は終了時に消えます。');
     $('#sessionError').textContent = '';
     async function commit(value) {
       if (save.disabled) return;

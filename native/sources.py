@@ -13,10 +13,11 @@ PATCHES = [HERE / (name + ".patch") for name in (
     "caption", "compact-frame",
 )]
 NATIVE = Path(__file__).parent
+SAVED = NATIVE / "saved-sessions.patch"
 WIN_ICON = NATIVE / "windows-icon.patch"
 MAC_ICON = NATIVE / "mac-icon.patch"
-WINDOWS_PATCHES = [*PATCHES, NATIVE / "windows-acl.patch", WIN_ICON]
-MAC_PATCHES = [*PATCHES, MAC_ICON]
+WINDOWS_PATCHES = [*PATCHES, SAVED, NATIVE / "windows-acl.patch", WIN_ICON]
+MAC_PATCHES = [*PATCHES, SAVED, MAC_ICON]
 ICON_INPUTS = {
     WIN_ICON: "chrome/app/porta.ico",
     MAC_ICON: "chrome/app/porta.icns",
@@ -84,6 +85,12 @@ PREVIOUS_FRAME = {
     "chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc":
         "cd37c78aa9eecd74619ce7fa389c0a3c6e1492debe5792c6b0fb7702375dc44b",
 }
+COMPACT_FRAME = {
+    "chrome/browser/ui/browser_tabstrip.cc": "c8413cc6980dba7995b5bcd2416d4cbd62cd2a8ce0197704a2abd81e66da1c10",
+    "chrome/browser/ui/browser_tabstrip.h": "c82f7e210a307d0bd0d519469d9e76777a33bc093000d2df65d832734bf08d46",
+    "chrome/browser/ui/views/frame/browser_view.cc": "5609b698a144d6d3d46ddb5475264ee95d16c1c1c7f717f3260aeccb490490ad",
+    "chrome/browser/ui/navigator/browser_navigator_params.h": "551649c191abf4a0ea22da4c371eed277217dfec75bf5d5631d902c240cd3d25",
+}
 
 
 def install(src, clean, originals):
@@ -93,7 +100,8 @@ def install(src, clean, originals):
         actual = target.read_bytes() if original is not None or target.exists() else None
         wanted = (clean / name).read_bytes()
         if target.is_symlink() or (actual not in (original, wanted) and
-                                   hashlib.sha256(actual).hexdigest() != PREVIOUS_FRAME.get(name)):
+                                   hashlib.sha256(actual).hexdigest() not in
+                                   (PREVIOUS_FRAME.get(name), COMPACT_FRAME.get(name))):
             raise RuntimeError(f"既存の変更を保護するため停止しました。{target}")
         if actual != wanted:
             changes[target] = wanted
@@ -116,18 +124,21 @@ def verify():
         originals = assemble(clean, patches=combined)
         subprocess.run([sys.executable, "-X", "utf8", "-B", Path(__file__).with_name("check_acl.py"),
                         clean / "testing/scripts/common.py"], check=True)
-        # Exercise the same two-file upgrade used by Windows --resume and Mac.
-        # Reconstruct the previous version without touching a user's checkout.
-        with tempfile.TemporaryDirectory(prefix="porta-upgrade-") as old:
+        # Reconstruct both supported predecessors without touching a user's checkout.
+        for compact in (True, False):
+            old = Path(directory) / ("compact" if compact else "classic")
             previous = Path(old)
-            subset = {name: originals[name] for name in PREVIOUS_FRAME}
+            subset = {name: originals[name] for name in COMPACT_FRAME.keys() | PREVIOUS_FRAME.keys()}
             for name in subset:
                 path = previous / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((clean / name).read_bytes())
-            subprocess.run(["git", "apply", "--reverse", HERE / "compact-frame.patch"],
-                           cwd=previous, check=True)
-            if (install(previous, clean, subset) != len(subset) or
+            subprocess.run(["git", "apply", "--reverse", SAVED], cwd=previous, check=True)
+            if not compact:
+                subprocess.run(["git", "apply", "--reverse", HERE / "compact-frame.patch"],
+                               cwd=previous, check=True)
+            expected = sum((previous / name).read_bytes() != (clean / name).read_bytes() for name in subset)
+            if (not expected or install(previous, clean, subset) != expected or
                     install(previous, clean, subset) != 0):
                 raise RuntimeError("Incremental frame upgrade failed")
             print("PASS native frame upgrade and repeat install")

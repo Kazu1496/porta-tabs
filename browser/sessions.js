@@ -2,18 +2,20 @@
 
 const PortaSessions = (() => {
   const temporary = /^porta:temporary:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+  const saved = /^porta:saved:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
   function group(tabs, windowId) {
     const sessions = new Map();
     for (const tab of tabs) {
       if (tab.windowId !== windowId || !Number.isSafeInteger(tab.id) || tab.id <= 0) continue;
       const id = tab.sessionId;
       const slot = id === 'porta:personal' ? 'a' : id === 'porta:work' ? 'b' : undefined;
-      const known = !!slot || temporary.test(id);
+      const persistent = saved.test(id);
+      const known = !!slot || persistent || temporary.test(id);
       const key = known ? id : tab.id;
       if (!sessions.has(key)) {
         const label = slot === 'a' ? '個人用' : slot === 'b' ? '仕事用' :
-          known ? '一時セッション · ' + id.slice(-6) : '通常タブ';
-        sessions.set(key, {slot, label, tabId:key, known, tabs:[]});
+          persistent ? '保存セッション · ' + id.slice(-6) : known ? '一時セッション · ' + id.slice(-6) : '通常タブ';
+        sessions.set(key, {slot, label, tabId:key, known, persistent, tabs:[]});
       }
       sessions.get(key).tabs.push(tab);
     }
@@ -34,7 +36,7 @@ const PortaSessions = (() => {
 
   const prefix = 'sessionName:';
   function areaFor(id) {
-    if (id === 'porta:personal' || id === 'porta:work') return 'local';
+    if (id === 'porta:personal' || id === 'porta:work' || saved.test(id)) return 'local';
     if (typeof id === 'string' && temporary.test(id)) return 'session';
   }
   function validName(text) {
@@ -273,6 +275,6 @@ const PortaSessions = (() => {
       if (!target.active) return api.update(id, {active:true});
     });
   }
-  return {group, watch, focus, withTab, names, representative, pageName};
+  return {group, watch, focus, withTab, names, representative, pageName, saved};
 })();
 if (typeof module !== 'undefined') module.exports = PortaSessions;
