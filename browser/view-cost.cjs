@@ -22,7 +22,7 @@ function instrument() {
   });
 }
 
-async function measure(host, pages, ids) {
+async function measure(host, pages, ids, windowId) {
   const sample = await host.context().newCDPSession(host);
   await sample.send('Performance.enable');
   const counters = async () => {
@@ -105,7 +105,51 @@ async function measure(host, pages, ids) {
   const switches = await repeat('24 tab switches', 'tab');
   const sessions = await repeat('24 session switches', 'session');
   const moves = await repeat('24 tab moves', 'move');
+  // Stock Chrome emits real creation, activation and removal events. Only
+  // the partition metadata returned by get/query is simulated in the views.
+  const cycles = await batch('24 tab cycles', () => host.evaluate(async ({windowId, original}) => {
+    const bar = document.querySelector('[name=tabbar]').contentWindow;
+    const side = document.querySelector('[name=panel]').contentWindow;
+    const row = bar.document.querySelector('#row');
+    const sidebar = side.document.querySelector('#tabs');
+    const waitFor = (id, count) => new Promise((resolve, reject) => {
+      const observer = new MutationObserver(check);
+      const timer = setTimeout(() => {
+        observer.disconnect();
+        reject(Error('Open/close did not settle at ' + count + ' tabs'));
+      }, 3000);
+      function check() {
+        if (Number(row.querySelector('.active')?.dataset.tabId) !== id ||
+            row.children.length !== count ||
+            Number(sidebar.querySelector('.chosen[data-slot=b] .tabCount')?.textContent) !== count) return;
+        observer.disconnect();
+        clearTimeout(timer);
+        resolve();
+      }
+      const changes = {childList:true, subtree:true, attributes:true, attributeFilter:['class']};
+      observer.observe(row, changes);
+      observer.observe(sidebar, changes);
+      check();
+    });
+    const durations = [];
+    bar.fixtureNewSession = side.fixtureNewSession = 'porta:work';
+    try {
+      for (let i=0; i<24; i++) {
+        const start = performance.now();
+        const child = await chrome.tabs.create({windowId, url:'about:blank', index:0, active:true});
+        await waitFor(child.id, 4);
+        row.querySelector('.active .close').click();
+        await waitFor(original, 3);
+        durations.push(performance.now() - start);
+      }
+    } finally {
+      delete bar.fixtureNewSession;
+      delete side.fixtureNewSession;
+    }
+    durations.sort((a,b) => a-b);
+    return {medianMs:+durations[11].toFixed(1), p95Ms:+durations[22].toFixed(1)};
+  }, {windowId, original:ids[0]}));
   await sample.detach();
-  return {metadata,switches,sessions,moves};
+  return {metadata,switches,sessions,moves,cycles};
 }
 module.exports = {instrument, measure};

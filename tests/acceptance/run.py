@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 CRITERIA = ROOT / "docs/acceptance.md"
 PIN = runpy.run_path(str(ROOT / "tests/partitions/run.py"))["VERSION"]
 
-BAR_BATCHES = ("24 title updates", "24 tab switches", "24 session switches", "24 tab moves")
+BAR_BATCHES = ("24 title updates", "24 tab switches", "24 session switches", "24 tab moves", "24 tab cycles")
 
 # A zero exit without the expected final postconditions is not a pass.
 PROOFS = {
@@ -32,6 +32,7 @@ PROOFS = {
     "bar": ["PASS local favicon cache", *BAR_BATCHES,
             "PASS centered settings", "PASS update instructions and version-only copy",
             "PASS section-local +", "PASS child request checks only the active tab",
+            "PASS close ignores stale replies after reselection and window transfer",
             "PASS horizontal session tabs"],
     "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state
             for state in ("isolated", "shared", "unknown")],
@@ -51,7 +52,7 @@ OPEN = {"device": ("MANUAL", "実機操作・実アカウントの確認が必�
 
 # Keep the IDs stable. Removing a single row from a multi-case suite must fail CI.
 GROUP_KEYS = (
-    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 9, ("sidebar",) * 4, ("sidebar",),
+    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 11, ("sidebar",) * 4, ("sidebar",),
     ("stock",) * 3 + ("worker", "kit", "kit"),
     ("frame",) * 2 + ("isolated",) * 4 + ("native-worker",),
     ("device",) * 5, ("release",),
@@ -107,6 +108,8 @@ def verdict(key, code, output, elapsed):
             if not isinstance(raw, dict) or any(type(raw.get(k)) is not int or raw[k] != 0
                                                 for k in ("queries", "reads", "rebuilds")):
                 return result("FAIL", f"{title} で全件照会・設定再読込・一覧再構築を検出または計測値なし", elapsed)
+            if title == "24 tab cycles" and (type(raw.get("lookups")) is not int or not 0 <= raw["lookups"] <= 120):
+                return result("FAIL", "タブ開閉の個別照会回数が上限を超えたか、計測値が無効です", elapsed)
             allowed = ("queries", "reads", "rebuilds", "lookups", "labels", "layouts", "taskMs", "medianMs", "p95Ms")
             sample = {k: raw[k] for k in allowed
                       if type(raw.get(k)) in (float, int) and math.isfinite(raw[k]) and raw[k] >= 0}

@@ -148,9 +148,7 @@
   }
   function sessionRow(row, container, section) {
     const current = row.tabs.find(t => t.active);
-    const target = current || row.tabs.find(t => t.id === lastActive.get(row.tabId)) ||
-      row.tabs.reduce((a,b) => b.lastAccessed > a.lastAccessed ? b : a);
-    const label = row.known ? row.label : '通常 · ' + target.id;
+    const label = row.known ? row.label : '通常 · ' + row.tabs[0].id;
     const line = element('div', 'sessionRow site opened' + (current ? ' chosen' : ''));
     line.dataset.slot = row.slot || 'other';
     const button = element('button', 'siteName');
@@ -162,7 +160,9 @@
     button.append(mini, element('span', 'siteTitle', label.replace('一時セッション · ', '一時 · ')),
       element('span', 'tabCount', String(row.tabs.length)));
     button.onclick = async () => {
-      const id = lastActive.get(row.tabId) ?? target.id;
+      // A surviving row may outlive its original tab and its last selection.
+      const id = lastActive.get(row.tabId) ??
+        row.tabs.reduce((a,b) => b.lastAccessed > a.lastAccessed ? b : a).id;
       if (row.known) {
         await PortaSessions.focus(chrome.tabs, windowId, row.tabId, id,
           () => membership.get(id) === row).catch(() => reload());
@@ -373,6 +373,16 @@
     }
     if (savedVisible()) drawSaved();
   }
+  function orderSession(row) {
+    // The first tab sets a session's position. A background open, close
+    // or move can cross a different session even while it is folded.
+    const index = sessions.indexOf(row);
+    const first = row.tabs[0].index;
+    if (sessions[index - 1]?.tabs[0].index > first || sessions[index + 1]?.tabs[0].index < first) {
+      sessions.sort((a, b) => a.tabs[0].index - b.tabs[0].index);
+      draw();
+    }
+  }
   let revision = 0;
   async function refresh(snapshot) {
     const ticket = ++revision;
@@ -581,19 +591,21 @@
       } else $('#plus').disabled = true;
       $('#home').disabled = true;
       reload = PortaSessions.watch(chrome.tabs, windowId, {
-        replace:refresh, activate,
+        replace:refresh, activate, membership,
+        membershipChanged(row, tab, added) {
+          if (!added && lastActive.get(row.tabId) === tab.id) lastActive.delete(row.tabId);
+          const line = sessionLines.get(row.tabId);
+          if (line) {
+            line.querySelector('.tabCount').textContent = String(row.tabs.length);
+            line.querySelector('.siteName').title = row.label + '（' + row.tabs.length + ' タブ）';
+          }
+          orderSession(row);
+        },
         move(tab) {
           const row = membership.get(tab.id);
           if (!row) return;
           row.tabs.sort((a, b) => a.index - b.index);
-          // Only moving the first tab past another session can change
-          // session order. Keep the focused button for ordinary reorders.
-          const index = sessions.indexOf(row);
-          if (sessions[index - 1]?.tabs[0].index > row.tabs[0].index ||
-              sessions[index + 1]?.tabs[0].index < row.tabs[0].index) {
-            sessions.sort((a, b) => a.tabs[0].index - b.tabs[0].index);
-            draw();
-          }
+          orderSession(row);
         },
         invalidate() { ++revision; setSelection(); },
         update(tab, change) {

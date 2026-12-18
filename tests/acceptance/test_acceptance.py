@@ -18,8 +18,8 @@ class AcceptanceTests(unittest.TestCase):
         self.cases = run.scenarios(self.source)
 
     def test_scope(self):
-        self.assertEqual(len(self.cases), 41)
-        for keys, count in ((run.PROOFS, 28), (run.NATIVE, 7), (run.OPEN, 6)):
+        self.assertEqual(len(self.cases), 43)
+        for keys, count in ((run.PROOFS, 30), (run.NATIVE, 7), (run.OPEN, 6)):
             with self.subTest(count=count):
                 self.assertEqual(sum(c["suite"] in keys for c in self.cases), count)
 
@@ -38,13 +38,17 @@ class AcceptanceTests(unittest.TestCase):
                     self.assertEqual(run.verdict(key, 0, "\n".join(proof[:-1]), 3)["status"], "FAIL")
 
     def test_measurement_requires_zero_full_refreshes(self):
-        sample = dict(queries=0, reads=0, rebuilds=0, medianMs=2, p95Ms=4, unwanted=99)
+        sample = dict(queries=0, reads=0, rebuilds=0, lookups=120, medianMs=2, p95Ms=4, unwanted=99)
         def output_for(batch=None, payload=None):
             return "\n".join(p if p.startswith("PASS") else p + " " +
                              (payload if p == batch else json.dumps(sample)) for p in run.PROOFS["bar"])
         valid = run.verdict("bar", 0, output_for(), 1)
         self.assertEqual(valid["status"], "PASS")
         self.assertEqual(set(valid["metrics"]), set(run.BAR_BATCHES))
+        for value in (None, True, -1, 120.1, 121):
+            with self.subTest(lookups=value):
+                bad = output_for("24 tab cycles", json.dumps(dict(sample, lookups=value)))
+                self.assertEqual(run.verdict("bar", 0, bad, 1)["status"], "FAIL")
         for batch in run.BAR_BATCHES:
             self.assertNotIn("unwanted", valid["metrics"][batch])
             for payload in ("{}", "bad", *(json.dumps({**sample, k: v}) for k, v in
@@ -162,7 +166,7 @@ class AcceptanceTests(unittest.TestCase):
                 result = json.loads(report)
                 self.assertTrue(result['update'])
                 self.assertEqual(result['counts'].get('PASS', 0), passed)
-                self.assertEqual(result['counts']['BLOCKED'], 28 + blocked)
+                self.assertEqual(result['counts']['BLOCKED'], 30 + blocked)
                 self.assertEqual(result['suites']['frame']['test'], 'native/build.py update')
                 self.assertFalse((Path(tmp) / 'out/acceptance').exists())
 
@@ -230,7 +234,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertNotIn("<script>example", html)
         self.assertIn("&lt;script&gt;example", html)
         report = json.loads(raw)
-        self.assertEqual(report["counts"], dict(PASS=5, BLOCKED=30, MANUAL=5, GAP=1))
+        self.assertEqual(report["counts"], dict(PASS=5, BLOCKED=32, MANUAL=5, GAP=1))
         self.assertEqual([c["status"] for c in report["cases"] if c["id"].startswith("AC07")],
                          ["BLOCKED"] * 7)
 

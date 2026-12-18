@@ -39,9 +39,11 @@ async function checkSessions({tabs, active, until, click}, endpoint) {
   }
   async function visible(tab) {
     const expected = (await tabs()).filter(t => t.sessionId === tab.sessionId).map(t => t.id);
+    const slot = tab.sessionId === personal.sessionId ? 'a' : tab.sessionId === work.sessionId ? 'b' : 'other';
     await until('session-bar', async () => {
       const actual = await checkBar(tab.id);
       return actual && actual.join(',') === expected.join(',') &&
+        Number(document.querySelector('.sessionRow.chosen[data-slot=' + slot + '] .tabCount')?.textContent) === expected.length &&
         document.querySelectorAll('.sessionRow').length === 3 &&
         !document.querySelector('#tabs [data-tab-id], #tabs .addTab');
     });
@@ -65,6 +67,15 @@ async function checkSessions({tabs, active, until, click}, endpoint) {
   click('[data-slot="a"] .siteName');
   await visible(sibling);
   await visit(sibling, 4);
+  // Move the whole session while its cookie is live. Its two tabs must
+  // keep their identities even though work and personal now share a section.
+  click('.sessionRow[data-slot=a] .organizeAction');
+  await until('move-picker', () => document.querySelector('#moveTab[open]') && innerWidth > 206);
+  const destination = document.querySelector('[data-section=work] .fold h3').textContent;
+  [...document.querySelectorAll('#destinations button')].find(button => button.textContent === destination).click();
+  await until('section-preserved', () => innerWidth === 206 &&
+    document.querySelector('[data-section=work] .sessionRow.chosen[data-slot=a] .tabCount')?.textContent === '2');
+  await visible(sibling);
   await visit(personal, 5);
   await visit(work, 6);
   const keyboard = globalThis.portaUseTabButton ? await add(sibling) :

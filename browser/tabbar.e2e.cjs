@@ -57,7 +57,7 @@ async function run() {
       const query = chrome.tabs.query.bind(chrome.tabs);
       const get = chrome.tabs.get.bind(chrome.tabs);
       window.fixtureSessions = values;
-      const withSession = t => ({...t,sessionId:values[t.id] || 'porta:other'});
+      const withSession = t => ({...t,sessionId:values[t.id] || window.fixtureNewSession || 'porta:other'});
       chrome.tabs.query = async filter => (await query(filter)).map(withSession);
       chrome.tabs.get = async id => withSession(await get(id));
     }, sessions);
@@ -106,10 +106,10 @@ async function run() {
     assert.equal(src.searchParams.get('pageUrl'), pages[0].url());
     assert.ok(await icon.evaluate(el => el.complete && el.naturalWidth > 0));
     console.log('PASS local favicon cache and matching page URL');
-    const {metadata, switches, sessions:sessionChanges, moves} = await cost.measure(host, pages, ids);
+    const {metadata, switches, sessions:sessionChanges, moves, cycles} = await cost.measure(host, pages, ids, windowId);
     // Wall time is reported for diagnosis only. The contract is that the
     // isolated workload does not scan all tabs or redraw unchanged rows.
-    for (const sample of [metadata, switches, sessionChanges, moves]) {
+    for (const sample of [metadata, switches, sessionChanges, moves, cycles]) {
       assert.equal(sample.queries, 0);
       assert.equal(sample.reads, 0);
       assert.equal(sample.rebuilds, 0);
@@ -117,6 +117,9 @@ async function run() {
     assert.equal(switches.lookups, 24);
     assert.equal(sessionChanges.lookups, 24);
     assert.equal(moves.lookups, 0);
+    // Each cycle can read the new tab once per view and the source,
+    // neighbor and final owner once each for the close gesture.
+    assert.ok(cycles.lookups <= 24 * 5);
     assert.deepEqual((await list()).map(t => t.id), ids);
     assert.equal(switches.labels, 0);
     assert.equal(metadata.labels, 24);
@@ -230,6 +233,52 @@ async function run() {
     await tab(titles[2]).click();
     await selected(titles[2]);
     console.log('PASS child request checks only the active tab and rejects stale replies');
+    // Pause the final ownership check *after* Chrome has activated the
+    // neighbor. A stale response must not close a reselected or detached tab.
+    for (const detach of [false,true]) {
+      await tabWindow.evaluate((el, id) => {
+        const win = el.contentWindow, api = win.chrome.tabs;
+        const get = api.get, remove = api.remove, held = Promise.withResolvers();
+        let reads = 0;
+        win.closeHeld = false;
+        const removed = [];
+        api.remove = async value => { removed.push(value); };
+        api.get = async value => {
+          const result = await get(value);
+          if (value === id && ++reads === 2) {
+            win.closeHeld = true;
+            await held.promise;
+          }
+          return result;
+        };
+        const closing = win.document.querySelector('.active .close').onclick();
+        win.finishClose = async () => {
+          held.resolve();
+          await closing;
+          api.get = get;
+          api.remove = remove;
+          return removed;
+        };
+      }, ids[2]);
+      await host.waitForFunction(() => document.querySelector('[name=tabbar]').contentWindow.closeHeld);
+      await selected(titles[3]);
+      if (detach) {
+        await worker.evaluate(tabId => chrome.windows.create({tabId, focused:false}), ids[2]);
+        await tab(titles[2]).waitFor({state:'detached'});
+      } else {
+        await worker.evaluate(id => chrome.tabs.update(id, {active:true}), ids[2]);
+        await selected(titles[2]);
+      }
+      assert.deepEqual(await tabWindow.evaluate(el => el.contentWindow.finishClose()), []);
+      if (detach) {
+        await worker.evaluate(async ({id,windowId}) => {
+          await chrome.tabs.move(id,{windowId,index:2});
+          await chrome.tabs.update(id,{active:true});
+        }, {id:ids[2],windowId});
+        await selected(titles[2]);
+      }
+    }
+    console.log('PASS close ignores stale replies after reselection and window transfer');
     await side.getByRole('button',{name:'仕事用のセクションを移動'}).click();
     await modal('#moveTab');
     await side.locator('#destinations').getByRole('button',{name:'プライベート'}).click();
