@@ -1,5 +1,6 @@
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -42,9 +43,22 @@ class PartitionProbeTest(unittest.TestCase):
         root = Path("scratch")
         with patch.object(run, "install_official") as install, patch("subprocess.run") as execute:
             run.check_browser(root, "browser", "isolated", worker_only=True)
-            install.assert_called_once_with(root)
+            install.assert_called_once_with(root, None)
             execute.assert_called_once()
             self.assertEqual(execute.call_args.args[0][2:], ["isolated", "browser", root / "unpacked"])
             self.assertTrue(execute.call_args.kwargs["check"])
             with self.assertRaises(ValueError):
                 run.check_browser(root, "browser", "isolated", core_only=True, worker_only=True)
+
+    def test_invalid_local_package_never_falls_back_to_the_store_or_starts_the_worker(self):
+        with tempfile.TemporaryDirectory() as folder, patch("subprocess.run") as execute:
+            root = Path(folder)
+            path = root / "資料 1Password.crx"
+            for data, reason in ((None, "not found"), (b"unreviewed", "Unreviewed")):
+                with self.subTest(reason=reason):
+                    if data:
+                        path.write_bytes(data)
+                    with self.assertRaisesRegex(RuntimeError, reason):
+                        run.check_browser(root, "browser", "isolated", worker_only=True, crx=path)
+                    self.assertFalse((root / "unpacked").exists())
+                    execute.assert_not_called()

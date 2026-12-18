@@ -66,7 +66,7 @@
 | AC07-04 | P0 | リンクの所属 | 新規リンク、Ctrl／⌘クリック、中クリック、noopener、リダイレクトで開く | 同じ窓の別タブになり、親と共有し、他セッションは不変 | isolated |
 | AC07-05 | P0 | 認証ポップアップ | 別サイト経由で親へコールバック | 親と同じHttpOnly Cookieを使い、別セッションと混ざらない | isolated |
 | AC07-06 | P0 | 仮想WebAuthn | Aで登録後、同期を模擬してBで認証 | 署名を検証し、改ざんと再利用を拒否、各領域が維持される | isolated |
-| AC07-07 | P0 | 公式拡張との併用 | 公式ワーカーを有効にしてAC07-03〜06を再試行 | ワーカー1個、分離・リンク・仮想認証がすべて合格 | native-worker |
+| AC07-07 | P0 | 公式拡張との併用 | 公式ワーカーを有効にしてAC07-03〜06を再試行 | 検証済みの拡張バージョンを1回確認し、ワーカー1個、分離・リンク・仮想認証がすべて合格 | native-worker |
 
 ## AC08–AC09　実機と配布の確認
 
@@ -99,6 +99,22 @@ AC07 の画面試験が合格すると、ブラウザの起動要求から Cooki
 ### 公式拡張の取得で停止した場合
 
 `PASS frame` と `PASS isolated` が出ている場合、Windows は **Porta-Retry-1Password-Windows.cmd**、Mac は `python3 -B tests/acceptance/run.py --native --worker-only` で AC07-07 だけを再実行できます。初回と同じ独自ブラウザを使ってください。再試験は `out/acceptance-worker` に保存し、前回分は上書きしません。検証済みの公式 CRX を一時プロファイルで読み込み、拡張有効時の分離・リンク・仮想署名・再起動を再確認します。保管庫の認証は含みません。未確認の配布ファイルは展開前に停止します。
+
+Chrome Web Store の配布物が更新され、手元に[照合済みの公式 CRX](../tests/extension/README.md) がある場合は、展開先でファイルの場所を指定できます。次のパスは手元のファイルに合わせて変更してください。
+
+Windows の PowerShell
+
+```powershell
+py -3 -X utf8 -B tests\acceptance\run.py --native --worker-only --crx "F:\PortaTests\1Password.crx"
+```
+
+Mac のターミナル
+
+```bash
+python3 -B tests/acceptance/run.py --native --worker-only --crx "$HOME/Downloads/1Password.crx"
+```
+
+全7件を実行する場合は `--worker-only` を外します。差分更新も行う場合は `--worker-only` を `--update` に置き換えます。指定したファイルが見つからない場合や照合に失敗した場合はストアから再取得せずに停止します。指定パスは共有用の HTML・JSON に記録しません。Node.js や npm パッケージの取得にはネット接続が必要な場合があります。
 
 ### Linux の共通 UI・対照試験
 

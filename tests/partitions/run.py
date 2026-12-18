@@ -162,13 +162,15 @@ def stock(root):
     return root / f"chrome-{target}" / executable
 
 
-def install_official(root):
+def install_official(root, crx=None):
     # Both scripts are named run.py. Resolve the shared CRX verifier by path.
     verifier = runpy.run_path(str(HERE.parent / "extension/run.py"))
-    verifier["unpack"](root)
+    if crx is not None:
+        return verifier["unpack_verified"](crx, root)
+    return verifier["unpack"](root)
 
 
-def check_browser(root, binary, mode, core_only=False, *, worker_only=False):
+def check_browser(root, binary, mode, core_only=False, *, worker_only=False, crx=None):
     # Each invocation creates its own disposable profile, including a restart.
     command = ["node", HERE / "check.cjs", mode, binary]
     if core_only and worker_only:
@@ -179,7 +181,7 @@ def check_browser(root, binary, mode, core_only=False, *, worker_only=False):
         if core_only:
             return
     print("Checking pinned 1Password distribution before the worker test", flush=True)
-    install_official(root)
+    install_official(root, crx)
     subprocess.run([*command, root / "unpacked"], timeout=180, check=True)
     print(f"PASS {mode} with 1Password worker (vault authentication not tested)", flush=True)
 
@@ -191,6 +193,7 @@ if __name__ == "__main__":
     modes.add_argument("--kit", action="store_true")
     modes.add_argument("--stock", action="store_true")
     modes.add_argument("--isolated", type=Path, metavar="PATCHED_CHROMIUM")
+    parser.add_argument("--crx", type=Path, help="Use a local, hash-verified 1Password test CRX")
     stage = parser.add_mutually_exclusive_group()
     stage.add_argument("--worker-only", action="store_true", help="Repeat only the official extension run")
     stage.add_argument("--core-only", action="store_true",
@@ -198,6 +201,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if (args.core_only or args.worker_only) and not (args.isolated or args.stock):
         parser.error("Stage selection requires --stock or --isolated")
+    if args.crx and (args.core_only or not (args.isolated or args.stock)):
+        parser.error("--crx requires a browser test with the 1Password worker")
     with tempfile.TemporaryDirectory(prefix="porta-chromium-") as tmp:
         root = Path(tmp).resolve()
         if args.check_patch:
@@ -210,4 +215,4 @@ if __name__ == "__main__":
         else:
             binary = stock(root) if args.stock else args.isolated.resolve(strict=True)
             check_browser(root, binary, "stock" if args.stock else "isolated", args.core_only,
-                          worker_only=args.worker_only)
+                          worker_only=args.worker_only, crx=args.crx)
