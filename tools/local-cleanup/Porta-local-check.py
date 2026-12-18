@@ -26,7 +26,7 @@ def check_repo(root):
     if json.loads((root/'package.json').read_text(encoding='utf-8')).get('name') != 'porta-tabs':
         return 'package name mismatch'
     print('Selected Windows repo: Porta checkout detected; path hidden')
-    for rel in ('node_modules', 'tests/extension/node_modules', 'tests/passkey-lab/node_modules'):
+    for rel in ('node_modules', 'tests/passkey-lab/node_modules'):
         print('  ' + rel + ': ' + ('present; usage must be confirmed' if (root/rel).exists() else 'absent'))
     return 'existence checks only; Windows links are not recursively traversed'
 

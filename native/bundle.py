@@ -24,7 +24,7 @@ def freeze(stage, system):
     win = system == "win32"
     command = [sys.executable, "-m", "PyInstaller", "--onedir", "--windowed", "--noupx",
                "--name", "Porta", "--paths", ROOT / "browser",
-               "--icon", ROOT / "desktop/assets" / ("porta.ico" if win else "porta.icns")]
+               "--icon", ROOT / "native/assets" / ("porta.ico" if win else "porta.icns")]
     if system == "darwin":
         command.extend(["--osx-bundle-identifier", "io.porta.chromium.preview", "--target-arch", "arm64"])
     for path in resources():

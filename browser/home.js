@@ -5,7 +5,6 @@ const address = document.querySelector('#address');
 const button = document.querySelector('#entry button');
 const controls = [field, address, button, document.querySelector('#keep'), document.querySelector('#newSite')].filter(Boolean);
 const root = document.documentElement;
-if (/Electron\//.test(navigator.userAgent)) root.classList.add('electron', 'external');
 if (address) {
   const drawer = document.querySelector('#drawer');
   function menu(open) {

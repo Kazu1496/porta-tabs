@@ -10,7 +10,7 @@ SUITES = {
        for path in ("tests/partitions", "browser", "native", "tests/acceptance")},
     "cleanup audit": [*PYTHON, "tools/local-cleanup/tests/test_audit.py"],
     "cleanup check": [*PYTHON, "tools/local-cleanup/tests/test_check.py"],
-    "app": ["npm", "run", "test:unit"],
+    "browser-js": ["npm", "run", "test:unit"],
     "passkeys": ["npm", "test", "--prefix", "tests/passkey-lab"],
 }
 

@@ -40,12 +40,6 @@ PROOFS = {
               "shared storage observed (stock control)"],
     "worker": [f"PASS stock {PIN} {stage} 3 standard tabs, 1 window, shared control extension 1 official worker"
                for stage in ("fresh", "restart")] + ["PASS virtual CTAP2 simulated sync"],
-    "electron": ["ok 1 - bookmarks:", "ok 2 - same site:", "ok 3 - 1Password:", "ok 4 - local passkey kit:",
-                 "ok 5 - popup:", "# pass 5", "# fail 0", "# skipped 0", "# cancelled 0", "# todo 0"],
-    "desktop": ["Tab UI, cookie and storage isolation", "global 1Password controls passed"],
-    "credentials": ["Settings, private one-shot fill", "authentication passed with a virtual authenticator"],
-    "chooser": ["Modal selection, search, cancellation, navigation guard and provider status passed"],
-    "external": ["Browser cookie isolation and reuse passed"],
 }
 NATIVE = {"frame": "PASS Porta native frame,", "isolated": "PASS isolated core (1Password not loaded)",
           "native-worker": "PASS isolated with 1Password worker (vault authentication not tested)"}
@@ -61,7 +55,6 @@ GROUP_KEYS = (
     ("stock",) * 3 + ("worker", "kit", "kit"),
     ("frame",) * 2 + ("isolated",) * 4 + ("native-worker",),
     ("device",) * 5, ("release",),
-    ("electron",) * 5 + ("desktop", "credentials", "chooser", "external"),
 )
 CASE_KEYS = {f"AC{group:02}-{i:02}": key for group, keys in enumerate(GROUP_KEYS, 1)
              for i, key in enumerate(keys, 1)}
@@ -99,9 +92,6 @@ def execute(cmd, timeout, env):
 
 def verdict(key, code, output, elapsed):
     missing = [part for part in PROOFS[key] if part not in output]
-    if key == "electron":
-        missing.extend(part for part in PROOFS[key] if part.startswith("# ") and
-                       part not in output.splitlines() and part not in missing)
     if code or missing:
         print(output[-1800:], file=sys.stderr, flush=True)
         reason = f"終了コード {code}" if code else "完了条件を確認できません"
@@ -142,11 +132,6 @@ def linux_suites(binary, crx, directory):
         ("kit", ["node", "tests/passkey-lab/ui-test.cjs", binary]),
         ("stock", ["node", "tests/partitions/check.cjs", "stock", binary, "--core-only"]),
         ("worker", ["node", "tests/partitions/check.cjs", "stock", binary, extension / "unpacked"]),
-        ("electron", ["node", "--test", "--test-reporter=tap", "--test-concurrency=1", "tests/e2e/porta.test.cjs"]),
-        ("desktop", ["electron", "tests/desktop.cjs"]),
-        ("credentials", ["electron", "tests/credentials.cjs"]),
-        ("chooser", ["electron", "tests/chooser.cjs"]),
-        ("external", ["node", "tests/browser.cjs"]),
     ]:
         print(f"RUN {key}", flush=True)
         try:
@@ -157,15 +142,12 @@ def linux_suites(binary, crx, directory):
                     verifier["unpack_verified"](crx, extension)
                 else:
                     verifier["unpack"](extension)
-            # Electron creates userData under os.tmpdir(), not HOME. Scope
-            # both to this invocation and release them even on a failed run.
             # Avoid nesting TMPDIR under the report workspace. Chromium's
             # SingletonSocket path must fit in the Unix socket address.
             with tempfile.TemporaryDirectory(prefix="porta-", dir=directory.parent) as tmp:
                 home = Path(tmp)
                 env = {**os.environ, "HOME": tmp, "TMPDIR": tmp, "XDG_CONFIG_HOME": str(home / ".config"),
-                       "XDG_CACHE_HOME": str(home / ".cache"), "PYTHON": sys.executable,
-                       "PATH": str(ROOT / "node_modules/.bin") + os.pathsep + os.environ["PATH"]}
+                       "XDG_CACHE_HOME": str(home / ".cache"), "PYTHON": sys.executable}
                 prefix = ["xvfb-run", "-a"]
                 if key in {"stock", "omnibox"}:
                     prefix += ["env", "PORTA_LIVE_TABS=1"]

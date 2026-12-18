@@ -6,7 +6,7 @@ Docker Desktop を Linux コンテナで起動し、[ソース一式](https://gi
 
 WSL の `~/porta-chromium` と Docker の名前付きボリューム `chromium` は別の保存先です。Docker Desktop の保存ドライブを変更しても WSL のビルドは取り込まれません。[WSL で完了したビルドの更新手順](../tests/partitions/WSL.md) を参照してください。Docker で完了したビルドを再利用する場合は以前と同じ Compose プロジェクト名を指定してください。フォルダー名が変わった場合は `docker compose ls --all` と `docker volume ls --filter label=com.docker.compose.volume=chromium` で確認し、各コマンドを `docker compose -p 以前のプロジェクト名 run …` の形で実行します。新規プロジェクトでのビルドは大容量の再取得を伴います。
 
-Apple シリコンの Mac で独自 Chromium 版をネイティブに動かすには、macOS arm64 向けのビルドが必要です。Mac のビルド環境で作成・署名・公証したアプリを配布すれば、利用者側でのビルドは不要です。現状の Docker の Chromium ターゲットは Linux x64 専用です。下記の `docker/mac.sh` は現行の Electron 版専用です。
+Apple シリコンの Mac で独自 Chromium 版をネイティブに動かすには、macOS arm64 向けのビルドが必要です。Mac のビルド環境で作成・署名・公証したアプリを配布すれば、利用者側でのビルドは不要です。現状の Docker の Chromium ターゲットは Linux x64 専用です。[Mac 用のビルドとパッケージ手順](../native/README.md) を参照してください。
 
 ## まず単体テストを実行する
 
@@ -14,19 +14,7 @@ Apple シリコンの Mac で独自 Chromium 版をネイティブに動かす�
 docker compose run --rm --build unit
 ```
 
-Mac の Apple シリコンでは ARM64、Windows x64 では x64 で、Linux と同じ `tools/check_local.py` を実行します。アプリ、パスキー検証用サーバー、Chromium のビルド、ブラウザ UI、ネイティブ起動・更新、受け入れ判定、依存関係の整理ツールを確認します。実行中はネットワークを切り、途中で失敗した場合は全スイート終了時に失敗した名前をまとめて表示します。ホストに Node.js、Python や Ubuntu を追加する必要はありません。コンテナに普段のブラウザプロファイルや保管庫を渡す必要もありません。
-
-## Mac で Porta.app を作る
-
-Apple シリコン搭載 Mac のターミナルで実行します。Mac 側で `lipo` と `codesign` が必要です。開発ツールが未導入なら `xcode-select --install` で準備できます。
-
-```sh
-bash docker/mac.sh
-```
-
-Docker で現行の Electron 版をパッケージ化し、Mac 側でアーキテクチャを確認してローカル用のアドホック署名を付け、署名を検証します。成功時に表示される `open` コマンドを同じフォルダで実行すると新しい `out/mac.XXXXXXXX/Porta.app` が開きます。アプリはホスト上で動きます。既存版と同じユーザーデータを利用するため、既存の Porta を終了してから開き、開発用のアカウントで試してください。
-
-この手順はローカル検証用です。Developer ID 署名や公証は含みません。Linux でのクロスパッケージでは Electron Framework に ASAR の整合性ダイジェストを埋め込めないため、配布用ビルドは引き続き macOS の CI で行います。OS が起動をブロックした場合は、警告を解除せずに内容を確認してください。
+Mac の Apple シリコンでは ARM64、Windows x64 では x64 で、Linux と同じ `tools/check_local.py` を実行します。セッション管理、パスキー検証用サーバー、Chromium のビルド手順、ブラウザ UI、ネイティブ起動・更新、受け入れ判定、依存関係の整理ツールを確認します。実行中はネットワークを切り、途中で失敗した場合は全スイート終了時に失敗した名前をまとめて表示します。ホストに Node.js、Python や Ubuntu を追加する必要はありません。コンテナに普段のブラウザプロファイルや保管庫を渡す必要もありません。
 
 ## 独自 Chromium の分離テスト
 

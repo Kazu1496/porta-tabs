@@ -7,10 +7,6 @@
 !package-lock.json
 !browser/
 !browser/**
-!app/
-!app/**
-!desktop/
-!desktop/**
 !tests/
 !tests/*.test.js
 !tests/acceptance/
@@ -18,6 +14,8 @@
 !docs/
 !docs/acceptance.md
 !native/
+!native/assets/
+!native/assets/*
 !native/*.py
 !native/*.patch
 !tools/

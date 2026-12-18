@@ -1,5 +1,5 @@
-# Native on both Apple Silicon and x64. No Electron GUI or host credentials.
-FROM node:24.22.3-bookworm AS dev
+# Run the local test suites on Linux arm64 and x64.
+FROM node:24.22.3-bookworm AS unit
 USER node
 WORKDIR /home/node
 COPY --chown=node:node package*.json ./
@@ -8,14 +8,4 @@ RUN npm ci --ignore-scripts --no-audit --no-fund \
     && npm ci --prefix tests/passkey-lab --ignore-scripts --no-audit --no-fund
 COPY --chown=node:node . .
 
-FROM dev AS package-mac
-RUN node desktop/package.mjs darwin \
-    && test -x out/Porta-darwin-arm64/Porta.app/Contents/MacOS/Porta \
-    && tar -C out/Porta-darwin-arm64 -czf /tmp/Porta-macOS-arm64.tar.gz Porta.app
-
-# Export only the archive, preserving app bundle symlinks and executable bits.
-FROM scratch AS mac
-COPY --from=package-mac /tmp/Porta-macOS-arm64.tar.gz /
-
-FROM dev AS unit
 CMD ["python3", "-B", "tools/check_local.py"]

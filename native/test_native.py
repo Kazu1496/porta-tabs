@@ -188,4 +188,17 @@ class NativeTest(unittest.TestCase):
     def test_launcher_assets_are_present_without_test_drivers(self):
         assets = list(bundle.resources())
         self.assertTrue(all(p.is_file() and "test" not in p.name for p in assets))
+        self.assertTrue({"style.css", "porta.svg", "key.svg"} <= {p.name for p in assets})
+        self.assertEqual({p.parent for p in assets}, {bundle.ROOT / "browser"})
         launcher.smoke()
+
+    def test_freeze_includes_browser_resources_and_platform_icon(self):
+        for system, suffix in (("win32", "ico"), ("darwin", "icns")):
+            with self.subTest(system=system), patch.object(bundle.subprocess, "run") as invoke:
+                bundle.freeze(self.root, system)
+                command = invoke.call_args.args[0]
+                icon = command[command.index("--icon") + 1]
+                self.assertEqual(icon, bundle.ROOT / "native/assets" / f"porta.{suffix}")
+                self.assertTrue(icon.is_file())
+                data = [command[i + 1] for i, arg in enumerate(command) if arg == "--add-data"]
+                self.assertCountEqual(data, [f"{path}:browser" for path in bundle.resources()])

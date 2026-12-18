@@ -5,15 +5,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(sys._MEIPASS) / 'browser' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
-APP = ROOT.parent / 'app'
 ASSETS = {
-    'style.css': APP / 'style.css',
+    'style.css': ROOT / 'style.css',
     'home.css': ROOT / 'home.css',
     'compact.css': ROOT / 'compact.css',
     'compact.js': ROOT / 'compact.js',
     'strip.js': ROOT / 'strip.js',
-    'porta.svg': APP / 'icons/porta.svg',
-    'key.svg': APP / 'icons/key.svg',
+    'porta.svg': ROOT / 'porta.svg',
+    'key.svg': ROOT / 'key.svg',
 }
 SLOTS = {"a": "個人用", "b": "仕事用"}
 

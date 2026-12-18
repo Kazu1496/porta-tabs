@@ -1,6 +1,6 @@
 # Porta ネイティブ開発版
 
-Windows x64 と Apple シリコン Mac を対象に、各 OS 上で独自 Chromium 156.0.8078.80 をビルドします。通常の操作には各 OS のウィンドウ、描画、入力機能を使います。左側のセッションと上部の横タブは従来の Porta と同じ構成です。WSL、Docker、Electron は不要です。
+Windows x64 と Apple シリコン Mac を対象に、各 OS 上で独自 Chromium 156.0.8078.80 をビルドします。通常の操作には各 OS のウィンドウ、描画、入力機能を使います。左側のセッションと上部の横タブは従来の Porta と同じ構成です。WSL と Docker は不要です。
 
 現段階はソースと検証手順の提供です。Windows と Mac のフルビルド、実機のパスキー認証、速度改善は未確認です。開発版には発行元署名、Apple Developer ID 署名・公証、自動更新がありません。セキュリティ警告が出た場合は実行を中止し、保護機能は有効なままにしてください。
 
@@ -110,7 +110,7 @@ Chromium 156.0.8078.80 の `location_bar_view.cc:1972` は、候補が閉じた�
 
 - ホームで Cookie 分離の確認が終わるまでログイン操作を待ちます。確認が失敗したら終了してください。同一セッションで上部の ＋、Ctrl+T（Mac は ⌘T）、リンクを新しいタブで開く操作を試します。ログイン状態が同じセッション内で共有され、左側の別セッションには引き継がれないことを確認します。
 - サイドバーを折りたたんで再度開き、ウィンドウボタンと横タブが重ならないこと、拡大・縮小時にも操作できることを確認します。
-- 通常のプレビュー用データは Windows の `%LOCALAPPDATA%\Porta\ChromiumPreview`、Mac の `~/Library/Application Support/Porta/ChromiumPreview` に保存します。WSL 版や Electron 版からの移行は行いません。1Password はプレビュー用プロファイルに一度設定すると全セッションで利用できます。
+- 通常のプレビュー用データは Windows の `%LOCALAPPDATA%\Porta\ChromiumPreview`、Mac の `~/Library/Application Support/Porta/ChromiumPreview` に保存します。WSL や旧アプリのデータは移行しません。1Password はプレビュー用プロファイルに一度設定すると全セッションで利用できます。
 - メニュー 5 は独立した `manual-profile` を使います。検証用の保管庫を使い、[公式拡張](https://chromewebstore.google.com/detail/aeblfdkhhhdcdjpifhhbdiojplfjncoa) を設定します。A で登録し B で認証した際に、両方で 1Password が表示されて署名が検証され、A の Cookie が B から見えないことを確認します。[確認手順](../tests/passkey-lab/README.md) に従ってテスト項目の削除とサインアウトを行います。サーバーは 15 分で停止します。
 - 自動検証は横タブの ＋、セッション内の HttpOnly Cookie 共有、セッション間分離、再起動、仮想 WebAuthn、公式拡張のワーカー起動を対象とします。Windows・Mac のキー操作や実際の保管庫認証は含みません。公式拡張の配布ファイルが変更されるとハッシュ検証で停止します。
 
