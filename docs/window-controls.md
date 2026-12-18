@@ -6,7 +6,7 @@ Windows 11 と Ubuntu の Linux x64 版が対象です。検証用プロファ�
 
 1. 起動中の検証ブラウザを終了します。
 2. [追加パッチを適用する手順](../tests/partitions/WSL.md#追加パッチを適用する場合) に従ってビルドします。
-3. 自動テストの成功を確認します。`Porta-Update-WSL.cmd` で Porta が自動的に開いたら、そのまま実機での確認に進みます。Porta が開いていない場合だけ、`Porta.cmd` で起動します。
+3. 自動テストの成功を確認します。`tests/partitions/Porta-WSL.cmd` の **2** で Porta が自動的に開いたら、そのまま実機での確認に進みます。Porta が開いていない場合だけ、`tests/partitions/Porta-WSL.cmd` の **1** で起動します。
 
 旧ビルドでは従来のウィンドウ枠を使います。
 
@@ -30,7 +30,7 @@ Windows 11 と Ubuntu の Linux x64 版が対象です。検証用プロファ�
 PORTA_SYSTEM_FRAME=1 bash tests/partitions/build-linux.sh --home
 ```
 
-この起動では Chromium とデスクトップ環境の設定に従います。ウィンドウ枠の設定をプロファイルに書き込みません。検証ブラウザを終了してから `Porta.cmd` で起動すると Porta の操作ボタンに戻ります。
+この起動では Chromium とデスクトップ環境の設定に従います。ウィンドウ枠の設定をプロファイルに書き込みません。検証ブラウザを終了してから `tests/partitions/Porta-WSL.cmd` の **1** で起動すると Porta の操作ボタンに戻ります。
 
 ## ビルド前に自動テストを実行する
 

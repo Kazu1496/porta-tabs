@@ -1,5 +1,6 @@
 """The report should never promote controls or unfinished tests to native passes."""
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 from io import StringIO
 import json
 from pathlib import Path
@@ -8,6 +9,7 @@ import runpy
 import sys
 import unittest
 from unittest.mock import patch
+import zipfile
 
 import run
 
@@ -18,8 +20,8 @@ class AcceptanceTests(unittest.TestCase):
         self.cases = run.scenarios(self.source)
 
     def test_scope(self):
-        self.assertEqual(len(self.cases), 41)
-        for keys, count in ((run.PROOFS, 28), (run.NATIVE, 7), (run.OPEN, 6)):
+        self.assertEqual(len(self.cases), 44)
+        for keys, count in ((run.PROOFS, 31), (run.NATIVE, 7), (run.OPEN, 6)):
             with self.subTest(count=count):
                 self.assertEqual(sum(c["suite"] in keys for c in self.cases), count)
 
@@ -38,13 +40,17 @@ class AcceptanceTests(unittest.TestCase):
                     self.assertEqual(run.verdict(key, 0, "\n".join(proof[:-1]), 3)["status"], "FAIL")
 
     def test_measurement_requires_zero_full_refreshes(self):
-        sample = dict(queries=0, reads=0, rebuilds=0, medianMs=2, p95Ms=4, unwanted=99)
+        sample = dict(queries=0, reads=0, rebuilds=0, lookups=120, medianMs=2, p95Ms=4, unwanted=99)
         def output_for(batch=None, payload=None):
             return "\n".join(p if p.startswith("PASS") else p + " " +
                              (payload if p == batch else json.dumps(sample)) for p in run.PROOFS["bar"])
         valid = run.verdict("bar", 0, output_for(), 1)
         self.assertEqual(valid["status"], "PASS")
         self.assertEqual(set(valid["metrics"]), set(run.BAR_BATCHES))
+        for value in (None, True, -1, 120.1, 121):
+            with self.subTest(lookups=value):
+                bad = output_for("24 tab cycles", json.dumps(dict(sample, lookups=value)))
+                self.assertEqual(run.verdict("bar", 0, bad, 1)["status"], "FAIL")
         for batch in run.BAR_BATCHES:
             self.assertNotIn("unwanted", valid["metrics"][batch])
             for payload in ("{}", "bad", *(json.dumps({**sample, k: v}) for k, v in
@@ -85,8 +91,12 @@ class AcceptanceTests(unittest.TestCase):
 
     def test_native_stages(self):
         frame, core, worker = run.NATIVE.values()
+        verified = "Verified 1Password CRX 8.12.50.20"
         for code, markers, expected in (
-            (0, [frame, core, worker], ["PASS"] * 3),
+            (0, [frame, core, verified, worker], ["PASS"] * 3),
+            (0, [frame, verified, core, worker], ["PASS", "PASS", "FAIL"]),
+            (0, [frame, core, worker], ["PASS", "PASS", "FAIL"]),
+            (0, [frame, core, verified, "NOT " + worker], ["PASS", "PASS", "FAIL"]),
             (1, [], ["BLOCKED"] * 3),
             (0, [], ["FAIL", "BLOCKED", "BLOCKED"]),
             (1, [frame], ["PASS", "FAIL", "BLOCKED"]),
@@ -125,6 +135,7 @@ class AcceptanceTests(unittest.TestCase):
             (1, [begin, 'frame_test.py failed'], 0, 5),
             (1, [begin, frame, core, 'Unreviewed Web Store download'], 6, 1),
             (1, [begin, frame, core, worker], 6, 0),
+            (0, [begin, frame, core, verified, begin, worker], 0, 5),
             (0, ["Porta engine rebuilt", "Porta startup step-layout 1 ms", begin,
                  "Porta engine reused", "Porta UI abc123000000", frame, "Porta startup step-layout 1234 ms",
                  core, verified, worker], 7, 0),
@@ -162,7 +173,7 @@ class AcceptanceTests(unittest.TestCase):
                 result = json.loads(report)
                 self.assertTrue(result['update'])
                 self.assertEqual(result['counts'].get('PASS', 0), passed)
-                self.assertEqual(result['counts']['BLOCKED'], 28 + blocked)
+                self.assertEqual(result['counts']['BLOCKED'], 31 + blocked)
                 self.assertEqual(result['suites']['frame']['test'], 'native/build.py update')
                 self.assertFalse((Path(tmp) / 'out/acceptance').exists())
 
@@ -189,13 +200,48 @@ class AcceptanceTests(unittest.TestCase):
             run.main()
         self.assertEqual(error.exception.code, 2)
 
+    def test_native_local_crx_reaches_only_the_tests_and_never_the_reports(self):
+        frame, core, worker = run.NATIVE.values()
+        path = Path("PRIVATE 資料.crx")
+        for flags, command in (([], ["test"]), (["--worker-only"], ["test", "--worker-only"]),
+                               (["--update", "--open-on-success"], ["update"])):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(run, "ROOT", Path(tmp)), patch.object(sys, "platform", "darwin"), \
+                    patch.object(sys, "argv", ["run.py", "--native", *flags, "--crx", str(path)]), \
+                    redirect_stdout(StringIO()):
+                folder = Path(tmp) / "native"
+                folder.mkdir()
+                lines = ["Porta AC07 BEGIN", frame, core] if "--worker-only" not in flags else []
+                lines += ["Verified 1Password CRX 8.12.50.20", worker]
+                expected = [*command, "--crx", str(path.resolve())]
+                (folder / "build.py").write_text(
+                    "import sys\n"
+                    "if sys.argv[1] == 'run':\n"
+                    "    assert sys.argv[1:] == ['run']\n"
+                    "    sys.exit(0)\n"
+                    f"assert sys.argv[1:] == {expected!r}\n"
+                    f"for line in {lines!r}: print(line)\n", encoding="utf8")
+                self.assertEqual(run.main(), 0)
+                files = list((Path(tmp) / "out").glob("acceptance*/*"))
+                self.assertEqual({p.name for p in files}, {"results.json", "index.html"})
+                for report in files:
+                    data = report.read_text(encoding="utf8")
+                    self.assertNotIn("PRIVATE", data)
+                    self.assertIn("8.12.50.20", data)
+
     def test_worker_retry_never_counts_the_other_six_as_passed(self):
         marker = run.NATIVE["native-worker"]
+        verified = "Verified 1Password CRX 8.12.50.20"
         for code, output, status in (
             (1, "Unreviewed Web Store download. Stopping before extraction.", "BLOCKED"),
             (0, "Verified 1Password CRX 8.12.50.20", "FAIL"),
             (1, marker, "FAIL"),
-            (0, "Verified 1Password CRX 8.12.50.20\n" + marker, "PASS"),
+            (0, marker, "FAIL"),
+            (0, marker + "\n" + verified, "FAIL"),
+            (0, verified + "\n" + verified + "\n" + marker, "FAIL"),
+            (0, "Verified 1Password CRX 99.99.99\n" + marker, "FAIL"),
+            (0, verified + " PRIVATE\n" + marker, "FAIL"),
+            (0, verified + "\n" + marker, "PASS"),
         ):
             with self.subTest(output=output):
                 results = dict(run.native_results(code, output, 12, worker_only=True))
@@ -211,6 +257,22 @@ class AcceptanceTests(unittest.TestCase):
             crx.write_bytes(b"unverified")
             with self.assertRaisesRegex(RuntimeError, "Unreviewed Web Store download"):
                 verifier["unpack_verified"](crx, root)
+            self.assertFalse((root / "unpacked").exists())
+
+    def test_package_size_and_manifest_checked_before_extraction(self):
+        verifier = runpy.run_path(str(run.ROOT / "tests/extension/run.py"))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "test.crx"
+            with zipfile.ZipFile(path, "w") as package:
+                package.writestr("manifest.json", json.dumps({"version": "1.0"}))
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            with patch.dict(verifier["REVIEWED_CRXS"], {digest: "2.0"}), self.assertRaisesRegex(RuntimeError, "manifest"):
+                verifier["unpack_verified"](path, root)
+            with path.open("wb") as file:
+                file.truncate(verifier["MAX_BYTES"] + 1)
+            with self.assertRaisesRegex(RuntimeError, "size limit"):
+                verifier["unpack_verified"](path, root)
             self.assertFalse((root / "unpacked").exists())
 
     def test_report_excludes_browser_output_and_escapes_labels(self):
@@ -230,7 +292,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertNotIn("<script>example", html)
         self.assertIn("&lt;script&gt;example", html)
         report = json.loads(raw)
-        self.assertEqual(report["counts"], dict(PASS=5, BLOCKED=30, MANUAL=5, GAP=1))
+        self.assertEqual(report["counts"], dict(PASS=5, BLOCKED=33, MANUAL=5, GAP=1))
         self.assertEqual([c["status"] for c in report["cases"] if c["id"].startswith("AC07")],
                          ["BLOCKED"] * 7)
 

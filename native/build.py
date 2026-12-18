@@ -339,13 +339,14 @@ def verify_browser(binary, system):
     launcher.workspace.capabilities(binary, system)
 
 
-def check(work, binary, system, *, npm, worker_only=False):
+def check(work, binary, system, *, npm, worker_only=False, crx=None):
     verify_browser(binary, system)
     lab = common.copy_lab(work, npm)
     if not worker_only:
         common.run(ROOT, sys.executable, "-B", ROOT / "browser/frame_test.py", binary)
     common.run(lab, sys.executable, "-B", "tests/partitions/run.py", "--isolated", binary,
-               *(["--worker-only"] if worker_only else []))
+               *(["--worker-only"] if worker_only else []),
+               *(["--crx", crx.resolve()] if crx else []))
 
 
 def main():
@@ -355,9 +356,12 @@ def main():
     parser.add_argument("--jobs", type=int, help="Maximum parallel build jobs")
     parser.add_argument("--resume", action="store_true", help="Require an existing build directory")
     parser.add_argument("--worker-only", action="store_true", help="Retry AC07-07 only")
+    parser.add_argument("--crx", type=Path, help="Local reviewed 1Password package for test or update")
     args = parser.parse_args()
     if args.worker_only and args.action != "test":
         parser.error("--worker-only requires test")
+    if args.crx and args.action not in ("test", "update"):
+        parser.error("--crx requires test or update")
     if args.action == "check-patches":
         return sources.verify()
     if args.jobs is not None and args.jobs < 1:
@@ -406,7 +410,7 @@ def main():
             elif args.action == "package":
                 import bundle
                 return bundle.package(work, system, LABEL[system], partial(check, npm=npm))
-            check(work, binary, system, npm=npm, worker_only=args.worker_only)
+            check(work, binary, system, npm=npm, worker_only=args.worker_only, crx=args.crx)
             record_engine(work, receipt)
 
 

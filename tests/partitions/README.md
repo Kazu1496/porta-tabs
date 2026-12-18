@@ -4,7 +4,7 @@
 
 ## 保存タブのホーム
 
-[Porta.cmd またはメニュー 8](WSL.md) は従来の固定 A/B の保存領域を専用プロファイルで使用します。ホーム画面は同じ名前で異なる値の HttpOnly Cookie を設定し、両タブが書き込みを確認した後で再読してから検索欄を有効にします。ブラウザの履歴や拡張の保存先は共通です。標準 Chrome の同一コンテキストでの拒否と別コンテキストでの成功は CI で確認し、変更版自体の保存領域は専用ビルドの E2E で検証します。
+[Porta-WSL.cmd の 1 またはビルドメニュー 8](WSL.md) は従来の固定 A/B の保存領域を専用プロファイルで使用します。ホーム画面は同じ名前で異なる値の HttpOnly Cookie を設定し、両タブが書き込みを確認した後で再読してから検索欄を有効にします。ブラウザの履歴や拡張の保存先は共通です。標準 Chrome の同一コンテキストでの拒否と別コンテキストでの成功は CI で確認し、変更版自体の保存領域は専用ビルドの E2E で検証します。
 
 ## 常設サイドバーでのセッション継承
 
@@ -65,7 +65,7 @@ GitHub Actions の **Chromium source patch and stock control** は上記を手�
 
 ### 変更版の検証
 
-Windows 11 では [WSL2 Ubuntu 用の手順](WSL.md) に沿って `Porta-Build.cmd` から開始できます。中断後は同じ作業先で再開できます。
+Windows 11 では [WSL2 Ubuntu 用の手順](WSL.md) に沿って `tests/partitions/Porta-WSL.cmd` の **6** から開始できます。中断後は同じ作業先で再開できます。
 
 Chromium の [公式ビルド手順](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/get_the_code.md) に従い、専用のソースツリーをタグ `156.0.8078.80` とその依存関係に同期します。[Linux のビルド要件](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/docs/linux/build_instructions.md#system-requirements) は空き 100 GB 以上で、今回の検証環境の空き容量は約 25 GB です。
 

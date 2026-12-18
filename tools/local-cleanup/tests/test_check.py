@@ -14,9 +14,13 @@ check = load('Porta-local-check')
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     assert 'not a Porta checkout' in check.check_repo(root)
-    for filename, content in [('Porta-Build.cmd',''), ('compose.yaml',''), ('package.json','{"name":"porta-tabs"}')]:
+    for filename, content in [('compose.yaml',''), ('package.json','{"name":"porta-tabs"}')]:
         (root/filename).write_text(content)
-    assert 'existence checks only' in check.check_repo(root)
+    assert 'not a Porta checkout' in check.check_repo(root)
+    for name in ('Porta.cmd', 'Porta-Build.cmd', 'portabuild.cmd'):
+        (root/name).touch()
+        assert 'existence checks only' in check.check_repo(root)
+        (root/name).unlink()
     with patch.object(Path, 'read_text', return_value='1 0 0:1 / / rw - ext4 /dev/root rw\n2 1 0:2 / /mnt/c rw - 9p drvfs rw\n'):
         try:
             audit.native_filesystem(Path('/mnt/c/porta-tabs'))

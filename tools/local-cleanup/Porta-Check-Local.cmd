@@ -6,7 +6,7 @@ echo No installation, deletion, build or PowerShell policy changes.
 echo.
 set "PORTA_AUDIT_REPO="
 echo Paste the Windows Porta repository folder WITHOUT surrounding quotes.
-echo It must contain Porta-Build.cmd, compose.yaml and package.json.
+echo It must contain Porta.cmd, compose.yaml and package.json.
 set /p "PORTA_AUDIT_REPO=Repository folder: "
 set "PORTA_AUDIT_REPO=%PORTA_AUDIT_REPO:"=%"
 echo.

@@ -66,7 +66,7 @@ class Tools:
             missing.append("Debugging Tools for Windows（Windows SDK の追加機能）")
         if missing:
             raise RuntimeError("次の開発ツールを確認できません。\n・" + "\n・".join(missing) +
-                               "\nPorta-Setup-Windows.cmd で不足分を確認できます。")
+                               "\nPorta.cmd の S で不足分を確認できます。")
         print(f"Visual Studio 2026   {self.vs}\nWindows SDK   {self.kits}")
         # Chromium probes default directories unless given these per-process hints.
         return {"vs2026_install": str(self.vs), "GYP_MSVS_OVERRIDE_PATH": str(self.vs),
@@ -131,7 +131,7 @@ def open_installer(program, args):
         result = subprocess.run([system / "WindowsPowerShell/v1.0/powershell.exe", "-NoProfile",
                                  "-NonInteractive", "-Command", START_MICROSOFT], env=env, cwd=temp)
     if result.returncode in (3010, 1641):
-        print("Windows の再起動後に Porta-Setup-Windows.cmd を再度開いてください。")
+        print("Windows の再起動後に Porta.cmd を開き、もう一度 S を選んでください。")
         return False
     if result.returncode:
         raise RuntimeError(f"セットアップを完了できませんでした（終了コード {result.returncode}）。"
@@ -163,7 +163,7 @@ def setup():
             os.startfile(str(Path(os.environ["SystemRoot"]) / "System32/appwiz.cpl"))
         return
     tools.require()
-    print("Windows 開発ツールを確認しました。Porta-Native.cmd の 1 で事前確認後、2 で開始できます。")
+    print("Windows 開発ツールを確認しました。Porta.cmd の 1 で事前確認後、2 で開始できます。")
 
 
 if __name__ == "__main__":

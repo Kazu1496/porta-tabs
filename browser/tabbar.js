@@ -7,15 +7,23 @@
   const row = document.querySelector('#row'), add = document.querySelector('#add');
   if (globalThis.navigator?.platform?.startsWith('Mac')) add.title = '新しいタブ（⌘T）';
   const prev = document.querySelector('#prev'), next = document.querySelector('#next');
-  const query = () => chrome.tabs.query({windowId});
-  function group(tabs) {
-    return PortaSessions.group(tabs, windowId).find(s => s.tabs.some(t => t.active));
-  }
   let sequence = 0, selected, dragging, ready = false, visible = [];
   const nodes = new Map();
   // Bound detached DOM retention even if many sessions have been visited.
   const inactive = new Map();
-  let membership = new Map();
+  const membership = new Map();
+  let revision = 0;
+  const names = PortaSessions.names(chrome.storage, id => {
+    if (id === selected) labelBar();
+  });
+  function labelBar() {
+    const active = visible.find(tab => tab.active);
+    const session = membership.get(active?.id);
+    const title = session?.known
+      ? names.get(selected) || PortaSessions.pageName(active, session.label)
+      : session?.label || 'セッション';
+    row.setAttribute('aria-label', title + 'のタブ');
+  }
   function svg(path) {
     const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     el.setAttribute('viewBox','0 0 16 16');
@@ -48,27 +56,43 @@
       img.src = chrome.runtime.getURL('_favicon/') + '?size=32&pageUrl=' + encodeURIComponent(url);
     } else if (url.startsWith('data:text/html')) img.src = 'porta.svg';
   }
-  // Recheck the active window/session after an async event, before acting on an ID.
+  // Read only the tabs involved in the gesture. A move, activation or
+  // replacement while those reads are in flight invalidates the gesture.
   async function act(id, action, destination) {
     const session = membership.get(id);
-    if (action === 'open' && session?.known && session.tabId === selected) {
-      return PortaSessions.focus(chrome.tabs, windowId, selected, id,
-        () => selected === session.tabId && membership.get(id) === session);
-    }
-    const current = group(await query());
-    if (!current || current.tabId !== selected) return;
-    const tabs = current.tabs, i = tabs.findIndex(t => t.id === id);
-    if (i < 0) return;
+    if (!session || session.tabId !== selected) return;
+    // A click on the selected tab also cancels an earlier pending action,
+    // even though Chromium will not emit an activation in that case.
+    if (action === 'open') ++revision;
+    const ticket = revision;
+    const tabs = session.tabs, i = tabs.findIndex(t => t.id === id);
+    const source = tabs[i];
+    if (!source) return;
+    const other = action === 'move' ? tabs.find(t => t.id === destination) :
+      action === 'close' && source.active ? tabs[i + 1] || tabs[i - 1] : null;
+    if (action === 'move' && (!other || other === source)) return;
+    const [live, target] = await Promise.all([chrome.tabs.get(id), other && chrome.tabs.get(other.id)]);
+    const matches = (result, tab) => result.id === tab.id && result.windowId === windowId &&
+      result.sessionId === tab.sessionId && membership.get(tab.id) === session;
+    if (ticket !== revision || !matches(live, source) || live.active !== source.active ||
+        (other && !matches(target, other))) return;
     if (action === 'open') {
-      await chrome.tabs.update(id, {active:true});
+      if (!live.active) await chrome.tabs.update(id, {active:true});
     } else if (action === 'close') {
-      const neighbor = tabs[i + 1] || tabs[i - 1];
-      if (tabs[i].active && neighbor) await chrome.tabs.update(neighbor.id, {active:true});
+      if (target) {
+        if (target.index !== other.index || live.index !== source.index) return;
+        await chrome.tabs.update(target.id, {active:true});
+        // Activating the neighbor yields to other windows. Recheck ownership
+        // before closing, including if the user has reselected this tab.
+        const check = await chrome.tabs.get(id);
+        // Only the activation we requested may intervene. A response taken
+        // just before the user returned to the original tab is already stale.
+        if (check.active || !matches(check, source) || selected !== session.tabId ||
+            (revision !== ticket && (revision !== ticket + 1 || !other.active))) return;
+      }
       await chrome.tabs.remove(id);
-    } else if (action === 'move') {
-      const target = tabs.find(t => t.id === destination);
-      if (target && target.id !== id && target.pinned === tabs[i].pinned)
-        await chrome.tabs.move(id, {index:target.index});
+    } else if (target.index === other.index && live.index === source.index && target.pinned === live.pinned) {
+      await chrome.tabs.move(id, {index:target.index});
     }
   }
   const run = (...args) => act(...args).catch(() => refresh());
@@ -164,9 +188,10 @@
     const parent = visible.find(t => t.active);
     const session = membership.get(parent?.id);
     if (!session?.known || session.tabId !== selected) return;
+    const ticket = revision;
     // The active tab can change within the same session during get().
     return PortaSessions.withTab(chrome.tabs, windowId, selected, parent.id,
-      () => parent.active && selected === session.tabId && membership.get(parent.id) === session,
+      () => ticket === revision && parent.active && selected === session.tabId && membership.get(parent.id) === session,
       target => {
         if (target.active) location.replace('#child-' + target.id + '-' + ++sequence);
       }).catch(() => refresh());
@@ -211,7 +236,7 @@
       if (row.children[i] !== wrap) row.insertBefore(wrap, row.children[i] || null);
     });
     while (inactive.size > 64) inactive.delete(inactive.keys().next().value);
-    row.setAttribute('aria-label', (current?.label || 'セッション') + 'のタブ');
+    labelBar();
     add.disabled = !current?.known;
     arrows();
     if (!prev.hidden && old !== String(visible.find(t => t.active)?.id)) reveal();
@@ -221,15 +246,43 @@
     }
   }
   const refresh = PortaSessions.watch(chrome.tabs, windowId, {
-    replace(tabs) {
+    membership,
+    invalidate() { ++revision; },
+    async replace(tabs) {
+      ++revision;
       const groups = PortaSessions.group(tabs, windowId);
-      membership = new Map();
+      await names.prime(groups);
+      membership.clear();
       for (const session of groups)
         for (const tab of session.tabs) membership.set(tab.id, session);
       render(membership.get(tabs.find(tab => tab.active)?.id));
     },
-    update:renderTab,
+    update(tab, fields) {
+      renderTab(tab);
+      if (tab.active && ('title' in fields || 'url' in fields)) labelBar();
+    },
+    membershipChanged(session, tab, added) {
+      ++revision;
+      if (!added) inactive.delete(tab.id);
+      if (session.tabId !== selected) return;
+      if (added) {
+        const item = create(tab.id);
+        nodes.set(tab.id, item);
+        renderTab(tab);
+        row.insertBefore(item.wrap, row.children[visible.indexOf(tab)] || null);
+      } else {
+        const item = nodes.get(tab.id);
+        const focused = item.wrap.contains(document.activeElement);
+        item.wrap.remove();
+        nodes.delete(tab.id);
+        if (focused) row.querySelector('.active .open')?.focus({preventScroll:true});
+        if (dragging === tab.id) finishDrag();
+      }
+      arrows();
+      if (!prev.hidden) reveal();
+    },
     move(tab) {
+      ++revision;
       const session = membership.get(tab.id);
       if (!session) return;
       const tabs = session.tabs;
@@ -243,10 +296,12 @@
       if (!prev.hidden) reveal();
     },
     activate(next, previous) {
+      ++revision;
       const session = membership.get(next.id);
       if (!session || session.tabId !== selected) return render(session);
       if (previous) renderTab(previous);
       renderTab(next);
+      labelBar();
       if (!prev.hidden) reveal();
     },
   });

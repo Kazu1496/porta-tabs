@@ -20,9 +20,10 @@ def winpath(value):
 def check_repo(root):
     # Do not recurse or calculate size on Windows filesystems from WSL.
     required = [root/'compose.yaml', root/'package.json']
-    launcher = any((root/name).is_file() for name in ('Porta-Build.cmd', 'portabuild.cmd'))
+    # The standalone audit also accepts earlier checkouts.
+    launcher = any((root/name).is_file() for name in ('Porta.cmd', 'Porta-Build.cmd', 'portabuild.cmd'))
     if not launcher or not all(f.is_file() for f in required):
-        return 'not a Porta checkout (choose the folder containing Porta-Build.cmd, compose.yaml, package.json)'
+        return 'not a Porta checkout (choose the folder containing Porta.cmd, compose.yaml, package.json)'
     if json.loads((root/'package.json').read_text(encoding='utf-8')).get('name') != 'porta-tabs':
         return 'package name mismatch'
     print('Selected Windows repo: Porta checkout detected; path hidden')

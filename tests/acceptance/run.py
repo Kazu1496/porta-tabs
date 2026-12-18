@@ -18,9 +18,12 @@ from render import write_report
 
 ROOT = Path(__file__).resolve().parents[2]
 CRITERIA = ROOT / "docs/acceptance.md"
-PIN = runpy.run_path(str(ROOT / "tests/partitions/run.py"))["VERSION"]
+PARTITIONS = runpy.run_path(str(ROOT / "tests/partitions/run.py"))
+PIN = PARTITIONS["VERSION"]
+APPROVED_VERSIONS = frozenset(runpy.run_path(str(ROOT / "tests/extension/run.py"))["REVIEWED_CRXS"].values())
+VERIFIED_CRX = re.compile(r"^Verified 1Password CRX (.*)$", re.MULTILINE)
 
-BAR_BATCHES = ("24 title updates", "24 tab switches", "24 session switches", "24 tab moves")
+BAR_BATCHES = ("24 title updates", "24 tab switches", "24 session switches", "24 tab moves", "24 tab cycles")
 
 # A zero exit without the expected final postconditions is not a pass.
 PROOFS = {
@@ -32,6 +35,9 @@ PROOFS = {
     "bar": ["PASS local favicon cache", *BAR_BATCHES,
             "PASS centered settings", "PASS update instructions and version-only copy",
             "PASS section-local +", "PASS child request checks only the active tab",
+            "PASS rapid reselection keeps the requested session and tab",
+            "PASS close ignores stale replies after reselection and window transfer",
+            "PASS session names follow titles, override, reload, move, reset and temporary lifetime scope",
             "PASS horizontal session tabs"],
     "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state
             for state in ("isolated", "shared", "unknown")],
@@ -51,7 +57,7 @@ OPEN = {"device": ("MANUAL", "実機操作・実アカウントの確認が必�
 
 # Keep the IDs stable. Removing a single row from a multi-case suite must fail CI.
 GROUP_KEYS = (
-    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 9, ("sidebar",) * 4, ("sidebar",),
+    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 12, ("sidebar",) * 4, ("sidebar",),
     ("stock",) * 3 + ("worker", "kit", "kit"),
     ("frame",) * 2 + ("isolated",) * 4 + ("native-worker",),
     ("device",) * 5, ("release",),
@@ -107,6 +113,8 @@ def verdict(key, code, output, elapsed):
             if not isinstance(raw, dict) or any(type(raw.get(k)) is not int or raw[k] != 0
                                                 for k in ("queries", "reads", "rebuilds")):
                 return result("FAIL", f"{title} で全件照会・設定再読込・一覧再構築を検出または計測値なし", elapsed)
+            if title == "24 tab cycles" and (type(raw.get("lookups")) is not int or not 0 <= raw["lookups"] <= 120):
+                return result("FAIL", "タブ開閉の個別照会回数が上限を超えたか、計測値が無効です", elapsed)
             allowed = ("queries", "reads", "rebuilds", "lookups", "labels", "layouts", "taskMs", "medianMs", "p95Ms")
             sample = {k: raw[k] for k in allowed
                       if type(raw.get(k)) in (float, int) and math.isfinite(raw[k]) and raw[k] >= 0}
@@ -136,12 +144,8 @@ def linux_suites(binary, crx, directory):
         print(f"RUN {key}", flush=True)
         try:
             if key == "worker":
-                verifier = runpy.run_path(str(ROOT / "tests/extension/run.py"))
                 extension.mkdir()
-                if crx:
-                    verifier["unpack_verified"](crx, extension)
-                else:
-                    verifier["unpack"](extension)
+                worker_version = PARTITIONS["install_official"](extension, crx)
             # Avoid nesting TMPDIR under the report workspace. Chromium's
             # SingletonSocket path must fit in the Unix socket address.
             with tempfile.TemporaryDirectory(prefix="porta-", dir=directory.parent) as tmp:
@@ -152,6 +156,8 @@ def linux_suites(binary, crx, directory):
                 if key in {"stock", "omnibox"}:
                     prefix += ["env", "PORTA_LIVE_TABS=1"]
                 outcome = verdict(key, *execute([*prefix, *command], 240, env))
+                if key == "worker" and outcome["status"] == "PASS":
+                    outcome["note"] += f"（1Password {worker_version}）"
         except (OSError, subprocess.CalledProcessError, RuntimeError, zipfile.BadZipFile) as exc:
             print(str(exc), file=sys.stderr)
             outcome = result("BLOCKED", "依存ツールまたは検証済み拡張を利用できません")
@@ -159,19 +165,22 @@ def linux_suites(binary, crx, directory):
         yield key, outcome
 
 
-def execute_update(env):
+def execute_update(env, crx=None):
     # A relink can take much longer than the test timeout. Keep Ninja progress
     # visible, and only accept evidence from the test phase of this invocation.
     started = time.monotonic()
     testing = False
     evidence = []
     command = [sys.executable, "-B", "native/build.py", "update"]
+    if crx:
+        command.extend(["--crx", crx])
     with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, encoding="utf-8", errors="replace") as proc:
         for line in proc.stdout:
             print(line, end="", flush=True)
             if line.strip() == "Porta AC07 BEGIN":
                 testing = True
+                evidence.clear()
             elif testing and (line.strip() in ("Porta engine reused", "Porta engine rebuilt") or
                               line.startswith((*NATIVE.values(), "Verified 1Password CRX ")) or
                               STARTUP.match(line) or UI_ID.match(line) or
@@ -186,22 +195,22 @@ def native_results(code, output, duration, *, worker_only=False, update=False):
     stopped = False
     position = 0
     for key, marker in NATIVE.items():
-        found = output.find(marker, position)
         if worker_only and key != "native-worker":
             yield key, result("BLOCKED", "再試験の対象外。初回の結果を参照してください")
             continue
+        suffix = ".*" if key == "frame" else ""
+        found = re.compile("^" + re.escape(marker) + suffix + "$", re.MULTILINE).search(output, position)
         if stopped:
             stage = result("BLOCKED", "前段で停止")
-        elif key == "frame" and found < 0 and code and "frame_test.py" not in output:
+        elif key == "frame" and not found and code and "frame_test.py" not in output:
             stopped = True
             stage = result("BLOCKED", "試験開始を確認できません。端末でビルドと依存関係を確認してください")
         elif key == "native-worker" and "Unreviewed Web Store download" in output:
             stage = result("BLOCKED", "公式拡張のハッシュが未確認のため展開前に停止")
-        elif found < 0 or (key == "native-worker" and code):
+        elif not found or (key == "native-worker" and code):
             stopped = True
             stage = result("FAIL", f"完了未確認・終了コード {code}")
         else:
-            position = found + len(marker)
             stage = result("PASS", "完了条件を確認", checks=[marker])
             if key == "frame":
                 # Timings are optional diagnostics, never evidence of a pass.
@@ -209,10 +218,14 @@ def native_results(code, output, duration, *, worker_only=False, update=False):
                     stage["ui_id"] = match[1]
                 for name, ms in STARTUP.findall(output):
                     stage.setdefault("startup_ms", {}).setdefault(name, int(ms))
-        if key == "native-worker":
-            version = re.search(r"^Verified 1Password CRX ([0-9.]+)\s*$", output, re.MULTILINE)
-            if version:
-                stage["note"] += "（1Password " + version[1] + "）"
+            if key == "native-worker":
+                versions = list(VERIFIED_CRX.finditer(output))
+                if (len(versions) != 1 or not position <= versions[0].start() < found.start()
+                        or versions[0][1] not in APPROVED_VERSIONS):
+                    stage = result("FAIL", "検証済みの公式拡張のバージョンを確認できません")
+                else:
+                    stage["note"] += f"（1Password {versions[0][1]}）"
+            position = found.end()
         command = "native/build.py update" if update else "native/build.py test"
         if update and key == "frame":
             modes = re.findall(r"^Porta engine (reused|rebuilt)$", output, re.MULTILINE)
@@ -230,13 +243,17 @@ def main():
     mode.add_argument("--stock", type=Path, help="Pinned Chrome for Testing on Linux")
     mode.add_argument("--native", action="store_true", help="Test the installed Windows or Mac build")
     mode.add_argument("--check", action="store_true", help="Validate case and suite IDs only")
-    parser.add_argument("--crx", type=Path, help="Optional cached 1Password CRX for the Linux control")
+    parser.add_argument("--crx", type=Path, help="Local reviewed 1Password CRX for --stock or --native")
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--worker-only", action="store_true", help="Only AC07-07 on the native build")
     action.add_argument("--update", action="store_true", help="Incrementally rebuild an existing native workspace and test once")
     parser.add_argument("--open-on-success", action="store_true", help="Open Porta after a verified update")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.crx:
+        if args.check:
+            parser.error("--crx requires --stock or --native")
+        args.crx = args.crx.resolve()
     if args.worker_only and not args.native:
         parser.error("--worker-only requires --native")
     if args.update and not args.native:
@@ -258,12 +275,14 @@ def main():
             parser.error("--native requires the Windows or Apple silicon build")
         if args.update:
             print("既存のビルドを差分更新し、一時プロファイルで7件を検証します。", flush=True)
-            code, output, duration = execute_update(env)
+            code, output, duration = execute_update(env, args.crx)
         else:
             print("既存ビルドで専用の一時プロファイルを検証します。再ビルドは行いません。", flush=True)
             command = [sys.executable, "-B", "native/build.py", "test"]
             if args.worker_only:
                 command.append("--worker-only")
+            if args.crx:
+                command.extend(["--crx", args.crx])
             code, output, duration = execute(command, 1200, env)
             if code:
                 print(output[-1800:], file=sys.stderr)

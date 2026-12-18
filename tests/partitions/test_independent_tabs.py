@@ -137,15 +137,14 @@ class IndependentTabsLaunchTest(OfflineCase):
                 self.assertIn("--isolated", calls[-1].args)
 
     def test_windows_frame_launcher_opts_in_only_inside_private_xvfb(self):
-        script = (builder.REPO / "Porta-Test-WSL.cmd").read_text(encoding="ascii")
-        binary = "/home/porta/porta-chromium/" + probes.VERSION + "/src/out/Porta/chrome"
-        self.assertIn('set "binary=' + binary + '"', script)
+        script = (builder.REPO / "tests/partitions/Porta-WSL.cmd").read_text(encoding="ascii")
+        frame = script.split("\n:frame\n")[1].split("\n:retest\n")[0]
         self.assertEqual(script.count("PORTA_LIVE_TABS"), 1)
-        self.assertEqual([line for line in script.splitlines() if "--exec" in line], [
+        self.assertEqual([line for line in frame.splitlines() if "--exec" in line], [
             '"%wslExe%" -d Ubuntu-24.04 -u porta --exec /usr/bin/xvfb-run -a '
-            '/usr/bin/env PORTA_LIVE_TABS=1 /usr/bin/python3 -Bu browser/frame_test.py "%binary%" || goto failed'
+            '/usr/bin/env PORTA_LIVE_TABS=1 /usr/bin/python3 -Bu browser/frame_test.py "/home/porta/%binary%" || goto failed'
         ])
-        self.assertNotIn("build-linux.sh", script)
+        self.assertNotIn("build-linux.sh", frame)
         self.assertNotIn("PORTA_LIVE_TABS", (builder.REPO / "Porta.cmd").read_text())
 
     def test_live_tab_keys_are_opted_in_only_inside_xvfb(self):
@@ -495,11 +494,25 @@ class HomeLaunchTest(OfflineCase):
             builder.execute(self.root, 'home', 1)
         self.execute_command.assert_not_called()
 
+    def test_wsl_menu_guards_build_and_retest_paths(self):
+        script = (builder.REPO / "tests/partitions/Porta-WSL.cmd").read_text(encoding="ascii")
+        self.assertIn('pushd "%~dp0..\\.."', script)
+        for key, action in enumerate(("home", "update", "retest", "frame", "wayland", "menu", "done"), 1):
+            with self.subTest(key=key):
+                self.assertIn(f"if errorlevel {key} goto {action}", script)
+                self.assertIn(f"\n:{action}\n", script)
+        self.assertIn('set "testOnly=--test-only"\ngoto verify', script)
+        self.assertIn('set "testOnly="\n\n:verify', script)
+        verify = script.split("\n:verify\n")[1].split("\n:wayland\n")[0]
+        self.assertIn('test -x "/home/porta/%binary%" || goto unbuilt', verify)
+        self.assertIn('test -f "/home/porta/%work%/.synced" || goto unbuilt', verify)
+        self.assertIn('build-linux.sh %testOnly% || goto failed\ngoto launch', verify)
+
     def test_windows_launcher_only_probes_and_runs_home(self):
-        script = (builder.REPO / 'Porta.cmd').read_text()
-        binary = "porta-chromium/" + probes.VERSION + "/src/out/Porta/chrome"
-        self.assertIn('set "binary=' + binary + '"', script)
-        self.assertIn('pushd "%~dp0"', script)
+        script = (builder.REPO / "tests/partitions/Porta-WSL.cmd").read_text(encoding="ascii")
+        self.assertIn('set "work=porta-chromium/' + probes.VERSION + '"', script)
+        self.assertIn('set "binary=%work%/src/out/Porta/chrome"', script)
+        script = script.split("\n:home\n")[1]
         known = '-d Ubuntu-24.04 -u porta --exec '
         probe = known + '/usr/bin/stat -c %%n /home/porta/%binary%'
         launch = known + '/bin/bash tests/partitions/build-linux.sh --home'

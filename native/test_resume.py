@@ -136,7 +136,7 @@ class ResumeTest(unittest.TestCase):
         self.assertEqual(sum('gen' in c.args for c in commands.call_args_list), 1)
         self.assertFalse(any('sync' in c.args for c in commands.call_args_list))
         self.assertEqual(attempts, [('-C', 'out/Porta', '-j', count, 'mini_installer') for count in ('2', '1')])
-        check.assert_called_once_with(self.work, out / 'chrome.exe', 'win32', npm=npm, worker_only=False)
+        check.assert_called_once_with(self.work, out / 'chrome.exe', 'win32', npm=npm, worker_only=False, crx=None)
         self.assertEqual(obj.read_bytes(), b'keep')
 
     def engine(self, system):
@@ -223,3 +223,19 @@ class ResumeTest(unittest.TestCase):
         compile_browser.assert_not_called()
         command.assert_called_once_with(lab, sys.executable, '-B', 'tests/partitions/run.py', '--isolated',
                                         binary, '--worker-only')
+
+    def test_local_crx_resolves_before_changing_to_the_lab(self):
+        build.claim(self.work, 'win32')
+        path = Path('資料 1Password.crx')
+        for retry in ([], ['--worker-only']):
+            with self.subTest(retry=retry), \
+                    patch.object(sys, 'argv', ['build.py', 'test', *retry, '--crx', str(path)]), \
+                    patch.object(build.node_tools, 'use'), patch.object(build, 'verify_browser'), \
+                    patch.object(build.common, 'copy_lab', return_value=self.work / 'lab'), \
+                    patch.object(build.common, 'run') as command:
+                build.main()
+                self.assertEqual(command.call_count, 1 if retry else 2)
+                self.assertEqual(command.call_args.args[0], self.work / 'lab')
+                self.assertEqual(command.call_args.args[6:], (*retry, '--crx', path.resolve()))
+                if not retry:
+                    self.assertNotIn('--crx', command.call_args_list[0].args)

@@ -15,20 +15,26 @@ REVIEWED_CRXS = {
     "d4100ee3b68a85f0a8b31a90943c41e9ea76a073929c7bd4a466460242a96e65": "8.12.48.25",
     "41b762541688473827161d97fc39f446e8806e46879a49bba49555375309ae89": "8.12.50.20",
 }
+MAX_BYTES = 30_000_000
 
 
 def unpack(root):
     crx = root / "extension.crx"
     subprocess.run(
         ["curl", "-fsSL", "--proto", "=https", "--max-time", "90",
-         "--max-filesize", "30000000", "-o", str(crx), URL],
+         "--max-filesize", str(MAX_BYTES), "-o", str(crx), URL],
         check=True,
     )
     return unpack_verified(crx, root)
 
 
 def unpack_verified(crx, root):
-    data = crx.read_bytes()
+    if not crx.is_file():
+        raise RuntimeError("1Password CRX file not found")
+    with crx.open("rb") as source:
+        data = source.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise RuntimeError("1Password CRX exceeds the test package size limit")
     digest = hashlib.sha256(data).hexdigest()
     version = REVIEWED_CRXS.get(digest)
     if not version:

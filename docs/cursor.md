@@ -3,8 +3,8 @@
 Windows 11 で [ビルド済みの Porta](../tests/partitions/WSL.md#ビルド済みの-porta-を開く) を使う場合の手順です。再ビルドは不要です。
 
 1. 起動中の Porta をすべて閉じます。
-2. 更新したソースの `Porta.cmd` を開きます。既定のサイズは 18 px が目安です。
-3. サイズを変える場合は Porta を閉じ、`Porta.cmd` があるフォルダーで PowerShell を開きます。
+2. 更新したソースの `tests/partitions/Porta-WSL.cmd` で **1** を選びます。既定のサイズは 18 px が目安です。
+3. サイズを変える場合は Porta を閉じ、`compose.yaml` があるフォルダーで PowerShell を開きます。
 4. Ubuntu-24.04 の porta ユーザーで 16 px を試すには、次のコマンドを実行します。
 
 ```powershell
@@ -13,7 +13,7 @@ wsl.exe -d Ubuntu-24.04 -u porta --exec /usr/bin/env PORTA_CURSOR_SIZE=16 /bin/b
 
 ビルドした環境に合わせて `-d` と `-u` の値を変えてください。`PORTA_CURSOR_SIZE` には 1～128 を半角数字 1～3 桁で指定します。空欄や範囲外の値は 18 として扱います。表示サイズはテーマや画面の倍率によって変わります。
 
-この指定は今回の Porta 起動だけに効きます。`Porta.cmd` から起動し直すと既定値に戻ります。対象は WSLg の標準の X11 画面（`DISPLAY=:0` または `:0.0`）です。Wayland しか使えない環境では従来の設定で起動します。
+この指定は今回の Porta 起動だけに効きます。`tests/partitions/Porta-WSL.cmd` の **1** で起動し直すと既定値に戻ります。対象は WSLg の標準の X11 画面（`DISPLAY=:0` または `:0.0`）です。Wayland しか使えない環境では従来の設定で起動します。
 
 ## 実機で表示を確認する
 

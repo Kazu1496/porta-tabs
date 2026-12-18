@@ -1,11 +1,12 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {watch, focus, withTab} = require('../browser/sessions.js');
+const {group, watch, focus, withTab} = require('../browser/sessions.js');
 
 function fixture() {
   const api = {}, fire = {};
-  const state = {reads:0, snapshots:[], invalidations:0, updates:[], selections:[], moves:[]};
+  const state = {reads:0, snapshots:[], invalidations:0, updates:[], selections:[], moves:[],
+    lookups:[], resizes:[], membership:new Map()};
   const tabs = [1,2,3].map((id,index) => ({id,index,windowId:7, active:id === 1,
     sessionId:id === 3 ? 'porta:personal' : 'porta:work'}));
   for (const name of ['onCreated','onAttached','onDetached','onUpdated','onRemoved','onReplaced','onMoved','onActivated'])
@@ -17,8 +18,22 @@ function fixture() {
     await state.hold?.();
     return snapshot;
   };
+  api.get = async id => {
+    state.lookups.push(id);
+    const result = structuredClone(tabs.find(tab => tab.id === id));
+    await state.delayLookup?.();
+    if (!result) throw Error('Tab closed');
+    return result;
+  };
   const load = watch(api,7,{
-    replace:rows => state.snapshots.push(rows),
+    membership:state.membership,
+    replace:rows => {
+      state.snapshots.push(rows);
+      state.membership.clear();
+      for (const session of group(rows,7))
+        for (const tab of session.tabs) state.membership.set(tab.id,session);
+    },
+    membershipChanged:(session, tab, added) => state.resizes.push([session.tabId, tab.id, added]),
     update:(tab, change) => state.updates.push([tab.id,change]),
     activate:(tab, old) => state.selections.push([tab.id,old.id]),
     move:tab => state.moves.push([tab.id,tab.index,tab.sessionId]),
@@ -26,6 +41,129 @@ function fixture() {
   });
   return {tabs,fire,load,state};
 }
+
+function insert(tabs, index, active, sessionId = 'porta:work') {
+  const tab = {id:4, index, active, sessionId, windowId:7};
+  if (active) for (const other of tabs) other.active = false;
+  tabs.splice(index, 0, tab);
+  tabs.forEach((t, i) => { t.index = i; });
+  return tab;
+}
+
+for (const index of [0,1,2,3]) for (const active of [false,true]) {
+  test('open and close a sibling at index ' + index + ', active=' + active, async () => {
+    const {tabs,fire,load,state} = fixture();
+    await load();
+    const row = state.membership.get(1);
+    const tab = insert(tabs,index,active);
+    // Partition metadata may be absent until the live read.
+    await fire.onCreated({id:tab.id, windowId:7, index});
+    if (active) fire.onActivated({tabId:tab.id,windowId:7});
+    assert.deepEqual(state.snapshots[0],tabs);
+    assert.equal(state.membership.get(tab.id),row);
+    assert.deepEqual(row.tabs,tabs.filter(t => t.sessionId === tab.sessionId));
+    if (active) fire.onActivated({tabId:1,windowId:7});
+    await fire.onRemoved(tab.id,{windowId:7});
+    assert.deepEqual(state.snapshots[0].map(t=>[t.id,t.index]), [[1,0],[2,1],[3,2]]);
+    assert.deepEqual(row.tabs.map(t=>t.id),[1,2]);
+    assert.equal(state.membership.has(tab.id),false);
+    assert.deepEqual(state.selections, active ? [[4,1],[1,4]] : []);
+    assert.deepEqual(state.resizes,[['porta:work',4,true],['porta:work',4,false]]);
+    assert.deepEqual(state.lookups,[4]);
+    assert.equal(state.reads,1);
+  });
+}
+
+test('coalesce metadata and activation while reading a new temporary sibling', async () => {
+  const {tabs,fire,load,state} = fixture();
+  const key = 'porta:temporary:12345678-1234-4567-89ab-123456abcdef';
+  tabs[2].sessionId = key;
+  await load();
+  const tab = insert(tabs,2,false,key);
+  const hold = Promise.withResolvers();
+  state.delayLookup = () => hold.promise;
+  const pending = fire.onCreated(tab);
+  fire.onActivated({tabId:4,windowId:7});
+  for (const change of [{title:'old'}, {url:'https://example.test/'}, {title:'latest'}])
+    fire.onUpdated(4,change,tab);
+  hold.resolve();
+  await pending;
+  const child = state.membership.get(3).tabs[0];
+  assert.equal(child.id,4);
+  assert.equal(child.active,true);
+  assert.equal(child.title,'latest');
+  assert.equal(child.url,'https://example.test/');
+  assert.equal(state.reads,1);
+});
+
+for (const event of ['onDetached','onRemoved','onReplaced','onMoved','onCreated','onActivated']) {
+  test(event + ' supersedes a pending creation without resurrecting the tab', async () => {
+    const {tabs,fire,load,state} = fixture();
+    await load();
+    const hold = Promise.withResolvers();
+    state.delayLookup = () => hold.promise;
+    const pending = fire.onCreated(insert(tabs,3,false));
+    tabs.pop();
+    const args = {
+      onDetached:[4,{oldWindowId:7}], onRemoved:[4,{windowId:7}], onReplaced:[5,4],
+      onMoved:[1,{windowId:7,fromIndex:0,toIndex:1}], onCreated:[{id:5,index:4,windowId:7}],
+      onActivated:[{tabId:2,windowId:7}],
+    };
+    await fire[event](...args[event]);
+    hold.resolve();
+    await pending;
+    assert.equal(state.membership.has(4),false);
+    assert.deepEqual(state.resizes,[]);
+    assert.equal(state.reads,2);
+  });
+}
+
+for (const change of [{sessionId:'porta:other'}, {sessionId:'unknown'}, {sessionId:'porta:personal'},
+  {index:1}, {windowId:8}, {id:5}, {active:undefined}]) {
+  test('a conflicting or incomplete live tab forces a snapshot ' + JSON.stringify(change), async () => {
+    const {tabs,fire,load,state} = fixture();
+    await load();
+    const tab = insert(tabs,3,false);
+    const event = {...tab};
+    Object.assign(tab, change);
+    await fire.onCreated(event);
+    assert.equal(state.reads,2);
+    assert.deepEqual(state.resizes,[]);
+  });
+}
+
+for (const id of [1,3,99]) test('active, last or missing tab removal reloads the window ' + id, async () => {
+  const {fire,load,state} = fixture();
+  await load();
+  await fire.onRemoved(id,{windowId:7});
+  assert.equal(state.reads,2);
+  assert.deepEqual(state.resizes,[]);
+});
+
+test('a newly observed session is grouped from a fresh snapshot', async () => {
+  const {tabs,fire,load,state} = fixture();
+  await load();
+  const key = 'porta:temporary:99999999-1234-4567-89ab-123456abcdef';
+  await fire.onCreated(insert(tabs,0,true,key));
+  assert.equal(state.reads,2);
+  assert.deepEqual(state.resizes,[]);
+  assert.deepEqual(state.membership.get(4).tabs.map(t=>t.id),[4]);
+  assert.equal(state.membership.get(4).tabId,key);
+});
+
+test('unavailable tab and unknown partition do not join an existing row', async () => {
+  for (const present of [true,false]) {
+    const {tabs,fire,load,state} = fixture();
+    tabs[1].sessionId = 'porta:other';
+    await load();
+    const event = insert(tabs,3,false,'porta:other');
+    if (!present) tabs.pop();
+    await fire.onCreated(event);
+    assert.equal(state.reads,2);
+    assert.deepEqual(state.resizes,[]);
+    assert.deepEqual(state.membership.get(2).tabs.map(t=>t.id),[2]);
+  }
+});
 
 for (const [event, args] of [
   ['onCreated',[{windowId:9}]], ['onAttached',[1,{newWindowId:9}]],
