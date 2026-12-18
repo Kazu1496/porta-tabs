@@ -98,6 +98,15 @@
 #settings .copyLine { display:flex; align-items:center; gap:7px 12px; flex-wrap:wrap; margin-top:12px }
 #settings #copyBuild { color:var(--blue); border:1px solid #93c7ff45; padding:7px 11px }
 #settings #copyStatus { color:#bfdbfa; font-size:12px }
+#settings .updateLine { display:flex; align-items:center; flex-wrap:wrap; gap:7px 12px; margin-bottom:7px }
+#settings #updateState { font-size:15px; margin:0 }
+#settings #updateTarget { color:#bcdcff; background:#253d59; padding:4px 9px; border-radius:6px; font:12px ui-monospace,monospace }
+#settings #updateMessage { min-height:2.8em }
+#settings #updateAction { margin:15px 0 0 auto; min-height:36px }
+#settings #updateAction:disabled { opacity:.6 }
+#settings #updateProgress { margin-top:16px; width:100%; height:5px; accent-color:var(--blue) }
+#settings #liveUpdate:is([data-state=current],[data-state=ready],[data-state=scheduled]) h3 { color:#91e0ba }
+#settings #liveUpdate:is([data-state=error],[data-state=offline]) h3 { color:#ffafb4 }
 #settings #updateMethod { margin:0 0 8px; font-size:14px; color:#f2f4fb }
 #settings #updateFile:not([hidden]) { display:block; margin-top:9px; padding:10px 13px; color:var(--blue); background:#1c1e22; border-radius:6px; overflow-wrap:anywhere; font-size:13px }
 #settings #updateNote { margin-top:9px; color:#b2b8c3 }

@@ -1,6 +1,7 @@
 """Start Porta's two persistent Chromium tabs. No CDP or access to site data."""
 from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import mmap
 import os
 from pathlib import Path
@@ -57,7 +58,7 @@ class Home(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(5)
 
-    def reply(self, status, content=b"", mime="text/plain", cookie=None):
+    def reply(self, status, content=b"", mime="text/plain", cookie=None, *, origin=None):
         self.send_response(status)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -65,6 +66,8 @@ class Home(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
                          "style-src 'self'; connect-src 'self'; img-src 'self'; "
                          "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+        if origin:
+            self.send_header("Access-Control-Allow-Origin", origin)
         if cookie:
             self.send_header("Set-Cookie", cookie)
         self.send_header("Content-Type", mime + "; charset=utf-8")
@@ -86,7 +89,29 @@ class Home(BaseHTTPRequestHandler):
             return self.reply(200, *self.server.assets[self.path])
         self.reply(404)
 
+    def update_request(self):
+        # Only the launcher-generated extension knows this launch's capability.
+        # A text/plain POST avoids granting the extension any host permissions.
+        updates = self.server.updates
+        origin = self.server.update_origin
+        lengths = self.headers.get_all("Content-Length", [])
+        if (not updates or not self.valid_host() or self.headers.get_all("Origin") != [origin]
+                or self.headers.get_content_type() != "text/plain"
+                or self.headers.get("Transfer-Encoding") is not None or len(lengths) != 1
+                or not re.fullmatch(r"[0-9]{1,3}", lengths[0]) or int(lengths[0]) > 96):
+            return self.reply(403)
+        token, _, action = self.rfile.read(int(lengths[0])).partition(b":")
+        if not secrets.compare_digest(token, updates.token.encode()):
+            return self.reply(403)
+        try:
+            result = updates.request(action.decode("ascii"))
+        except ValueError:
+            return self.reply(409, origin=origin)
+        self.reply(200, json.dumps(result).encode(), "application/json", origin=origin)
+
     def do_POST(self):
+        if self.path == "/update":
+            return self.update_request()
         if (not self.valid_host() or self.headers.get_all("Origin") != ["http://" + self.server.host]
                 or self.headers.get("X-Porta-Check") != "1" or self.path not in ("/check/a", "/check/b")):
             return self.reply(403)
@@ -95,7 +120,7 @@ class Home(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def serve(temporary=False, *, shell=False):
+def serve(temporary=False, *, shell=False, updates=None, extension_id=None):
     with ThreadingHTTPServer(("127.0.0.1", 0), Home) as server:
         server.host = f"localhost:{server.server_port}"
         server.template = sidebar.template("home.html", temporary, shell=shell)
@@ -103,6 +128,8 @@ def serve(temporary=False, *, shell=False):
         assets = {**sidebar.ASSETS, "home.js": ROOT / "home.js"}
         server.assets = {"/" + name: (path.read_bytes(), types[path.suffix]) for name, path in assets.items()}
         server.probe = Probe()
+        server.updates = updates if shell and extension_id else None
+        server.update_origin = "chrome-extension://" + (extension_id or "")
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -222,11 +249,14 @@ def run_browser(command, env):
             raise RuntimeError(message)
 
 
-def launch(binary, profile):
+def launch(binary, profile, *, updates=None):
     shell, controls, temporary = capabilities(binary, sys.platform, hint=profile.parent / "engine-offsets.bin")
-    with serve(temporary, shell=shell) as host:
+    options = {}
+    if updates and shell:
+        options = dict(updates=updates, extension_id=sidebar.extension_id(profile.parent / "porta-sidebar"))
+    with serve(temporary, shell=shell, **options) as host:
         print("個人用・仕事用の両方で Cookie 分離を確認してから、テスト用アカウントでお試しください。", flush=True)
-        folder = sidebar.prepare(profile, host, temporary, shell=shell)
+        folder = sidebar.prepare(profile, host, temporary, shell=shell, updates=updates)
         if shell:
             print("Porta の常設サイドバーを起動します。", flush=True)
         else:

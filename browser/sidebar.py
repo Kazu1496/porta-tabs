@@ -51,7 +51,7 @@ def path_id(path, platform):
     return digest.translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
 
 
-def prepare(profile, host, temporary, *, shell=False):
+def prepare(profile, host, temporary, *, shell=False, updates=None):
     # Keep a stable path for the extension ID and saved bookmarks. The build
     # lock in build_local.py excludes simultaneous launches of this profile.
     folder = profile.parent / 'porta-sidebar'
@@ -86,6 +86,8 @@ def prepare(profile, host, temporary, *, shell=False):
     files['manifest.json'] = json.dumps(manifest).encode()
     if shell:
         config.update(uiId=ui_id(files), platform=sys.platform, packaged=bool(getattr(sys, 'frozen', False)))
+        if updates:
+            config['updates'] = updates.config()
     files['config.js'] = ('const config = ' + json.dumps(config) + ';').encode()
     for name, data in files.items():
         target = folder / name

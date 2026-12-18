@@ -22,7 +22,7 @@ async function run() {
       executablePath:process.argv[2], headless:false, chromiumSandbox:true,
       ignoreDefaultArgs:['--disable-extensions'],
       args:['--load-extension=' + folder, '--disable-extensions-except=' + folder,
-        '--host-resolver-rules=MAP * ~NOTFOUND', '--proxy-server=http://127.0.0.1:1'],
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost', '--proxy-server=http://127.0.0.1:1'],
     });
     context.setDefaultTimeout(8000);
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
@@ -179,6 +179,43 @@ async function run() {
         await host.screenshot({path:process.env.PORTA_UPDATE_PREVIEW,animations:'disabled'});
     }
     await side.locator('#buildInfo').evaluate(() => { config.platform = 'linux'; });
+    // The extension uses the same launcher and CORS checks as a real update.
+    // A test provider supplies a retry and a verified candidate, never an installer.
+    const child = require('node:child_process').spawn('python3', ['-B',
+      path.resolve(__dirname, '../tests/acceptance/update_fixture.py'), folder], {stdio:['pipe','pipe','inherit']});
+    try {
+      const lines = require('node:readline').createInterface({input:child.stdout});
+      const fixture = JSON.parse((await lines[Symbol.asyncIterator]().next()).value);
+      const old = await side.locator('#buildInfo').evaluate((el, setup) => {
+        const origin = config.origin;
+        Object.assign(config, setup, {platform:'darwin', packaged:true});
+        return origin;
+      }, fixture);
+      await side.locator('[data-settings=update]').click();
+      const action = text => side.getByRole('button', {name:text, exact:true}).click();
+      await action('更新を確認');
+      await side.getByText('テスト用の一時エラー').waitFor();
+      await action('再試行');
+      await side.getByText('v1.2.3', {exact:true}).waitFor();
+      await action('ダウンロード');
+      await side.locator('[data-settings=password]').click();
+      await side.locator('[data-settings=update]').click();
+      await side.getByText('更新の準備ができました').waitFor();
+      await modal('#settings');
+      if (process.env.PORTA_LIVE_UPDATE_PREVIEW)
+        await host.screenshot({path:process.env.PORTA_LIVE_UPDATE_PREVIEW,animations:'disabled'});
+      await action('終了時に更新');
+      await side.getByText('終了時の更新を予約しました').waitFor();
+      await action('予約を取り消す');
+      await side.getByText('更新の準備ができました').waitFor();
+      await side.locator('#buildInfo').evaluate((el, origin) => {
+        delete config.updates;
+        Object.assign(config, {origin, platform:'linux', packaged:false});
+      }, old);
+      console.log('PASS update check, retry, download, schedule and cancel over loopback');
+    } finally {
+      child.stdin.end();
+    }
     console.log('Porta UI ' + details.slice(-12));
     console.log('PASS update instructions and version-only copy with manual fallback');
     await side.locator('[data-settings=saved]').click();
