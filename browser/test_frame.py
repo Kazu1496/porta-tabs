@@ -10,6 +10,78 @@ import frame_test
 
 
 class FrameTest(unittest.TestCase):
+    def test_persistent_cookie_must_reach_both_pages_after_restart(self):
+        def observe(proc, events, deadline, profile):
+            nonlocal launched
+            launched += 1
+            driver = (profile.parent / 'porta-sidebar/frame_test.js').read_text(encoding='utf8')
+            endpoint = driver.split("const endpoint = 'http://")[1].split("'")[0]
+            host, prefix = endpoint.split('/', 1)
+
+            def request(name, headers=None):
+                address = host if name == 'step-restart' else host.replace('localhost:', '127.0.0.1:')
+                client = http.client.HTTPConnection(address, timeout=3)
+                try:
+                    client.request('GET', '/' + prefix + name, headers=headers or {})
+                    response = client.getresponse()
+                    return response.status, response.getheader('Set-Cookie'), response.read()
+                finally:
+                    client.close()
+
+            cookie = {'Cookie': 'saved=ok'}
+            if launched == 1:
+                status, header, body = request('saved-1')
+                self.assertEqual(status, 200)
+                self.assertIn('HttpOnly', header)
+                self.assertIn('Max-Age=600', header)
+                self.assertIn(b'created-1', body)
+                self.assertIn(b'created-2', request('saved-2', cookie)[2])
+                extension = frame_test.sidebar.extension_id(profile.parent / 'porta-sidebar')
+                self.assertEqual(request('step-restart')[0], 403)
+                self.assertEqual(request('step-restart', {'Origin': 'chrome-extension://' + extension})[0], 200)
+                return receive(proc, events, deadline, profile)
+            for name in ('1', '2'):
+                self.assertEqual(request('saved-' + name)[0], 403)
+                self.assertEqual(events.get(timeout=1), 'fail-saved-cookie')
+                status, header, body = request('saved-' + name, cookie)
+                self.assertEqual(status, 200)
+                self.assertIsNone(header)
+                self.assertIn(('restored-' + name).encode(), body)
+            self.assertTrue(events.empty())
+            return {}
+
+        receive = frame_test.await_result
+        launched = 0
+        with patch.object(sys, 'platform', 'win32'), patch.object(frame_test.subprocess, 'Popen') as start, \
+                patch.object(frame_test, 'await_result', side_effect=observe):
+            proc = start.return_value.__enter__.return_value
+            proc.poll.return_value = proc.returncode = proc.wait.return_value = 0
+            frame_test.check(Path('test-browser'))
+            self.assertEqual(launched, 2)
+
+    def test_windows_restart_reuses_only_the_disposable_profile(self):
+        for outcome, message in ((0, None), (1, 'failed to close cleanly'),
+                                 (frame_test.subprocess.TimeoutExpired('browser', 20), 'did not close')):
+            with self.subTest(outcome=outcome), patch.object(sys, 'platform', 'win32'), \
+                    patch.object(frame_test.subprocess, 'Popen') as start, \
+                    patch.object(frame_test, 'await_result', side_effect=[{'restart': True}, {}]) as observe:
+                proc = start.return_value.__enter__.return_value
+                proc.poll.return_value = 0
+                proc.wait.side_effect = [outcome]
+                if message:
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        frame_test.check(Path('test-browser'))
+                    start.assert_called_once()
+                    continue
+                frame_test.check(Path('test-browser'))
+                self.assertEqual(start.call_count, 2)
+                self.assertEqual(start.call_args_list[0].args, start.call_args_list[1].args)
+                profile = observe.call_args_list[0].args[-1]
+                self.assertEqual(profile, observe.call_args_list[1].args[-1])
+                self.assertTrue(profile.parent.name.startswith('porta-tabs-'))
+                self.assertFalse(profile.exists())
+                proc.wait.assert_called_once_with(timeout=20)
+
     def test_windows_startup_failure_is_redacted_and_closes_diagnostics(self):
         for status, output, location in (
             (2147483651, b'[14:12:FATAL:chrome\\browser\\example.cc:123] private https://secret', 'example.cc:123'),
@@ -102,8 +174,22 @@ class FrameTest(unittest.TestCase):
             driver = (folder / 'frame_test.js').read_text(encoding='utf8')
             self.assertIn('async function checkSessions', driver)
             self.assertIn('await checkSessions(', driver)
+            self.assertTrue(driver.rstrip().endswith('runNativeFrame();'))
             endpoint = driver.split("const endpoint = 'http://")[1].split("'")[0]
             host, prefix = endpoint.split('/', 1)
+            panel = 'chrome-extension://' + frame_test.sidebar.extension_id(folder)
+            for origin, expected in ((panel, 200), ('https://example.test', 403), ('null', 403)):
+                client = http.client.HTTPConnection(host, timeout=3)
+                try:
+                    client.request('GET', '/' + prefix + 'step-wide-panel', headers={'Origin': origin})
+                    response = client.getresponse()
+                    self.assertEqual(response.status, expected)
+                    self.assertEqual(response.getheader('Access-Control-Allow-Origin'),
+                                     panel if expected == 200 else None)
+                finally:
+                    client.close()
+            self.assertEqual(events.get(timeout=1), 'step-wide-panel')
+            self.assertTrue(events.empty())
             for event, expected in (('step-panel', 200), ('bad/status', 400), ('pass', 403)):
                 client = http.client.HTTPConnection(host, timeout=3)
                 try:

@@ -19,7 +19,7 @@ def await_result(proc, result, deadline, profile):
     last = 'startup'
     milestones = {}
     while time.monotonic() < deadline:
-        if proc.poll() is not None:
+        if proc.poll() is not None and (proc.returncode or result.empty()):
             raise RuntimeError(f'Porta stopped at {last} (exit {proc.returncode})')
         try:
             status = result.get(timeout=.5)
@@ -28,6 +28,9 @@ def await_result(proc, result, deadline, profile):
         if status == 'ctrl-t':
             session_test.press_ctrl_t(proc, profile)
             continue
+        if status == 'step-restart':
+            milestones['restart'] = True
+            return milestones
         if status == 'pass':
             action = 'Ctrl+T' if sys.platform == 'linux' else 'tab button'
             print(f'PASS Porta native frame, session tab bar, wide/rail content resize, A/B routing, {action} and session HttpOnly cookies', flush=True)
@@ -53,11 +56,29 @@ def check(binary):
     keyboard = sys.platform == 'linux'
     sessions = session_test.SessionProbe(keyboard=keyboard)
     prefix = '/frame-' + secrets.token_hex(16) + '/'
+    restarted = False
 
     class TestHome(workspace.Home):
         def do_GET(self):
+            if (self.headers.get_all('Host') == [f'127.0.0.1:{self.server.server_port}'] and
+                    self.path in (prefix + 'saved-1', prefix + 'saved-2')):
+                # An ordinary local web origin, distinct from the Porta home.
+                number = self.path[-1]
+                first = not restarted and number == '1'
+                present = 'saved=ok' in self.headers.get('Cookie', '').split('; ')
+                if present == first:
+                    result.put('fail-saved-cookie')
+                    return self.reply(403)
+                cookie = 'saved=ok; Path=/; Max-Age=600; HttpOnly; SameSite=Lax' if first else None
+                title = ('restored-' if restarted else 'created-') + number
+                return self.reply(200, f'<title>{title}</title>'.encode(), 'text/html', cookie)
             if self.valid_host() and self.path.startswith(prefix):
                 status = self.path[len(prefix):]
+                origins = self.headers.get_all('Origin')
+                if origins and origins != [panel_origin]:
+                    return self.reply(403)
+                if status == 'step-restart' and not origins:
+                    return self.reply(403)
                 if sessions.handle(self, result, status) is not False:
                     return
                 if not re.fullmatch(r'pass|(?:step|fail)-[a-z0-9-]{1,48}', status):
@@ -67,7 +88,10 @@ def check(binary):
                     with probe.lock:
                         if probe.failed or len(probe.verified) != len(workspace.SLOTS):
                             status = 'fail-isolation'
-                self.reply(200, b'Porta frame test')
+                if status == 'step-restart':
+                    self.server.probe = workspace.Probe()
+                    self.server.reported = False
+                self.reply(200, b'Porta frame test', origin=panel_origin if origins else None)
                 result.put(status)
                 return
             if self.path in ('/a', '/b'):
@@ -89,6 +113,7 @@ def check(binary):
             workspace.serve(True, shell=True) as host:
         profile = Path(tmp).resolve() / 'profile'
         folder = sidebar.prepare(profile, host, True, shell=True)
+        panel_origin = 'chrome-extension://' + sidebar.extension_id(folder)
         # Only the disposable extension gets this driver. No CDP or real vault.
         bar = folder / 'tabbar.html'
         bar.write_bytes(bar.read_bytes().replace(
@@ -102,7 +127,8 @@ def check(binary):
         if not keyboard:
             # Never send system-wide keyboard events to a user's desktop.
             driver = 'globalThis.portaUseTabButton = true;\n' + driver
-        (folder / 'frame_test.js').write_text(driver.replace('@endpoint@', 'http://' + host + prefix), encoding='utf8')
+        (folder / 'frame_test.js').write_text(
+            driver.replace('@endpoint@', 'http://' + host + prefix) + '\nrunNativeFrame();\n', encoding='utf8')
         with (folder / 'worker.js').open('a', encoding='utf8') as worker:
             worker.write(f"\nfetch('http://{host}{prefix}step-worker', "
                          "{mode:'no-cors', credentials:'omit'}).catch(() => {});\n")
@@ -123,27 +149,46 @@ def check(binary):
         windows = sys.platform == 'win32'
         if windows:
             command.insert(1, '--log-level=3')
-        with (tempfile.TemporaryFile() if windows else nullcontext()) as diagnostics, \
-                subprocess.Popen(command, stderr=diagnostics) as proc:
-            try:
-                milestones = await_result(proc, result, time.monotonic() + 105, profile)
-                for name, observed in milestones.items():
-                    print(f'Porta startup {name} {round((observed - started) * 1000)} ms', flush=True)
-            except RuntimeError as error:
-                if diagnostics is None or not proc.poll():
-                    raise
-                location = workspace.fatal_location(diagnostics)
-                detail = f'0x{proc.returncode & 0xffffffff:08X}'
-                if location:
-                    detail += f' 停止箇所 {location}'
-                raise RuntimeError(f'{error} {detail}') from None
-            finally:
-                if proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=8)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
+        while True:
+            if not run_frame(command, result, profile, started, windows):
+                break
+            if restarted or not windows:
+                raise RuntimeError('Unexpected restart request')
+            restarted = True
+            print('[Porta frame] restart with saved sessions', flush=True)
+            started = time.monotonic()
+
+
+def run_frame(command, result, profile, started, windows):
+    with (tempfile.TemporaryFile() if windows else nullcontext()) as diagnostics, \
+            subprocess.Popen(command, stderr=diagnostics) as proc:
+        try:
+            milestones = await_result(proc, result, time.monotonic() + 105, profile)
+            restart = milestones.pop('restart', False)
+            for name, observed in milestones.items():
+                print(f'Porta startup {name} {round((observed - started) * 1000)} ms', flush=True)
+            if restart:
+                try:
+                    if proc.wait(timeout=20) != 0:
+                        raise RuntimeError('Porta failed to close cleanly')
+                except subprocess.TimeoutExpired:
+                    raise RuntimeError('Porta did not close for the restart check') from None
+            return restart
+        except RuntimeError as error:
+            if diagnostics is None or not proc.poll():
+                raise
+            location = workspace.fatal_location(diagnostics)
+            detail = f'0x{proc.returncode & 0xffffffff:08X}'
+            if location:
+                detail += f' 停止箇所 {location}'
+            raise RuntimeError(f'{error} {detail}') from None
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
 
 
 if __name__ == '__main__':

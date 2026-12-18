@@ -1,5 +1,50 @@
-// Only installed in the disposable test profile by frame_test.py.
-(async () => {
+// Only installed in disposable test profiles. The Python driver calls
+// runNativeFrame. The stock browser fixture exercises the same layout steps.
+async function sendFrameEvent(endpoint, value) {
+  // no-cors + redirect:error is rejected before a request reaches localhost.
+  const response = await fetch(endpoint + value, {
+    mode:'cors', credentials:'omit', cache:'no-store', redirect:'error',
+    referrerPolicy:'no-referrer', signal:AbortSignal.timeout(2500),
+  });
+  if (!response.ok) throw Error('Frame callback rejected');
+}
+
+async function checkFrameLayout({active, click, until}) {
+  const selected = slot => document.querySelector('.sessionRow.chosen[data-slot="' + slot + '"]');
+  const layout = (hash, width) => location.hash === hash && innerWidth === width &&
+    document.documentElement.classList.contains('compact') === (hash === '#rail');
+  await until('layout', () => layout('#wide', 206));
+  click('[data-slot="b"] .siteName');
+  await until('work', async () => selected('b') && (await active())?.url === config.origin + '/b');
+  const work = await active();
+  await chrome.tabs.update(work.id, {url:config.origin + '/home.css'});
+  await until('navigation', async () => {
+    const tab = await active();
+    return tab?.id === work.id && tab.url === config.origin + '/home.css' && tab.status === 'complete';
+  });
+  click('#collapse');
+  await until('rail', async () => layout('#rail', 60) && (await active())?.width >= work.width + 140);
+  click('[data-slot="a"] .siteName');
+  // The active tab can change before the sidebar and its content bounds.
+  // Do not request the next resize in the middle of that transition.
+  await until('personal', async () => {
+    const tab = await active();
+    return selected('a') && tab?.url === config.origin + '/a' &&
+      layout('#rail', 60) && tab.width >= work.width + 140;
+  });
+  click('#collapse');
+  await until('wide-signal', () => location.hash === '#wide' &&
+    !document.documentElement.classList.contains('compact'));
+  await until('wide-panel', () => layout('#wide', 206));
+  await until('wide-content', async () => {
+    const tab = await active();
+    return layout('#wide', 206) && selected('a') && tab?.url === config.origin + '/a' &&
+      tab.width === work.width;
+  });
+  return work;
+}
+
+async function runNativeFrame() {
   const endpoint = '@endpoint@';
   const windowId = Number(new URLSearchParams(location.search).get('window'));
   const tabs = () => chrome.tabs.query({windowId});
@@ -11,12 +56,10 @@
   // No page URLs, titles, cookies or browser profile data are sent.
   async function report(value, final = false) {
     try {
-      await fetch(endpoint + value, {
-        mode:'no-cors', credentials:'omit', cache:'no-store', redirect:'error',
-        signal:AbortSignal.timeout(2500),
-      });
+      await sendFrameEvent(endpoint, value);
     } catch {
       if (final) await chrome.tabs.update((await active()).id, {url:endpoint + value});
+      else if (value === 'step-restart') throw Error('Missing restart acknowledgement');
     }
   }
   async function until(name, condition) {
@@ -38,25 +81,34 @@
     if (!globalThis.chrome?.tabs?.query || !chrome.storage?.session) {
       return await report('fail-api', true);
     }
+    const persistent = new URLSearchParams(location.search).get('persist') === '1';
+    const restart = persistent && config.platform === 'win32';
+    const savedId = restart && (await chrome.storage.local.get('restartProbe')).restartProbe;
+    if (savedId) {
+      await until('restored-session', async () => {
+        const state = await chrome.storage.session.get(windowId + ':restored');
+        if (!state[windowId + ':restored']) return false;
+        const all = await tabs();
+        const saved = all.filter(tab => tab.sessionId === savedId);
+        return saved.length === 2 && saved[0].title === 'restored-1' &&
+          saved[1].title === 'restored-2' && saved[1].active &&
+          all.filter(t => t.sessionId === 'porta:personal').length === 3 &&
+          all.filter(t => t.sessionId === 'porta:work').length === 1 &&
+          all.length === 6 &&
+          document.querySelector('[data-section=private] .sessionRow.chosen .siteTitle')?.textContent === '保存テスト';
+      });
+      return await report('pass', true);
+    }
     await until('binding', async () => {
       const state = await chrome.storage.session.get(null);
-      return state[windowId + ':a'] && state[windowId + ':b'] &&
+      return (!persistent || state[windowId + ':restored']) &&
+        state[windowId + ':a'] && state[windowId + ':b'] &&
         state[windowId + ':shell'] && document.querySelector('#collapse:not([hidden])');
     });
     await until('saved-tabs', () =>
       [...document.querySelectorAll('.site.opened')].map(row => row.dataset.slot).sort().join(',') === 'a,b');
-    await until('layout', () => innerWidth === 206);
-    click('[data-slot="b"] .siteName');
-    await until('work', async () => (await active())?.url === config.origin + '/b');
-    const work = await active();
-    await chrome.tabs.update(work.id, {url:config.origin + '/home.css'});
-    await until('navigation', async () => (await active())?.url === config.origin + '/home.css');
-    click('#collapse');
-    await until('rail', async () => innerWidth === 60 && (await active())?.width >= work.width + 140);
-    click('[data-slot="a"] .siteName');
-    await until('personal', async () => (await active())?.url === config.origin + '/a');
-    click('#collapse');
-    await until('wide', async () => innerWidth === 206 && (await active())?.width === work.width);
+    const work = await checkFrameLayout({active, click, until});
+    phase = 'section-actions';
     const before = await tabs();
     if (document.querySelector('#plus') || document.querySelectorAll('.addSession').length !== 3)
       throw Error('section-actions');
@@ -74,7 +126,8 @@
     await report('step-ui-' + config.uiId);
     click('#settingsClose');
     await until('modal-closed', () => innerWidth === 206);
-    click('[data-section=work] .addSession');
+    document.querySelector('[data-section=work] .addSession')
+      .dispatchEvent(new MouseEvent('click', {shiftKey:true, bubbles:true}));
     await until('independent', async () => {
       const current = await tabs();
       const added = current.find(t => !before.some(old => old.id === t.id));
@@ -85,8 +138,15 @@
       document.querySelector('[data-section=work] .sessionRow[data-slot=other].chosen'));
     phase = 'session-metadata';
     await checkSessions({tabs, active, until, click}, endpoint);
+    if (restart) {
+      phase = 'restart-notify';
+      await report('step-restart');
+      // Close only the window under test in the disposable profile.
+      await chrome.windows.remove(windowId);
+      return;
+    }
     await report('pass', true);
   } catch {
     await report('fail-' + phase + '-' + innerWidth, true);
   }
-})();
+}

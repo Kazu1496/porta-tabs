@@ -16,7 +16,8 @@
   // binaries must retain their vertical tabs until the incremental build.
   const bar = shell && new URLSearchParams(location.search).get('bar') === '1';
   const dense = bar && new URLSearchParams(location.search).get('layout') === 'b';
-  let frame;
+  const persistent = dense && new URLSearchParams(location.search).get('persist') === '1';
+  let frame, restore;
   const lastActive = new Map();
   const sessionLines = new Map();
   const membership = new Map();
@@ -36,7 +37,7 @@
       folded.clear();
     }
     draw();
-    // Same-document signals carry no URL, account details or partition ID.
+    // Layout signals carry no URL, account details or partition ID.
     if (frame) frame.signal();
     else location.replace(compact ? '#rail' : '#wide');
   }
@@ -247,11 +248,13 @@
     header.append(toggle);
     if (section) header.append(actionButton(title + 'を編集', 'pencil', () => editor.edit(section)));
     if (section && frame && root.dataset.temporary === 'yes') {
-      const add = actionButton(title + 'に新しいセッションを追加', 'plus', () => {
+      const add = actionButton(title + 'に新しいセッションを追加', 'plus', event => {
+        if (restore?.busy()) return;
         $('#quick').value = '';
         folded.delete(section.id);
-        frame.create(section.id);
+        frame.create(section.id, persistent && !event?.shiftKey ? 'fresh' : '');
       });
+      if (persistent) add.title = title + 'に保存セッションを追加（Shift＋クリックで一時セッション）';
       add.classList.add('addSession');
       add.disabled = frame.busy();
       header.append(add);
@@ -391,6 +394,7 @@
   // The window already supplied authoritative session membership. Selection
   // changes within the same group need no storage lookup or list redraw.
   function activate(tab) {
+    restore?.save();
     ++selection;
     const row = membership.get(tab.id);
     const previous = selectedRow;
@@ -517,6 +521,7 @@
         }
       }
     }
+    restore?.observe(bound);
   }
   function init() {
     if (root.dataset.strip) return;
@@ -634,11 +639,16 @@
         root.classList.add('dense');
         $('#plus').remove();
         frame = compactFrame({drawSaved, explain, move:editor.move, reload:() => reload()});
+        if (persistent) restore = PortaRestore.connect({
+          api:chrome, windowId, origin:config.origin, lastActive, current:() => tabs,
+          create:frame.restore, reload:() => reload(), explain,
+        });
       } else $('#plus').disabled = true;
       $('#home').disabled = true;
       reload = PortaSessions.watch(chrome.tabs, windowId, {
         replace:refresh, activate, membership,
         membershipChanged(row, tab, added) {
+          restore?.save();
           if (!added && lastActive.get(row.tabId) === tab.id) lastActive.delete(row.tabId);
           refreshName(row);
           const line = sessionLines.get(row.tabId);
@@ -649,6 +659,7 @@
           orderSession(row);
         },
         move(tab) {
+          restore?.save();
           const row = membership.get(tab.id);
           if (!row) return;
           row.tabs.sort((a, b) => a.index - b.index);
@@ -656,6 +667,7 @@
         },
         invalidate() { ++revision; ++selection; setSelection(); },
         update(tab, change) {
+          if ('url' in change) restore?.save();
           // Home sets its title only after both Cookie probes succeeded.
           if ('title' in change || 'url' in change) {
             if (!bound.a || !bound.b) reload();

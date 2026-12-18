@@ -89,14 +89,32 @@ async function checkSessions({tabs, active, until, click}, endpoint) {
   await visit(child, 10);
   await visit(fresh, 11);
   await chrome.tabs.remove([fresh.id, child.id]);
+  const persistent = new URLSearchParams(location.search).get('persist') === '1';
   click('[data-section=private] .addSession');
   await until('replacement', async () => {
     const tab = await active();
-    return tab?.sessionId?.startsWith('porta:temporary:') && tab.sessionId !== fresh.sessionId;
+    return tab?.sessionId?.startsWith(persistent ? 'porta:saved:' : 'porta:temporary:') &&
+      tab.sessionId !== fresh.sessionId;
   });
   await until('section-private', () =>
     document.querySelector('[data-section=private] .sessionRow[data-slot=other].chosen'));
   await visit(await active(), 12);
   await visit(work, 13);
+  if (persistent && config.platform === 'win32') {
+    const first = await active();
+    const url = endpoint.replace('localhost:', '127.0.0.1:') + 'saved-';
+    await chrome.tabs.update(first.id, {url:url + '1'});
+    await until('saved-cookie', async () => (await chrome.tabs.get(first.id)).title === 'created-1');
+    const second = await add(first);
+    await chrome.tabs.update(second.id, {url:url + '2'});
+    await until('shared-cookie', async () => (await chrome.tabs.get(second.id)).title === 'created-2');
+    await chrome.storage.local.set({['sessionName:' + first.sessionId]:'保存テスト'});
+    await until('saved-snapshot', async () => {
+      const rows = (await chrome.storage.local.get('portaWorkspaceV1')).portaWorkspaceV1;
+      const saved = rows?.filter(t => t.id === first.sessionId);
+      return saved?.length === 2 && saved[0].url === url + '1' && saved[1].url === url + '2' && saved[1].active;
+    });
+    await chrome.storage.local.set({restartProbe:first.sessionId});
+  }
   channel.close();
 }

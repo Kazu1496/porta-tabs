@@ -188,7 +188,7 @@ class NativeTest(unittest.TestCase):
     def test_launcher_assets_are_present_without_test_drivers(self):
         assets = list(bundle.resources())
         self.assertTrue(all(p.is_file() and "test" not in p.name for p in assets))
-        self.assertTrue({"style.css", "porta.svg", "key.svg"} <= {p.name for p in assets})
+        self.assertTrue({"style.css", "porta.svg", "key.svg", "restore.js"} <= {p.name for p in assets})
         self.assertEqual({p.parent for p in assets}, {bundle.ROOT / "browser"})
         launcher.smoke()
 
