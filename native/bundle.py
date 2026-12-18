@@ -9,6 +9,7 @@ import tempfile
 
 import installer
 import launcher
+from updates import APP_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -59,6 +60,7 @@ def package(work, system, label, check, *, setup=False):
             subprocess.run(["ditto", out / "Chromium.app", app / "Contents/Frameworks/Chromium.app"], check=True)
             info = app / "Contents/Info.plist"
             plist = plistlib.loads(info.read_bytes())
+            plist["CFBundleShortVersionString"] = plist["CFBundleVersion"] = APP_VERSION
             plist["LSUIElement"] = True  # Chromium owns the visible app window.
             info.write_bytes(plistlib.dumps(plist))
             subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)

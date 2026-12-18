@@ -85,10 +85,23 @@
           <span id="copyStatus" role="status"></span>
         </div>
       </div>
-      <h3 id="updateMethod">手動で更新</h3>
-      <p id="updateIntro"></p>
-      <code id="updateFile"></code>
-      <p id="updateNote"></p>
+      <div id="liveUpdate" hidden>
+        <div role="status" aria-live="polite">
+          <div class="updateLine">
+            <h3 id="updateState"></h3>
+            <span id="updateTarget" hidden></span>
+          </div>
+          <p id="updateMessage"></p>
+        </div>
+        <progress id="updateProgress" hidden aria-label="更新処理中"></progress>
+        <button id="updateAction" class="primary" type="button" hidden></button>
+      </div>
+      <div id="manualUpdate">
+        <h3 id="updateMethod">手動で更新</h3>
+        <p id="updateIntro"></p>
+        <code id="updateFile"></code>
+        <p id="updateNote"></p>
+      </div>
     </section>
     <section id="savedPane" data-pane="saved" hidden>
       <h2 id="savedHeading">保存したサイト</h2>

@@ -34,6 +34,7 @@ PROOFS = {
                 "PASS section controls, tab identity and restart", "routing homes first", "routing panel first"],
     "bar": ["PASS local favicon cache", *BAR_BATCHES,
             "PASS centered settings", "PASS update instructions and version-only copy",
+            "PASS update check, retry, download, schedule and cancel over loopback",
             "PASS section-local +", "PASS child request checks only the active tab",
             "PASS rapid reselection keeps the requested session and tab",
             "PASS close ignores stale replies after reselection and window transfer",
@@ -52,12 +53,12 @@ NATIVE = {"frame": "PASS Porta native frame,", "isolated": "PASS isolated core (
 STARTUP = re.compile(r"^Porta startup (cookies-ready|step-layout) ([0-9]{1,6}) ms$", re.MULTILINE)
 UI_ID = re.compile(r"^Porta UI ([0-9a-f]{12})$", re.MULTILINE)
 OPEN = {"device": ("MANUAL", "実機操作・実アカウントの確認が必要"),
-        "release": ("GAP", "独自版ではアプリ内更新が未実装")}
+        "release": ("MANUAL", "配布物の適用、再起動とセッション保持は実機確認が必要")}
 
 
 # Keep the IDs stable. Removing a single row from a multi-case suite must fail CI.
 GROUP_KEYS = (
-    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 12, ("sidebar",) * 4, ("sidebar",),
+    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 13, ("sidebar",) * 4, ("sidebar",),
     ("stock",) * 3 + ("worker", "kit", "kit"),
     ("frame",) * 2 + ("isolated",) * 4 + ("native-worker",),
     ("device",) * 5, ("release",),

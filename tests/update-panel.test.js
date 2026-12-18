@@ -3,7 +3,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {existsSync} = require('node:fs');
 const {resolve} = require('node:path');
-const {updateDetails} = require('../browser/compact.js');
+const {updateDetails, updateView} = require('../browser/compact.js');
 
 for (const [platform, name, file] of [
   ['win32','Windows x64','Porta.cmd'],
@@ -24,7 +24,7 @@ for (const [platform, name, file] of [
       assert.match(result.intro, /メニューで I/);
       assert.match(result.note, platform === 'win32' ? /セットアップ/ : /Porta\.app/);
     }
-    if (packaged) assert.match(result.intro, /自動更新は未対応/);
+    if (packaged && !file) assert.match(result.intro, /自動更新は未対応/);
   });
 }
 test('unrecognized UI IDs never become clipboard content', () => {
@@ -32,3 +32,23 @@ test('unrecognized UI IDs never become clipboard content', () => {
     assert.match(updateDetails({platform:'win32', uiId}).info, /UI ID 不明$/);
   }
 });
+
+for (const channel of ['main','release']) {
+  test(channel + ' updates expose only version details and allow reversible scheduling', () => {
+    const updates = {version:'0.7.1', token:'private', channel};
+    const details = updateDetails({platform:'darwin', packaged:channel === 'release', updates});
+    assert.match(details.info, /^Porta v0\.7\.1 /);
+    assert.doesNotMatch(JSON.stringify(details), /private/);
+    for (const [state, action] of Object.entries({
+      idle:'check', current:'check', checking:'', available:'download', downloading:'',
+      ready:'schedule', scheduled:'cancel', error:'check', offline:'status',
+    })) {
+      const view = updateView({state, target:'v1.2.3', message:'retry'}, updates, 'darwin');
+      assert.equal(view.action, action);
+      assert.equal(Boolean(view.button), Boolean(action));
+      if (state === 'scheduled') assert.match(view.description, /⌘Q/);
+      if (state === 'error') assert.equal(view.description, 'retry');
+      if (state === 'ready') assert.match(view.description, channel === 'main' ? /自動試験/ : /保存済み/);
+    }
+  });
+}

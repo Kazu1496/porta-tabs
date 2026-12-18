@@ -9,6 +9,10 @@ AllowSkipFiles off
 ShowInstDetails nevershow
 
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
+!ifndef PORTA_VERSION
+  !define PORTA_VERSION "0.0.0"
+!endif
 !include "x64.nsh"
 !include "Win\COM.nsh"
 !include "Win\Propkey.nsh"
@@ -27,6 +31,7 @@ ShowInstDetails nevershow
 
 Var Pending
 Var Previous
+Var Updating
 
 !macro CheckClosed
   IfFileExists "$INSTDIR\Porta.exe" 0 closed
@@ -48,12 +53,37 @@ Function .onInit
   SetRegView 64
   ; Never repurpose another folder, including a command line /D override.
   StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Porta"
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/PORTAUPDATE=" $1
+  ${IfNot} ${Errors}
+    StrCmp $1 "${PORTA_VERSION}" 0 wrong_version
+    ; The verified download is launched while the previous process exits.
+    ; Never perform a silent in-app upgrade into an unregistered folder.
+    ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
+    StrCmp $0 "$INSTDIR" 0 occupied
+    IfFileExists "$INSTDIR\Uninstall.exe" 0 occupied
+    StrCpy $Updating 1
+    StrCpy $2 100
+    wait_for_exit:
+      System::Call 'kernel32::CreateFileW(w "$INSTDIR\Porta.exe",i 0x40000000,i 0,p 0,i 3,i 0,p 0)p.r0'
+      ${If} $0 P= -1
+        Sleep 150
+        IntOp $2 $2 - 1
+        IntCmp $2 0 occupied occupied wait_for_exit
+      ${EndIf}
+      System::Call 'kernel32::CloseHandle(p r0)'
+  ${EndIf}
+  ClearErrors
   IfFileExists "$INSTDIR\*.*" 0 fresh
     ReadRegStr $0 HKCU "${ARP}" "InstallLocation"
     StrCmp $0 "$INSTDIR" 0 occupied
     IfFileExists "$INSTDIR\Uninstall.exe" ready occupied
   fresh:
     IfFileExists "$SMPROGRAMS\Porta.lnk" occupied ready
+  wrong_version:
+    MessageBox MB_ICONSTOP "リリースとインストーラーのバージョンが一致しません。更新を中止しました。"
+    Abort
   occupied:
     MessageBox MB_ICONSTOP "同名のフォルダーまたはショートカットがあります。既存のファイルは変更していません。"
     Abort
@@ -128,6 +158,7 @@ Section
     Call StartMenu
     IfErrors register_error
     WriteRegStr HKCU "${ARP}" "DisplayName" "Porta"
+    WriteRegStr HKCU "${ARP}" "DisplayVersion" "${PORTA_VERSION}"
     WriteRegStr HKCU "${ARP}" "DisplayIcon" "$INSTDIR\Porta.exe,0"
     WriteRegStr HKCU "${ARP}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${ARP}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -162,6 +193,9 @@ Section
     MessageBox MB_ICONSTOP "インストールできませんでした。空き容量と Porta の終了を確認してください。"
     Abort
   done:
+    ${If} $Updating == 1
+      ExecShell "open" "$INSTDIR\Porta.exe"
+    ${EndIf}
 SectionEnd
 
 Function un.onInit

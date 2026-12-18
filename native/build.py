@@ -17,6 +17,7 @@ import build_local as common
 import launcher
 import node_tools
 import sources
+from source_update import SourceUpdate
 from run import VERSION
 from win_tools import windows_tools
 
@@ -392,9 +393,14 @@ def main():
         if args.action in ("update", "installer"):
             raise RuntimeError(f"既存のビルドが見つかりません。PORTA_NATIVE_HOME を確認してください。{work}")
         raise RuntimeError(f"ビルドがありません。先に build を実行してください。{work}")
+    if args.action == "run":
+        provider = SourceUpdate(ROOT, work.parents[1]) if (ROOT / ".git").exists() else None
+        with launcher.exclusive(work / ".build.lock"):
+            candidate = launcher.start(binary, provider=provider)
+        if candidate:
+            provider.apply(candidate)
+        return
     with launcher.exclusive(work / ".build.lock"):
-        if args.action == "run":
-            return launcher.start(binary)
         receipt = None
         if args.action in ("update", "installer"):
             prepare_update(work, system)

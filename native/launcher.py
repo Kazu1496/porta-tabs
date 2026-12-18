@@ -1,5 +1,6 @@
 """The packaged launcher and source previews share one isolated profile per OS."""
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import platform
@@ -11,6 +12,8 @@ import tempfile
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "browser"))
 import workspace
+from updates import Updates
+from release_update import ReleaseUpdate
 
 
 def host():
@@ -74,27 +77,42 @@ def exclusive(path):
         yield
 
 
-def start(binary):
+def start(binary, *, provider=None):
     system = host()
     validate(binary, system)
     root = profile_dir(system)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    updates = Updates(provider) if provider else None
     with exclusive(root / ".launcher.lock"):
-        workspace.launch(binary, root / "tabs-profile")
+        try:
+            workspace.launch(binary, root / "tabs-profile", updates=updates)
+        except BaseException:
+            if updates:
+                updates.close(False)
+            raise
+        return updates.close(True) if updates else None
 
 
 def smoke():
     # Exercise bundled resources without opening a real or existing profile.
-    with tempfile.TemporaryDirectory() as directory, workspace.serve(True, shell=True) as origin:
-        profile = Path(directory).resolve() / "profile"
-        folder = workspace.sidebar.prepare(profile, origin, True, shell=True)
-        if not (folder / "tabbar.html").is_file() or not (folder / "panel.html").is_file():
-            raise RuntimeError("Porta UI が見つかりません。")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory).resolve()
+        updates = Updates(ReleaseUpdate(sys.platform, root / "Updates"))
+        extension = workspace.sidebar.extension_id(root / "porta-sidebar")
+        with workspace.serve(True, shell=True, updates=updates, extension_id=extension) as origin:
+            folder = workspace.sidebar.prepare(root / "profile", origin, True, shell=True, updates=updates)
+            config = (folder / "config.js").read_text(encoding="utf-8")
+            data = json.loads(config.removeprefix("const config = ").removesuffix(";"))
+            if (not (folder / "tabbar.html").is_file()
+                    or b'id="updateAction"' not in (folder / "panel.html").read_bytes()
+                    or data.get("updates") != updates.config()):
+                raise RuntimeError("Porta UI または更新機能が見つかりません。")
 
 
 def main():
     if sys.argv[1:] == ["--check-assets"]:
         return smoke()
+    step = "起動"
     try:
         system = host()
         if system == "win32":
@@ -102,9 +120,13 @@ def main():
             import ctypes
             if not ctypes.windll.kernel32.SetDllDirectoryW(None):
                 raise ctypes.WinError()
-        start(packaged(Path(sys.executable).resolve(), system))
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
-        message = f"Porta を起動できませんでした。\n{error}"
+        provider = ReleaseUpdate(system, profile_dir(system).parent / "Updates")
+        candidate = start(packaged(Path(sys.executable).resolve(), system), provider=provider)
+        if candidate:
+            step = "更新"
+            provider.apply(candidate)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        message = f"Porta を{step}できませんでした。\n{error}"
         if sys.platform == "win32":
             import ctypes
             ctypes.windll.user32.MessageBoxW(None, message, "Porta", 0x10)

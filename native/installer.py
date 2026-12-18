@@ -10,6 +10,7 @@ import sys
 import zipfile
 
 import launcher
+from updates import APP_VERSION
 
 HERE = Path(__file__).parent
 NSIS_URL = "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11.zip"
@@ -82,7 +83,7 @@ def windows(stage, app):
     shutil.copyfile(HERE / "assets/porta.ico", stage / "porta.ico")
     (stage / "remove.nsh").write_text(removal_list(app), encoding="utf-8-sig")
     # Use paths relative to the staging directory even for a Japanese source path.
-    subprocess.run([compiler(stage), "/INPUTCHARSET", "UTF8", "/V2", script.name], cwd=stage, check=True)
+    subprocess.run([compiler(stage), "/INPUTCHARSET", "UTF8", "/V2", f"/DPORTA_VERSION={APP_VERSION}", script.name], cwd=stage, check=True)
     return stage / "Porta-Setup-Windows-x64.exe"
 
 

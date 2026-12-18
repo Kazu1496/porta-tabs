@@ -1,12 +1,14 @@
 'use strict';
 
-function updateDetails({platform, packaged, uiId}) {
+function updateDetails({platform, packaged, uiId, updates}) {
   const os = platform === 'win32' ? 'Windows x64' : platform === 'darwin' ? 'macOS arm64' : 'Linux';
   const version = /^[0-9a-f]{12}$/.test(uiId) ? uiId : '不明';
-  const info = 'Porta 開発版 · ' + os + ' · ' + (packaged ? 'パッケージ版' : 'ソース版') +
+  const name = updates ? 'Porta v' + updates.version : 'Porta 開発版';
+  const info = name + ' · ' + os + ' · ' + (packaged ? 'パッケージ版' : 'ソース版') +
     '\nChromium 156.0.8078.80\nUI ID ' + version;
+  if (updates) return {info, intro:'', note:''};
   if (packaged && platform !== 'linux') return {
-    info, intro:'自動更新は未対応です。一時セッションの作業を保存して Porta を終了し、新しいソースのメニューで I を選びます。',
+    info, intro:'更新機能に接続できません。手動で更新する場合は Porta を終了し、新しいソースのメニューで I を選びます。',
     note:platform === 'win32' ? 'セットアップ画面で更新してください。保存したセッションは引き継がれます。' :
       '開いたディスクイメージから Porta.app を「アプリケーション」にドラッグして置き換えてください。'};
   if (packaged) return {info, intro:'自動更新は未対応です。Porta を終了し、新しい開発版を別のフォルダーに展開してください。',
@@ -18,7 +20,84 @@ function updateDetails({platform, packaged, uiId}) {
     note:'U を入力して Enter を押すと差分更新を開始します。自動試験が全7件合格すると Porta が開きます。'};
 }
 
-if (typeof module !== 'undefined') module.exports = {updateDetails};
+// All actions go through a per-launch capability. No release URLs, file names
+// or executable arguments are accepted from browser content.
+function updateView({state, message, target}, {channel}, platform) {
+  const source = channel === 'main';
+  const name = source ? 'GitHub · main' : 'GitHub Releases';
+  const exit = platform === 'darwin' ? '⌘Q で Porta を終了' : 'Porta の全ウィンドウを閉じて終了';
+  const apply = source ? '取得したコードで差分ビルドと自動試験を実行し、合格したら main を更新して再起動します。' :
+    '保存済みセッションを引き継いで再起動します。' +
+      (platform === 'darwin' ? '書き込み権限が必要な場合は DMG が開きます。' : '');
+  const views = {
+    idle: [name, source ? 'main の新しいコミットを確認します。未保存の変更は上書きしません。' :
+      'この OS 向けの正式版を確認します。プライベートリポジトリのため GitHub CLI へのログインが必要です。', 'check', '更新を確認'],
+    checking: ['更新を確認しています…', name, '', ''],
+    current: ['最新版を使用しています', name + ' に新しい更新はありません。', 'check', 'もう一度確認'],
+    available: ['更新があります', source ? '変更を取得します。この時点では作業フォルダーは変わりません。' :
+      'ダウンロード後、ファイルのサイズと SHA-256 を照合します。', 'download', source ? '変更を取得' : 'ダウンロード'],
+    downloading: [source ? '変更を取得しています…' : 'ダウンロードと検証中…', 'この画面を閉じても処理は続きます。', '', ''],
+    ready: ['更新の準備ができました', apply + ' 一時セッションの作業は終了前に保存してください。', 'schedule', '終了時に更新'],
+    scheduled: ['終了時の更新を予約しました', '作業を保存して ' + exit + 'してください。' + apply, 'cancel', '予約を取り消す'],
+    error: ['更新できませんでした', message, 'check', '再試行'],
+    offline: ['更新機能に接続できません', 'Porta を開き直すか、もう一度お試しください。', 'status', '再接続'],
+  };
+  const [title, description, action, button] = views[state];
+  return {title, description, action, button, target:state === 'error' ? '' : target};
+}
+
+function setupUpdates(settings, $) {
+  let timer, serial = 0;
+  const control = $('#updateAction'), section = $('#liveUpdate');
+  function pause() {
+    clearTimeout(timer);
+    ++serial;
+  }
+  function render(data) {
+    const view = updateView(data, config.updates, config.platform);
+    section.dataset.state = data.state;
+    $('#updateState').textContent = view.title;
+    $('#updateTarget').textContent = view.target || '';
+    $('#updateTarget').hidden = !view.target;
+    $('#updateMessage').textContent = view.description;
+    control.hidden = !view.action;
+    control.textContent = view.button;
+    control.disabled = false;
+    control.onclick = () => request(view.action);
+    $('#updateProgress').hidden = !!view.action;
+    control.classList.toggle('primary', view.action !== 'cancel');
+    if (!view.action) timer = setTimeout(() => request('status'), 650);
+  }
+  async function request(action) {
+    pause();
+    const ticket = serial;
+    control.disabled = true;
+    try {
+      const response = await fetch(config.origin + '/update', {
+        method:'POST', credentials:'omit', cache:'no-store', redirect:'error',
+        signal:AbortSignal.timeout(5000), body:config.updates.token + ':' + action,
+      });
+      if (ticket !== serial) return;
+      if (response.status === 409 && action !== 'status') return request('status');
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (ticket === serial) render(data);
+    } catch {
+      if (ticket === serial) render({state:'offline'});
+    }
+  }
+  settings.addEventListener('close', pause);
+  return {
+    pause,
+    show() {
+      section.hidden = !config.updates;
+      $('#manualUpdate').hidden = !section.hidden;
+      if (config.updates) request('status');
+    },
+  };
+}
+
+if (typeof module !== 'undefined') module.exports = {updateDetails, updateView};
 
 // Only the BrowserView instance with layout=b supports expanding the panel.
 // Section names, URLs and account data never appear in the frame signals.
@@ -35,7 +114,10 @@ function compactFrame({drawSaved, explain, move, reload}) {
   saved.append($('#savedList'), $('#newBookmark'));
   password.append($('#passwordStore'), $('#storeError'));
   const info = $('#buildInfo'), status = $('#copyStatus');
+  const live = setupUpdates(settings, $);
+  if (config.updates) $('#version').textContent = 'v' + config.updates.version;
   function showUpdate() {
+    live.show();
     const update = updateDetails(config);
     info.textContent = update.info;
     $('#updateIntro').textContent = update.intro;
@@ -56,6 +138,7 @@ function compactFrame({drawSaved, explain, move, reload}) {
   };
 
   function open(key) {
+    live.pause();
     for (const pane of panes) pane.hidden = pane.dataset.pane !== key;
     for (const item of nav) item.setAttribute('aria-pressed', String(item.dataset.settings === key));
     settings.setAttribute('aria-labelledby', key + 'Heading');
