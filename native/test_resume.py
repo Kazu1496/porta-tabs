@@ -146,7 +146,11 @@ class ResumeTest(unittest.TestCase):
                  build.launcher.workspace.engine_image(binary, system))
         image.parent.mkdir(exist_ok=True, parents=True)
         image.write_bytes(b'engine')
-        for name in build.sources.files(build.sources.WINDOWS_PATCHES):
+        for name, asset in build.sources.icons(build.sources.series(system)).items():
+            path = self.work / "src" / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_bytes(asset.read_bytes())
+        for name in build.sources.files(build.sources.series(system)):
             source = self.work / 'src' / name
             source.parent.mkdir(exist_ok=True, parents=True)
             source.write_bytes(b'patched')

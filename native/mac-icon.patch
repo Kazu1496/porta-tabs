@@ -1,0 +1,69 @@
+diff --git a/chrome/BUILD.gn b/chrome/BUILD.gn
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -670,8 +670,8 @@
+   }
+
+   bundle_data("chrome_app_icon") {
+-    sources = [ "app/theme/$branding_path_component/mac/app.icns" ]
+-    outputs = [ "{{bundle_resources_dir}}/{{source_file_part}}" ]
++    sources = [ "app/porta.icns" ]
++    outputs = [ "{{bundle_resources_dir}}/app.icns" ]
+   }
+
+   bundle_data("chrome_asset_catalog") {
+@@ -688,7 +688,6 @@
+     public_deps = [
+       ":chrome_app_icon",
+       ":chrome_app_strings",
+-      ":chrome_asset_catalog",
+       "//components/policy:chrome_manifest_bundle",
+     ]
+   }
+diff --git a/chrome/app/app-Info.plist b/chrome/app/app-Info.plist
+--- a/chrome/app/app-Info.plist
++++ b/chrome/app/app-Info.plist
+@@ -149,8 +149,6 @@
+ 	<string>${EXECUTABLE_NAME}</string>
+ 	<key>CFBundleIconFile</key>
+ 	<string>app.icns</string>
+-	<key>CFBundleIconName</key>
+-	<string>AppIcon</string>
+ 	<key>CFBundleIdentifier</key>
+ 	<string>${CHROMIUM_BUNDLE_ID}</string>
+ 	<key>CFBundleInfoDictionaryVersion</key>
+diff --git a/chrome/app/chrome_main_mac.mm b/chrome/app/chrome_main_mac.mm
+--- a/chrome/app/chrome_main_mac.mm
++++ b/chrome/app/chrome_main_mac.mm
+@@ -6,4 +6,6 @@
+
+ #import <Cocoa/Cocoa.h>
++
++#include <unistd.h>
+
+ #include <string>
+@@ -126,4 +128,24 @@
+
+ bool IsHelperAppLaunchedBySystemOrThirdPartyApplication() {
++  // The Dock can pin the visible browser inside Porta.app. A bare relaunch
++  // must go through Porta to start its local server and pick the right profile.
++  if (base::CommandLine::ForCurrentProcess()->argv().size() == 1) {
++    @autoreleasepool {
++      NSString* path = NSBundle.mainBundle.bundlePath;
++      NSString* suffix = @"/Contents/Frameworks/Chromium.app";
++      if ([path hasSuffix:suffix]) {
++        NSString* outer = [path substringToIndex:path.length - suffix.length];
++        NSBundle* app = [NSBundle bundleWithPath:outer];
++        if ([app.bundleIdentifier isEqualToString:@"io.porta.chromium.preview"] &&
++            [app.executablePath.lastPathComponent isEqualToString:@"Porta"]) {
++          const char* launcher = app.executablePath.fileSystemRepresentation;
++          execl(launcher, launcher, static_cast<char*>(nullptr));
++          return true;  // Do not start a default Chromium profile on failure.
++        }
++      }
++    }
++  }
++
++
+   // Gracefully exit if the system tried to launch the macOS notification helper
+   // app when a user clicked on a notification.

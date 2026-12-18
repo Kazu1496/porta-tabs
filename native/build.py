@@ -209,13 +209,19 @@ RECEIPT_SIZE = 3 * DIGEST_SIZE  # managed inputs, launcher, engine
 def build_inputs(work, system):
     # Only Porta's managed inputs are covered. A manual toolchain or upstream
     # change outside this set requires an explicit build (menu option 2).
-    patches = sources.WINDOWS_PATCHES if system == "win32" else sources.PATCHES
+    patches = sources.series(system)
     digest = hashlib.sha256()
     for value in ("v1", identity(system), VERSION, common.DEPOT, gn_args(system)):
         digest.update(value.encode("ascii") + b"\0")
     try:
         for patch in patches:
             digest.update(patch.name.encode() + b"\0" + hashlib.sha256(patch.read_bytes()).digest())
+        for name, asset in sources.icons(patches).items():
+            path = work / "src" / name
+            content = asset.read_bytes()
+            if path.is_symlink() or path.read_bytes() != content:
+                return None
+            digest.update(name.encode() + b"\0" + hashlib.sha256(content).digest())
         for name in sources.files(patches):
             path = work / "src" / name
             if path.is_symlink() or not path.is_file():
@@ -351,17 +357,20 @@ def check(work, binary, system, *, npm, worker_only=False, crx=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["doctor", "build", "update", "test", "run", "passkey", "package", "check-patches"])
+    parser.add_argument("action", choices=["doctor", "build", "update", "test", "run", "passkey", "package", "installer", "check-patches"])
     parser.add_argument("--home", type=Path, default=os.environ.get("PORTA_NATIVE_HOME"))
     parser.add_argument("--jobs", type=int, help="Maximum parallel build jobs")
     parser.add_argument("--resume", action="store_true", help="Require an existing build directory")
     parser.add_argument("--worker-only", action="store_true", help="Retry AC07-07 only")
     parser.add_argument("--crx", type=Path, help="Local reviewed 1Password package for test or update")
+    parser.add_argument("--open-installer", action="store_true", help="Open the newly built installer")
     args = parser.parse_args()
+    if args.open_installer and args.action != "installer":
+        parser.error("--open-installer requires installer")
     if args.worker_only and args.action != "test":
         parser.error("--worker-only requires test")
-    if args.crx and args.action not in ("test", "update"):
-        parser.error("--crx requires test or update")
+    if args.crx and args.action not in ("test", "update", "installer"):
+        parser.error("--crx requires test, update or installer")
     if args.action == "check-patches":
         return sources.verify()
     if args.jobs is not None and args.jobs < 1:
@@ -380,14 +389,14 @@ def main():
             return
         claim(work, system)
     elif not owned(work, system):
-        if args.action == "update":
+        if args.action in ("update", "installer"):
             raise RuntimeError(f"既存のビルドが見つかりません。PORTA_NATIVE_HOME を確認してください。{work}")
         raise RuntimeError(f"ビルドがありません。先に build を実行してください。{work}")
     with launcher.exclusive(work / ".build.lock"):
         if args.action == "run":
             return launcher.start(binary)
         receipt = None
-        if args.action == "update":
+        if args.action in ("update", "installer"):
             prepare_update(work, system)
             reuse = can_reuse(work, binary, system)
             if not reuse:
@@ -395,12 +404,23 @@ def main():
         with node_tools.use(work, system) as npm:
             if args.action == "build":
                 receipt = compile_browser(work, system, args.jobs, paths)
-            elif args.action == "update":
+            elif args.action in ("update", "installer"):
                 if reuse:
                     print("前回の試験に合格したブラウザと一致しました。再ビルドを省き、自動試験を実行します。")
                 else:
                     with build_environment(work, system, paths):
                         receipt = rebuild(work, system, args.jobs or (2 if system == "win32" else None))
+                if args.action == "installer":
+                    import bundle
+                    check_staged = partial(check, npm=npm, crx=args.crx)
+                    output = bundle.package(work, system, LABEL[system], check_staged, setup=True)
+                    record_engine(work, receipt)
+                    if args.open_installer:
+                        if system == "win32":
+                            os.startfile(str(output))
+                        else:
+                            subprocess.run(["open", output], check=True)
+                    return
                 print("Porta AC07 BEGIN", flush=True)
                 print("Porta engine " + ("reused" if reuse else "rebuilt"), flush=True)
             elif args.action == "passkey":

@@ -16,6 +16,8 @@ def actions(system):
         "3": ("自動試験 7 件（ビルドなし）", ACCEPT),
         "R": ("1Password 拡張の再試験だけ（ビルドなし）", (*ACCEPT, "--worker-only")),
         "5": ("1Password のパスキーを手動確認（別プロファイル）", (BUILD, "passkey")),
+        "I": ("アプリをインストール（差分更新・テスト後にセットアップを開く）",
+              (BUILD, "installer", "--open-installer")),
         "1": ("開発環境を確認", (BUILD, "doctor")),
         "2": ("ビルドとテスト", (BUILD, "build")),
         "6": ("パッケージ作成と再テスト", (BUILD, "package")),
@@ -36,6 +38,8 @@ def main():
     for key, (label, _) in items.items():
         if key == "3":
             print("\n動作確認")
+        if key == "I":
+            print("\nインストール")
         if key == "1":
             print("\n開発ツール")
         print(f"  [{'Enter / 4' if key == '4' else key}]  {label}")

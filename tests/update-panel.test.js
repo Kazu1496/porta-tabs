@@ -20,6 +20,10 @@ for (const [platform, name, file] of [
       assert.ok(existsSync(resolve(__dirname, '..', result.file)));
       assert.match(result.note, /U .*Enter.*全7件合格/);
     }
+    if (packaged && file) {
+      assert.match(result.intro, /メニューで I/);
+      assert.match(result.note, platform === 'win32' ? /セットアップ/ : /Porta\.app/);
+    }
     if (packaged) assert.match(result.intro, /自動更新は未対応/);
   });
 }

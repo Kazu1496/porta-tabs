@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 
+import installer
 import launcher
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,9 +21,9 @@ def resources():
     yield from launcher.workspace.sidebar.ASSETS.values()
 
 
-def freeze(stage, system):
+def freeze(stage, system, python=None):
     win = system == "win32"
-    command = [sys.executable, "-m", "PyInstaller", "--onedir", "--windowed", "--noupx",
+    command = [python or sys.executable, "-m", "PyInstaller", "--onedir", "--windowed", "--noupx",
                "--name", "Porta", "--paths", ROOT / "browser",
                "--icon", ROOT / "native/assets" / ("porta.ico" if win else "porta.icns")]
     if system == "darwin":
@@ -41,13 +42,14 @@ def smoke(exe):
     print("PASS packaged Porta home, sidebar and session tab resources")
 
 
-def package(work, system, label, check):
+def package(work, system, label, check, *, setup=False):
     src = work / "src"
     out = src / "out/Porta"
     win = system == "win32"
     with tempfile.TemporaryDirectory(dir=work, prefix="staging-") as tmp:
         stage = Path(tmp)
-        app, exe = freeze(stage, system)
+        python = installer.packaging_python(stage, system) if setup else None
+        app, exe = freeze(stage, system, python)
         if win:
             # Use the same runtime manifest and archiver as Chromium's installer.
             extractor = src / "third_party/lzma_sdk/bin/host_platform/7za.exe"
@@ -61,8 +63,14 @@ def package(work, system, label, check):
             info.write_bytes(plistlib.dumps(plist))
             subprocess.run(["codesign", "--force", "--sign", "-", app], check=True)
             subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        installer.verify_icons(exe, system)
         smoke(exe)
         check(work, launcher.packaged(exe, system), system)
+        if setup:
+            artifact = installer.create(stage, app, system)
+            output = artifact.replace(work / artifact.name)
+            print("インストーラーを作成しました。", output, flush=True)
+            return output
         archive = stage / f"Porta-Native-{label}.zip"
         if win:
             shutil.make_archive(str(archive.with_suffix("")), "zip", app.parent, app.name)
