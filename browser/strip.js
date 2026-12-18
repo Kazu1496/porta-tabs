@@ -20,6 +20,7 @@
   const lastActive = new Map();
   const sessionLines = new Map();
   const membership = new Map();
+  let selection = 0;
   let reload, savedRead, stateRead, selectedRow, bound = {};
   let compact = false;
   let editor, layout, session;
@@ -160,16 +161,20 @@
     button.append(mini, element('span', 'siteTitle', label.replace('一時セッション · ', '一時 · ')),
       element('span', 'tabCount', String(row.tabs.length)));
     button.onclick = async () => {
+      // Re-selecting the active session emits no activation event, but
+      // still supersedes any earlier click awaiting a tab lookup.
+      const ticket = ++selection;
       // A surviving row may outlive its original tab and its last selection.
       const id = lastActive.get(row.tabId) ??
         row.tabs.reduce((a,b) => b.lastAccessed > a.lastAccessed ? b : a).id;
+      const currentRequest = () => ticket === selection && membership.get(id) === row;
       if (row.known) {
-        await PortaSessions.focus(chrome.tabs, windowId, row.tabId, id,
-          () => membership.get(id) === row).catch(() => reload());
+        await PortaSessions.focus(chrome.tabs, windowId, row.tabId, id, currentRequest)
+          .catch(() => { if (currentRequest()) return reload(); });
       } else {
         const list = PortaSessions.group(await chrome.tabs.query({windowId}), windowId);
         const next = list.find(s => s.tabId === row.tabId)?.tabs[0];
-        if (next && !next.active) await chrome.tabs.update(next.id, {active:true}).catch(() => reload());
+        if (next && !next.active && currentRequest()) await chrome.tabs.update(next.id, {active:true}).catch(() => reload());
       }
     };
     line.append(button);
@@ -354,6 +359,7 @@
   // The window already supplied authoritative session membership. Selection
   // changes within the same group need no storage lookup or list redraw.
   function activate(tab) {
+    ++selection;
     const row = membership.get(tab.id);
     const previous = selectedRow;
     selectedRow = row;
@@ -607,7 +613,7 @@
           row.tabs.sort((a, b) => a.index - b.index);
           orderSession(row);
         },
-        invalidate() { ++revision; setSelection(); },
+        invalidate() { ++revision; ++selection; setSelection(); },
         update(tab, change) {
           // Home sets its title only after both Cookie probes succeeded.
           if (('title' in change || 'url' in change) && (!bound.a || !bound.b)) reload();

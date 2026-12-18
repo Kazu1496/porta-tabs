@@ -35,6 +35,7 @@ PROOFS = {
     "bar": ["PASS local favicon cache", *BAR_BATCHES,
             "PASS centered settings", "PASS update instructions and version-only copy",
             "PASS section-local +", "PASS child request checks only the active tab",
+            "PASS rapid reselection keeps the requested session and tab",
             "PASS close ignores stale replies after reselection and window transfer",
             "PASS horizontal session tabs"],
     "kit": ["PASS kit: simulated A → B signature, cookie verdict " + state

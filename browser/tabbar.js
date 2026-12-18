@@ -50,6 +50,9 @@
   async function act(id, action, destination) {
     const session = membership.get(id);
     if (!session || session.tabId !== selected) return;
+    // A click on the selected tab also cancels an earlier pending action,
+    // even though Chromium will not emit an activation in that case.
+    if (action === 'open') ++revision;
     const ticket = revision;
     const tabs = session.tabs, i = tabs.findIndex(t => t.id === id);
     const source = tabs[i];

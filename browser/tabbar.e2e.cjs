@@ -203,6 +203,30 @@ async function run() {
     await session('仕事用').click();
     await selected(titles[2]);
     const tabWindow = host.locator('[name=tabbar]');
+    // Click away and immediately click back while the first lookup is
+    // delayed. Clicking the already active row emits no onActivated event.
+    for (const [frame, first, last] of [
+      [panel, '[data-slot=a] .siteName', '[data-slot=b] .siteName'],
+      [tabWindow, '.tab:first-child .open', '.active .open'],
+    ]) {
+      await frame.evaluate(async (el, [first, last]) => {
+        const win = el.contentWindow, api = win.chrome.tabs, get = api.get;
+        const held = Promise.withResolvers();
+        api.get = async id => {
+          api.get = get;
+          const result = await get(id);
+          await held.promise;
+          return result;
+        };
+        const initial = win.document.querySelector(first).onclick();
+        if (api.get !== get) throw Error('Expected a live tab lookup');
+        await win.document.querySelector(last).onclick();
+        held.resolve();
+        await initial;
+      }, [first, last]);
+      assert.equal((await list()).find(t => t.active).id, ids[2], first);
+    }
+    console.log('PASS rapid reselection keeps the requested session and tab');
     const stats = () => tabWindow.evaluate(el => el.contentWindow.viewStats);
     const beforeAdd = await stats();
     await bar.locator('#add').click();
