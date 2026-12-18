@@ -57,4 +57,6 @@ docker compose run --rm --build unit
 
 [受け入れ基準と実行方法](docs/acceptance.md) に、Linux の共通 UI・標準 Chrome での対照試験、Windows と Mac の独自ビルドの試験、実機での確認項目をまとめています。公式拡張の起動確認と実際の保管庫での認証は別々に判定します。
 
+配布用の署名環境は Windows・Mac の起動メニューで **C** を押すと確認できます。[証明書の準備とアプリ配布までの作業](docs/signing.md) を参照してください。
+
 開発用 ZIP は [各 OS でのパッケージ手順](native/README.md#開発用-zip-を作る) から作成します。署名済み配布版のアプリ内更新は未実装です。

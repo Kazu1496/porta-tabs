@@ -18,7 +18,8 @@ def actions(system):
         "5": ("1Password のパスキーを手動確認（別プロファイル）", (BUILD, "passkey")),
         "1": ("開発環境を確認", (BUILD, "doctor")),
         "2": ("ビルドとテスト", (BUILD, "build")),
-        "6": ("パッケージ作成と再テスト", (BUILD, "package")),
+        "6": ("開発用パッケージ作成と再テスト", (BUILD, "package")),
+        "C": ("配布用の署名環境を確認（読み取りのみ）", ("native/signing.py",)),
     }
     if system == "win32":
         items["S"] = ("Windows 開発ツールのセットアップ", ("native/win_tools.py",))

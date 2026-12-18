@@ -33,6 +33,7 @@ class LauncherTests(unittest.TestCase):
                 "1": [build, "doctor"],
                 "2": [build, "build"],
                 "6": [build, "package"],
+                "c": ["native/signing.py"],
             }
             if system == "win32":
                 cases["s"] = ["native/win_tools.py"]
@@ -56,7 +57,7 @@ class LauncherTests(unittest.TestCase):
         self.choose("linux", [], 1)[0].assert_not_called()
 
     def test_failure_is_propagated_without_retry_or_open(self):
-        for key in ("U", "3", "R", "2", "4", "B", "S"):
+        for key in ("U", "3", "R", "2", "4", "B", "S", "C"):
             with self.subTest(key=key):
                 run, _ = self.choose("win32", [key], 23)
                 run.assert_called_once()

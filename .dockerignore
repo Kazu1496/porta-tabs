@@ -32,3 +32,9 @@
 **/__pycache__
 **/.DS_Store
 **/.env*
+**/*.pfx
+**/*.p12
+**/*.p8
+**/*.key
+**/*.pem
+**/*.provisionprofile

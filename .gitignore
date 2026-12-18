@@ -5,3 +5,10 @@ node_modules/
 out/
 /.porta-deps-retired-*/
 .venv/
+# Keep developer signing material out of source archives.
+*.pfx
+*.p12
+*.p8
+*.key
+*.pem
+*.provisionprofile
