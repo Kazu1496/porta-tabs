@@ -1,6 +1,7 @@
 import http.client
 from pathlib import Path
 import queue
+import sys
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -9,6 +10,33 @@ import frame_test
 
 
 class FrameTest(unittest.TestCase):
+    def test_windows_startup_failure_is_redacted_and_closes_diagnostics(self):
+        for status, output, location in (
+            (2147483651, b'[14:12:FATAL:chrome\\browser\\example.cc:123] private https://secret', 'example.cc:123'),
+            (-2147483645, b'unrelated private data', None),
+        ):
+            with self.subTest(status=status), patch.object(sys, 'platform', 'win32'), \
+                    patch.object(frame_test.subprocess, 'Popen') as start:
+                def launch(command, *, stderr):
+                    self.assertEqual(command.count('--log-level=3'), 1)
+                    self.assertNotIn('--no-sandbox', command)
+                    self.assertFalse(any(str(s).startswith('--enable-logging') for s in command))
+                    stderr.write(output)
+                    proc = start.return_value.__enter__.return_value
+                    proc.returncode = proc.poll.return_value = status
+                    return start.return_value
+                start.side_effect = launch
+                with self.assertRaisesRegex(RuntimeError, 'stopped at startup.*0x80000003') as caught:
+                    frame_test.check(Path('test-browser'))
+                message = str(caught.exception)
+                if location:
+                    self.assertIn(location, message)
+                else:
+                    self.assertNotIn('停止箇所', message)
+                self.assertNotRegex(message, r'private|secret|chrome|test-browser|porta-tabs-')
+                self.assertTrue(start.call_args.kwargs['stderr'].closed)
+                start.assert_called_once()
+
     def test_observe_only_the_first_cookie_and_session_row_events(self):
         proc = Mock(**{'poll.return_value': None})
         events = queue.Queue()

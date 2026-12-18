@@ -1,4 +1,5 @@
 """Exercise packaging boundaries without a user's build or desktop profile."""
+import hashlib
 from pathlib import Path
 import os
 import plistlib
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import build
@@ -80,6 +82,90 @@ class InstallerTest(unittest.TestCase):
                     installer.verify_icons(exe, "win32")
                 shutil.copyfile(installer.HERE / "assets/porta.ico", path)
 
+    def test_only_engine_gets_chromium_install_capabilities(self):
+        exe = self.root / "Porta.exe"
+        engine = self.root / "engine"
+        engine.mkdir()
+        (engine / "chrome.exe").touch()
+        # Windows capability SIDs derive from the uppercase UTF-16 name.
+        expected = [self.root / "System32/icacls.exe", engine]
+        for name in ("chromeInstallFiles", "lpacChromeInstallFiles"):
+            digest = hashlib.sha256(name.upper().encode("utf-16-le")).digest()
+            suffix = "-".join(map(str, struct.unpack("<8I", digest)))
+            expected += ["/grant", f"*S-1-15-3-1024-{suffix}:(OI)(CI)(RX)"]
+        with patch.dict(os.environ, SystemRoot=str(self.root)), patch.object(subprocess, "run") as run:
+            run.return_value.returncode = 0
+            launcher.prepare_windows_engine(exe)
+            self.assertEqual(run.call_args.args[0], [*expected, "/q"])
+            self.assertEqual(run.call_args.kwargs["stdout"], subprocess.DEVNULL)
+            run.return_value.returncode = 5
+            with self.assertRaisesRegex(RuntimeError, "icacls 5"):
+                launcher.prepare_windows_engine(exe)
+
+    @unittest.skipIf(sys.platform == "win32", "Creating symlinks may require elevation")
+    def test_engine_access_refuses_missing_or_redirected_runtime(self):
+        profile = self.root / "profile"
+        profile.mkdir()
+        (profile / "chrome.exe").touch()
+        with patch.object(subprocess, "run") as run:
+            for kind in ("missing", "redirected"):
+                if kind == "redirected":
+                    (self.root / "engine").symlink_to(profile, target_is_directory=True)
+                with self.subTest(kind=kind), self.assertRaisesRegex(RuntimeError, "engine"):
+                    launcher.prepare_windows_engine(self.root / "Porta.exe")
+            run.assert_not_called()
+
+    def test_windows_setup_prepares_new_payload_before_swap_without_opening_profile(self):
+        script = (installer.HERE / "setup.nsi").read_text(encoding="utf8")
+        prepare = script.index('ExecWait \'"$Pending\\Porta.exe" --prepare-install\' $0')
+        swap = script.index('Rename "$INSTDIR" "$Previous"')
+        self.assertLess(script.index('File /r "dist\\Porta\\*"'), prepare)
+        self.assertIn("IfErrors fail\n  StrCmp $0 0 0 fail", script[prepare:swap])
+        exe = self.root / "Porta.exe"
+        with patch.object(launcher, "host", return_value="win32"), patch("ctypes.windll", create=True), \
+                patch.object(sys, "executable", str(exe)), patch.object(sys, "argv", [str(exe), "--prepare-install"]), \
+                patch.object(launcher, "prepare_windows_engine") as access, patch.object(launcher, "smoke") as smoke, \
+                patch.object(launcher, "profile_dir") as profile, patch.object(launcher, "start") as start:
+            launcher.main()
+            access.assert_called_once_with(exe)
+            smoke.assert_called_once_with()
+            access.side_effect = RuntimeError("icacls 5")
+            with self.assertRaises(SystemExit) as stopped:
+                launcher.main()
+            self.assertEqual(stopped.exception.code, 1)
+            smoke.assert_called_once_with()
+            profile.assert_not_called()
+            start.assert_not_called()
+
+    def test_only_development_zip_reapplies_access_on_launch(self):
+        def freeze(stage, *args):
+            app = stage / "dist/Porta"
+            app.mkdir(parents=True)
+            (app / "Porta.exe").touch()
+            (stage / "Chrome-bin").mkdir()
+            (stage / "Chrome-bin/chrome.exe").touch()
+            return app, app / "Porta.exe"
+
+        with patch.object(bundle, "freeze", side_effect=freeze), patch.object(subprocess, "run"), \
+                patch.object(installer, "verify_icons"), patch.object(bundle, "smoke"), \
+                patch.object(launcher, "prepare_windows_engine") as access:
+            bundle.package(self.root, "win32", "Windows-x64", lambda *args: None)
+            access.assert_called_once()
+        with zipfile.ZipFile(self.root / "Porta-Native-Windows-x64.zip") as archive:
+            archive.extractall(self.root)
+        exe = self.root / "Porta/Porta.exe"
+        with patch.object(launcher, "host", return_value="win32"), patch("ctypes.windll", create=True), \
+                patch.object(sys, "executable", str(exe)), patch.object(sys, "argv", [str(exe)]), \
+                patch.object(launcher, "prepare_windows_engine") as access, \
+                patch.object(launcher, "profile_dir", return_value=self.root / "profile"), \
+                patch.object(launcher, "start", return_value=None) as start:
+            launcher.main()
+            access.assert_called_once_with(exe)
+            (exe.parent / ".porta-portable").unlink()
+            launcher.main()
+            access.assert_called_once()
+            self.assertEqual(start.call_count, 2)
+
     def test_mac_rejects_old_icon_or_asset_catalog_override(self):
         exe = self.root / "Porta.app/Contents/MacOS/Porta"
         engine = launcher.packaged(exe, "darwin")
@@ -142,9 +228,13 @@ class InstallerTest(unittest.TestCase):
             (stage / "Chrome-bin").mkdir()
             return app, app / "Porta.exe"
 
-        for step in ("icons", "smoke", "check", "create"):
+        stages = ["icons", "smoke", "access", "check", "create"]
+        for step in stages:
+            calls = []
+
             def gate(name):
                 def call(*args):
+                    calls.append(name)
                     if step == name:
                         raise RuntimeError(step)
                 return call
@@ -153,9 +243,11 @@ class InstallerTest(unittest.TestCase):
                     patch.object(bundle, "freeze", side_effect=freeze), patch.object(subprocess, "run"), \
                     patch.object(installer, "verify_icons", side_effect=gate("icons")), \
                     patch.object(bundle, "smoke", side_effect=gate("smoke")), \
+                    patch.object(launcher, "prepare_windows_engine", side_effect=gate("access")), \
                     patch.object(installer, "create", side_effect=gate("create")) as create:
                 with self.assertRaisesRegex(RuntimeError, step):
                     bundle.package(self.root, "win32", "Windows-x64", gate("check"), setup=True)
+                self.assertEqual(calls, stages[:stages.index(step) + 1])
                 self.assertEqual(create.call_count, int(step == "create"))
                 self.assertEqual(list(self.root.iterdir()), [previous])
                 self.assertEqual(previous.read_bytes(), b"previous")

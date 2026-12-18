@@ -28,6 +28,16 @@ Windows x64 と Apple シリコン Mac を対象に、各 OS 上で独自 Chromi
 
 インストーラーの作成にはネット接続が必要です。PyInstaller がないときは一時仮想環境に導入し、Windows 用の NSIS 3.11 は ZIP の SHA-256 を照合して使います。`native/build.py installer` は作成だけを行います。検証対象の公式拡張を手元に保存済みの場合は、Windows では展開先から `py -3 -X utf8 -B native\build.py installer --open-installer --crx "C:\path\official.crx"` を実行できます。拡張の照合は毎回行います。
 
+### Windows で展開後に「Porta stopped at startup」と表示される場合
+
+アイコンと UI の検査に合格してから、配布用の `engine\chrome.exe` が終了する場合の手順です。終了コード 2147483651（0x80000003）だけでは原因を特定できません。
+
+1. Porta を終了し、修正版を別フォルダーに展開します。既存のビルド先とプロファイルは残します。
+2. 新しい **Porta.cmd** で **I** を選びます。作成中のブラウザに対して `PASS Porta Windows AppContainer access (engine)` が出た後、起動テストが続きます。既存のビルドは再利用し、必要に応じて差分ビルドを行います。
+3. もう一度停止する場合は、上記の PASS 行の有無と最後の `[Porta frame]` 行を確認します。Chromium が FATAL を出力した場合はファイル名と行番号を表示します。個人情報を含む可能性がある生ログやクラッシュダンプは共有しないでください。
+
+Chromium の展開時にはビルド先のアクセス権が引き継がれません。作成中の検査とセットアップで、それぞれ展開した engine フォルダーに Chromium 標準の 2 つの AppContainer 用の読み取り・実行権限を設定します。開発用 ZIP は展開後の起動時に設定します。保存済みのセッションや 1Password のプロファイルの権限は変更しません。設定に失敗した場合は処理を中止します。サンドボックスの無効化や管理者権限での再実行は不要です。
+
 ## Porta から更新する
 
 この機能を初めて使うときは対応版を一度導入します。以前の Git 版は main で `git pull --ff-only origin main` を実行し、起動メニューの **U** で更新してください。インストール版への移行は **I** です。メニュー **U** と **I** は手元にあるソースを使います。

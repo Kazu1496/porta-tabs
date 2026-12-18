@@ -67,6 +67,9 @@ def package(work, system, label, check, *, setup=False):
             subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
         installer.verify_icons(exe, system)
         smoke(exe)
+        if win:
+            launcher.prepare_windows_engine(exe)
+            print("PASS Porta Windows AppContainer access (engine)", flush=True)
         check(work, launcher.packaged(exe, system), system)
         if setup:
             artifact = installer.create(stage, app, system)
@@ -75,6 +78,7 @@ def package(work, system, label, check, *, setup=False):
             return output
         archive = stage / f"Porta-Native-{label}.zip"
         if win:
+            (app / ".porta-portable").touch()
             shutil.make_archive(str(archive.with_suffix("")), "zip", app.parent, app.name)
         else:
             subprocess.run(["ditto", "-c", "-k", "--keepParent", app, archive], check=True)
