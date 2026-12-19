@@ -128,6 +128,9 @@ def verify():
         originals = assemble(clean, patches=combined)
         subprocess.run([sys.executable, "-X", "utf8", "-B", Path(__file__).with_name("check_acl.py"),
                         clean / "testing/scripts/common.py"], check=True)
+        if sys.platform == "linux":
+            subprocess.run([sys.executable, "-B", NATIVE.parent / "browser/startup_frame_test.py",
+                            clean / "chrome/browser/ui/views/frame/browser_view.cc"], check=True)
         # Reconstruct each supported predecessor without touching a user's checkout.
         for version, patches in (("saved", [STARTUP]), ("compact", [STARTUP, SAVED]),
                                  ("classic", [STARTUP, SAVED, HERE / "compact-frame.patch"])):
