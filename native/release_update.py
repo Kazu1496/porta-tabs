@@ -1,4 +1,4 @@
-"""User-approved updates from the private Porta repository's stable releases."""
+"""User-approved updates from the Porta repository's stable releases."""
 import ctypes
 from dataclasses import dataclass
 import hashlib
@@ -12,6 +12,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from updates import APP_VERSION, REPOSITORY, UpdateError
 
@@ -69,10 +72,59 @@ def github_cli():
         exe = Path(folder) / name
         if exe.is_file() and os.access(exe, os.X_OK):
             return exe
-    raise UpdateError("GitHub CLI が見つかりません。導入後に gh auth login を実行し、Porta を開き直してください。")
+    raise UpdateError("公開版の取得が制限されています。公開状況やアクセス制限を確認してください。認証には GitHub CLI と gh auth login が必要です。")
+
+
+class AssetRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow only HTTPS redirects to GitHub's asset hosts, without credentials."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlsplit(newurl)
+        if (req.get_header("Accept") != "application/octet-stream" or target.scheme != "https"
+                or target.netloc not in {"release-assets.githubusercontent.com", "objects.githubusercontent.com"}):
+            raise UpdateError(INVALID)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def github(endpoint, limit, output=None):
+    # Public installations need no CLI, credentials or local Git checkout.
+    binary = output is not None
+    expected = r"/assets/[1-9][0-9]*" if binary else "/latest"
+    if not re.fullmatch(re.escape(PREFIX) + expected, endpoint):
+        raise UpdateError(INVALID)
+    req = urllib.request.Request("https://api.github.com/" + endpoint, headers={
+        "Accept": "application/octet-stream" if binary else "application/vnd.github+json",
+        "User-Agent": "Porta/" + APP_VERSION,
+    })
+    try:
+        response = urllib.request.build_opener(AssetRedirect).open(req, timeout=60 if binary else 30)
+    except urllib.error.HTTPError as error:
+        # Only a private or rate-limited GitHub API request can need the
+        # previous signed-in CLI transport. Never replay a partial download.
+        with error:
+            if error.url == req.full_url and error.code in (403, 404, 429):
+                return github_authenticated(endpoint, limit, output)
+        raise UpdateError("GitHub で配布状況を確認できませんでした。") from None
+    except urllib.error.URLError:
+        raise UpdateError("GitHub に接続できません。ネットワークを確認してください。") from None
+    with response:
+        if response.status != 200:
+            raise UpdateError(INVALID)
+        if not binary:
+            raw = response.read(limit + 1)
+            if len(raw) > limit:
+                raise UpdateError(INVALID)
+            return json.loads(raw)
+        remaining = limit
+        while chunk := response.read(min(256 * 1024, remaining + 1)):
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise UpdateError(INVALID)
+            output.write(chunk)
+        if remaining:
+            raise UpdateError(INVALID)
+
+
+def github_authenticated(endpoint, limit, output=None):
     # Let gh handle the private repo, authentication and asset redirects. Never
     # put a token into the browser, a URL, a command-line argument or a log.
     binary = output is not None

@@ -31,7 +31,7 @@ function updateView({state, message, target}, {channel}, platform) {
       (platform === 'darwin' ? '書き込み権限が必要な場合は DMG が開きます。' : '');
   const views = {
     idle: [name, source ? 'main の新しいコミットを確認します。未保存の変更は上書きしません。' :
-      'この OS 向けの正式版を確認します。プライベートリポジトリのため GitHub CLI へのログインが必要です。', 'check', '更新を確認'],
+      'この OS 向けの正式版を GitHub Releases で確認します。', 'check', '更新を確認'],
     checking: ['更新を確認しています…', name, '', ''],
     current: ['最新版を使用しています', name + ' に新しい更新はありません。', 'check', 'もう一度確認'],
     available: ['更新があります', source ? '変更を取得します。この時点では作業フォルダーは変わりません。' :

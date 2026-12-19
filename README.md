@@ -8,14 +8,14 @@ Porta は、同じサイトの複数アカウントを 1 つのウィンドウ�
 
 ## インストール
 
-[GitHub Releases の最新版](https://github.com/Kazu1496/porta-tabs/releases/latest) を開き、**Assets** でお使いの OS のファイルを確認してください。非公開リポジトリのため、閲覧権限のある GitHub アカウントが必要です。
+[GitHub Releases の最新版](https://github.com/Kazu1496/porta-tabs/releases/latest) を開き、**Assets** でお使いの OS のファイルを確認してください。リポジトリが非公開の場合は、アクセス権のあるアカウントで GitHub にサインインしてください。
 
 | 環境 | Assets で探すファイル | インストールと起動 |
 | --- | --- | --- |
 | Windows 11 x64 | `Porta-Setup-Windows-x64.exe` | 通常権限でセットアップを実行し、スタートメニューから Porta を開きます。 |
 | Mac（Apple シリコン） | `Porta-macOS-arm64.dmg` | ディスクイメージを開き、`Porta.app` を「アプリケーション」にコピーして起動します。 |
 
-**対象のファイルが見当たらない場合**は、配布を待つか、[ソースからビルド](#ソースからビルドする)してください。`Source code (zip)` に実行ファイルは含まれません。Windows のインストーラーはリリース公開後に作成・検証されるため、添付まで時間がかかることがあります。
+**対象のファイルが見当たらない場合**は、配布を待つか、[ソースからビルド](#ソースからビルドする)してください。`Source code (zip)` に実行ファイルは含まれません。正式版の公開からインストーラーの添付まで時間がかかることがあります。
 
 > [!IMPORTANT]
 > 個人利用向けのビルドです。Windows の発行元署名と Mac の Developer ID 署名・公証はありません。OS のセキュリティ警告が出たら実行を中止し、保護機能は有効なままにしてください。
@@ -55,7 +55,7 @@ Porta は、同じサイトの複数アカウントを 1 つのウィンドウ�
 
 ## アップデート
 
-**インストール版**は、現在より新しい正式リリースに対象 OS の配布ファイルがあるときに更新できます。初回は [GitHub CLI](https://cli.github.com/) を導入し、ターミナルで `gh auth login --hostname github.com` を実行して、このリポジトリを読めるアカウントでログインします。
+**インストール版**は、現在より新しい正式リリースに対象 OS の配布ファイルがあるときに更新できます。このソースからビルドしたアプリは、公開リリースを GitHub へのログインなしで取得できます。v0.7.2 以前のインストール版や、非公開リポジトリからの取得には [GitHub CLI](https://cli.github.com/) と `gh auth login --hostname github.com` が必要です。
 
 1. サイドバーの **アップデート → 更新を確認** を選びます。
 2. 新しいバージョンが表示されたら **ダウンロード** を押します。Porta がファイルサイズと SHA-256 を照合します。
@@ -85,7 +85,7 @@ Porta は、同じサイトの複数アカウントを 1 つのウィンドウ�
 ### テストと配布
 
 - **ネイティブ版** — 既存ビルドはメニュー **3** で自動試験 7 件を実行できます。結果は `out/acceptance/index.html` に保存されます。実際の 1Password 保管庫でのパスキー認証は、メニュー **5** の専用プロファイルで確認します。[受け入れ基準](docs/acceptance.md) · [メニュー一覧](native/README.md#メニュー)
-- **Windows の配布** — [Porta Windows installer](https://github.com/Kazu1496/porta-tabs/actions/workflows/windows-release.yml) が、セルフホストランナーで最新の正式版のタグからビルドし、同梱ブラウザの試験後に EXE を添付します。[ランナーの起動と再実行](native/README.md#windows-のインストーラーを自動配布する)
+- **Windows の配布** — 公開リポジトリでは、管理者が[正式版のタグからインストーラーを作成](native/README.md#手動で配布する場合と-mac-版)し、検証後に Releases へ添付します。個人 PC のセルフホストランナーは公開リポジトリに接続しないでください。
 - **Linux・WSL** — [WSL の検証手順](tests/partitions/WSL.md) と [Docker の手順](docs/docker.md) を参照してください。Windows・Mac のネイティブ版を起動するために WSL や Docker は必要ありません。
 
 Docker で単体テストだけを実行する場合は、リポジトリ直下で次のコマンドを使います。
@@ -93,3 +93,7 @@ Docker で単体テストだけを実行する場合は、リポジトリ直下�
 ```sh
 docker compose run --rm --build unit
 ```
+
+## セキュリティ
+
+認証や更新に関わる問題を見つけた場合は、[非公開での報告方法](SECURITY.md)を確認してください。

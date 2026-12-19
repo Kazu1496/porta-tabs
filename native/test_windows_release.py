@@ -161,3 +161,61 @@ class WindowsReleaseTest(unittest.TestCase):
                 else:
                     with self.assertRaises(RuntimeError):
                         win.staged_build(self.root, win.pending())
+
+    def test_local_release_checks_main(self):
+        ref = {"ref": "refs/tags/v0.7.2", "object": {"sha": "a" * 40}}
+        for branch, head, changes in [(b"main", b"c", b""), (b"main", b"d", b""),
+                                      (b"fork", b"c", b""), (b"main", b"c", b"M file")]:
+            with self.subTest(branch=branch, head=head, changes=changes), \
+                    patch.object(win, "local_query", side_effect=[self.data, ref, {"sha": "c" * 40}]), \
+                    patch.object(win, "git", side_effect=[b"a" * 40, self.target.commit.encode(), b"",
+                                 b'APP_VERSION = "0.7.2"', branch, head * 40, changes]):
+                if branch == b"main" and head == b"c" and not changes:
+                    self.assertEqual(win.resolve(local=True), (self.target, self.data))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "checkout"):
+                        win.resolve(local=True)
+
+    def test_local_requires_owner_confirmation(self):
+        for actor, actions, answer, exists in [("other", "", "v0.7.2", False), ("Kazu1496", "true", "v0.7.2", False),
+                                               ("Kazu1496", "", "", False), ("Kazu1496", "", "", True)]:
+            data = self.data | dict(assets=[self.asset] if exists else [])
+            with self.subTest(actor=actor, actions=actions, answer=answer, exists=exists), \
+                    patch.dict(os.environ, GITHUB_ACTIONS=actions), \
+                    patch.object(win, "local_query", return_value={"login": actor}), \
+                    patch.object(win, "resolve", return_value=(self.target, data)), \
+                    patch("builtins.input", return_value=answer), patch.object(win, "build_installer") as build, \
+                    patch.object(win, "publish_installer") as publish:
+                if exists:
+                    win.local_release()
+                else:
+                    with self.assertRaises(RuntimeError):
+                        win.local_release()
+                build.assert_not_called()
+                publish.assert_not_called()
+
+    def test_local_release_no_overwrite_and_verified_digest(self):
+        for corrupt in (False, True):
+            after = self.data | dict(assets=[self.asset | ({"size": 1} if corrupt else {})])
+            def stage(commit, tag, path):
+                self.assertEqual((commit, tag), (self.target.commit, self.target.tag))
+                path.write_bytes(self.payload)
+                return self.digest
+            with self.subTest(corrupt=corrupt), patch.dict(os.environ, GITHUB_ACTIONS=""), \
+                    patch.object(win, "local_query", return_value={"login": "Kazu1496"}), \
+                    patch.object(win, "resolve", side_effect=[(self.target, self.data)] * 2 + [(self.target, after)]), \
+                    patch.object(win.updater, "github_cli", return_value="gh"), patch.object(win, "request") as api, \
+                    patch.object(win, "build_installer", side_effect=stage), patch("builtins.input", return_value="v0.7.2"), \
+                    patch.object(win.subprocess, "run") as run:
+                if corrupt:
+                    with self.assertRaisesRegex(RuntimeError, "does not match"):
+                        win.local_release()
+                else:
+                    win.local_release()
+                run.assert_called_once()
+                args = run.call_args.args[0]
+                self.assertEqual(args, ["gh", "release", "upload", "v0.7.2", args[4],
+                                        "--repo", "github.com/Kazu1496/porta-tabs"])
+                self.assertEqual(Path(args[4]).name, win.NAME)
+                self.assertFalse(Path(args[4]).exists())
+                api.assert_not_called()

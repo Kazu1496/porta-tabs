@@ -5,3 +5,22 @@ node_modules/
 out/
 /.porta-deps-retired-*/
 .venv/
+
+# Local credentials, developer settings and runner data
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.key
+*.pem
+*.dmp
+*.log
+.runner
+.credentials
+.credentials_rsaparams
+_diag/
+_work/
+ChromiumPreview/
+tabs-profile/
+manual-profile/

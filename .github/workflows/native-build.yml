@@ -11,7 +11,12 @@ permissions:
   contents: read
 jobs:
   native:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'Kazu1496/porta-tabs' &&
+      github.event.repository.private == true &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.ref == 'refs/heads/main'
     runs-on: ${{ fromJSON(inputs.platform == 'Windows-x64' && '["self-hosted","Windows","X64","porta-chromium"]' || '["self-hosted","macOS","ARM64","porta-chromium"]') }}
     timeout-minutes: 1440
     steps:

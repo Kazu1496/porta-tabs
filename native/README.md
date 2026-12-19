@@ -59,7 +59,7 @@ GitHub の `Kazu1496/porta-tabs` を直接クローンした main で使用し�
 
 ### インストール版
 
-プライベートリポジトリを読み取れる [GitHub CLI](https://cli.github.com/) が必要です。初回は `gh auth login --hostname github.com`、接続の確認には `gh auth status --hostname github.com` を使います。Porta の画面にトークンを入力する必要はありません。認証は GitHub CLI が扱います。
+このソースからビルドしたアプリは、まず公開の GitHub API で配布情報とファイルを取得します。リポジトリが非公開の場合や API の利用制限がかかった場合は [GitHub CLI](https://cli.github.com/) で再試行します。v0.7.2 以前のインストール版は最初から GitHub CLI を使用します。必要なときは `gh auth login --hostname github.com` と `gh auth status --hostname github.com` で認証を確認してください。Porta の画面にトークンを入力する必要はありません。
 
 - GitHub Releases の最新正式版を参照します。タグは `vX.Y.Z` 形式で、現在のアプリより新しい版だけを対象にします。未公開版、プレリリース、他の OS の配布物、ソースだけのリリースはインストールしません。
 - ダウンロードの上限は 2 GiB です。GitHub API のサイズと SHA-256 を取得直後と適用直前に検証します。この照合は GitHub のリポジトリとリリースを信頼する方式です。発行元の電子署名や Apple の公証はありません。OS の警告が出たら中止し、保護機能を有効なままにしてください。
@@ -68,6 +68,8 @@ GitHub の `Kazu1496/porta-tabs` を直接クローンした main で使用し�
 - どちらも保存済みセッションと 1Password のプロファイルを更新対象に含めません。アプリ終了後の更新中は手動で二重起動しないでください。
 
 ### Windows のインストーラーを自動配布する
+
+**非公開運用時のみ**利用できます。公開リポジトリでは個人 PC のランナー登録を解除し、[手動配布](#手動で配布する場合と-mac-版)を使ってください。公開前に登録したランナーは可視性の変更だけでは安全になりません。ワークフローの条件は外部の PR で書き換えられる可能性があります。
 
 [Porta Windows installer](https://github.com/Kazu1496/porta-tabs/actions/workflows/windows-release.yml) は、非公開の本リポジトリで最新の正式版を公開すると起動します。既存の正式版に EXE を追加する場合や、公開に使った別の Actions の `GITHUB_TOKEN` により公開イベントが発生しなかった場合は、**Run workflow → main** で起動します。対象は常に Latest の1件です。
 
@@ -85,6 +87,19 @@ GitHub の `Kazu1496/porta-tabs` を直接クローンした main で使用し�
 ビルド中に Latest やタグが変わると添付を中止します。同名ファイルは上書きしません。中断されたアップロードや配布後の検証エラーは、そのアセットの状態とハッシュを調べてから対応してください。ジョブへの書き込み権限は信頼できる人だけに限定し、専用の対話型ランナーを使ってください。リリース用トークンを Windows に手動で保存する必要はありません。
 
 ### 手動で配布する場合と Mac 版
+
+**Windows の所有者向け** — 公開後もセルフホストランナーを接続せず、既存の Windows x64 ビルドで試験から添付までを一括実行できます。GitHub CLI にリポジトリ所有者としてログインし、信頼できる公式リポジトリのクローンで、通常権限の PowerShell から実行します。作業先の既定値は `F:\PortaNative` です。画面はロックせず、ビルドを並行して実行しないでください。
+
+```powershell
+git switch main
+git pull --ff-only
+git fetch origin --tags
+py -3 -I -B -X utf8 native/windows_release.py local
+```
+
+表示された最新正式版のタグとコミットを確認し、タグを入力すると、その版のインストーラーを作成します。試験がすべて成功した場合だけ GitHub Releases に添付し、サイズと SHA-256 を再照合します。同名のファイルは上書きしません。作業中に main や配布対象が変わった場合は、状態を確認してから再実行してください。
+
+**個別に作成する場合**
 
 同じ版のタグからメニュー **I** でインストーラーを作り、対象 OS で動作を確認します。Windows は `Porta-Setup-Windows-x64.exe`、Mac は `Porta-macOS-arm64.dmg` を同じタグのリリースに添付し、GitHub のアセットの SHA-256 と手元の値を照合します。インストール版は現在より新しい Latest の正式版に対象 OS の配布物がある場合に更新できます。
 
@@ -235,4 +250,4 @@ python3 -m venv .venv
 
 成功すると専用フォルダーに `Porta-Native-Windows-x64.zip` または `Porta-Native-macOS-arm64.zip` を出力します。Windows は ZIP をすべて展開し、フォルダー構成を保ったまま `Porta/Porta.exe` を使用します。Mac は `Porta.app` を使用します。起動用 Python は同梱します。内部ファイル名などには Chromium の表記が残ります。
 
-開発用 ZIP はリリースの更新対象に含まれません。既存の Windows ビルドを使う場合、自動試験だけを実行するには [Porta Windows acceptance](https://github.com/Kazu1496/porta-tabs/actions/workflows/windows-acceptance.yml)、正式版のインストーラーを添付するには [Porta Windows installer](#windows-のインストーラーを自動配布する) を使います。どちらも同じ対話型ランナーを使うため、実行待ちのジョブを確認してから起動してください。
+開発用 ZIP はリリースの更新対象に含まれません。公開リポジトリではメニュー **3** で手元のビルドを試験します。非公開運用で既存の Windows ビルドを使う場合、自動試験だけを実行するには [Porta Windows acceptance](https://github.com/Kazu1496/porta-tabs/actions/workflows/windows-acceptance.yml)、正式版のインストーラーを添付するには [Porta Windows installer](#windows-のインストーラーを自動配布する) を使います。どちらも同じ対話型ランナーを使うため、実行待ちのジョブを確認してから起動してください。
