@@ -132,6 +132,7 @@ async function run(binary) {
           await waiting;
           await route.continue();
         }, {times:1});
+        await host.setViewportSize({width:360,height:440});
         await host.clock.install();
         const deadline = await host.evaluate(() => Date.now() + 15000);
         const paused = host.waitForRequest(origin + '/restore.js');
@@ -140,7 +141,21 @@ async function run(binary) {
         await host.clock.fastForward(15001);
         resume();
         await opening;
-        await host.getByRole('dialog', {name:'タブの復元を中断しました'}).waitFor();
+        const notice = host.getByRole('dialog', {name:'タブの復元を中断しました'});
+        await notice.waitFor();
+        assert.match(await notice.innerText(),/もう一度開いてください/);
+        assert.equal(await notice.evaluate(node => {
+          const box = node.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+        }),true);
+        assert.deepEqual(await host.evaluate(() => window.signals),['#wide','#startup-error']);
+        await notice.getByRole('button', {name:'閉じる'}).click();
+        await host.waitForFunction(() => location.hash === '#wide');
+        await host.setViewportSize({width:1280,height:720});
+        await host.locator('#preferences').click();
+        await host.waitForFunction(() => location.hash === '#modal');
+        await host.locator('#settingsClose').click();
+        await host.waitForFunction(() => location.hash === '#wide');
         assert.equal(await host.locator('#startup').isVisible(),false);
         const stillHome = await worker.evaluate(async windowId =>
           (await chrome.tabs.query({windowId})).map(t => t.url),windowId);

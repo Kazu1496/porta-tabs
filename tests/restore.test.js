@@ -132,6 +132,27 @@ test('waits for both homes, then matches native IDs, reorders and selects only o
   assert.deepEqual(f.writes,[rows]);
 });
 
+for (const [name,session,ids,homes] of [
+  ['work',b,[2,1],[row(a,'')]],
+  ['saved session',saved,[3,1,2],[row(a,''),row(b,'')]],
+]) test('restore and keep saving a single ' + name + ' tab ahead of unused homes', async () => {
+  const f = fixture([row(session,page,true)]);
+  f.controller.observe(bound);
+  await tick();
+  assert.deepEqual(f.errors,[]);
+  assert.deepEqual(f.cover,['open','close']);
+  assert.equal(f.session['9:restored'],true);
+  assert.deepEqual(f.all.map(t => t.id),ids);
+  assert.equal(f.all[0].active,true);
+  assert.equal(f.all[0].sessionId,session);
+  assert.deepEqual(f.writes,[[row(session,page,true),...homes]]);
+  const next = 'https://example.test/next';
+  f.all[0].url = next;
+  f.controller.save();
+  await tick();
+  assert.deepEqual(f.writes[1],[row(session,next,true),...homes]);
+});
+
 for (const [name,mutation] of [
   ['wrong session',{sessionId:temp}],['wrong window',{windowId:7}],['already navigated',{url:page}],
 ]) test('no navigation or overwrite on ' + name, async () => {
@@ -156,7 +177,9 @@ for (const invalid of [null,{},[row(temp,page)],[row('porta:saved:../bad',page)]
 }
 
 test('incomplete restart keeps the original workspace intact',async () => {
-  const f = fixture([row(saved,page)],{reload:async all => all.pop()});
+  const f = fixture([row(saved,page)],{reload:async all => {
+    all.splice(all.findIndex(t => t.sessionId === saved),1);
+  }});
   f.controller.observe(bound);
   await tick();
   assert.equal(f.errors.length,1);
