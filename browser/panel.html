@@ -16,6 +16,14 @@
   <script defer src="strip.js"></script>
 </head>
 <body>
+<dialog id="startup" closedby="none" aria-labelledby="startupLabel">
+  <div role="status" aria-atomic="true">
+    <img src="porta.svg" alt="">
+    <h1>Porta</h1>
+    <div class="startupLine"><span id="startupLabel">起動しています</span><span id="startupCount"></span></div>
+    <progress value="0" aria-label="タブの準備" hidden></progress>
+  </div>
+</dialog>
 @strip@
 <dialog id="saved" class="organize" aria-labelledby="savedTitle">
   <h2 id="savedTitle">保存したサイト</h2>

@@ -84,6 +84,10 @@ async function run(binary) {
       await context.route('https://example.test/**', route => route.fulfill({
         contentType:'text/html', body:'<title>Example</title>',
       }));
+      let releaseBackground;
+      if (round === 2) await context.route('https://example.test/personal', route => {
+        releaseBackground = () => route.fulfill({contentType:'text/html', body:'<title>Personal</title>'});
+      });
       await context.pages()[0].goto('http://' + home + '/a');
       await (await context.newPage()).goto('http://' + home + '/b');
       const ids = await worker.evaluate(async windowId => (await chrome.tabs.query({windowId})).map(t => t.id), windowId);
@@ -91,7 +95,7 @@ async function run(binary) {
         worker.evaluate(url => chrome.windows.create({url}), origin + '/fixture.html')]);
       const errors = [];
       host.on('pageerror', e => errors.push(e.message));
-      await host.addInitScript(({ids, windowId}) => {
+      await host.addInitScript(({ids, windowId, round}) => {
         if (!chrome.tabs) return;
         const sessions = {[ids[0]]:'porta:personal', [ids[1]]:'porta:work'};
         const query = chrome.tabs.query.bind(chrome.tabs), get = chrome.tabs.get.bind(chrome.tabs);
@@ -102,16 +106,24 @@ async function run(binary) {
           if (tab.url === 'about:blank') tab.url = 'data:text/html;charset=utf-8;base64,QQ==';
           return tab;
         };
-        window.addEventListener('hashchange', async () => {
+        window.signals = [];
+        window.addEventListener('hashchange', async event => {
+          window.signals.push(new URL(event.newURL).hash.split('-')[0]);
           const match = /^#new-(\d+)(?:-(.+))?$/.exec(location.hash);
           if (!match) return;
           const key = match[2];
+          if (round === 2 && key && key !== 'fresh') {
+            await new Promise(resolve => { window.resume = resolve; });
+            window.resume = null;
+            if (location.hash !== match[0]) throw Error('Lost native request');
+          }
           const tab = await chrome.tabs.create({windowId, url:'about:blank', active:key === 'fresh'});
           sessions[tab.id] = key === 'personal' || key === 'work' ? 'porta:' + key :
             key ? 'porta:saved:' + (key === 'fresh' ? crypto.randomUUID() : key) : 'porta:temporary:' + crypto.randomUUID();
           location.replace('#created-' + match[1] + '-' + tab.id);
         });
-      }, {ids, windowId});
+      }, {ids, windowId, round});
+      if (round === 1) await worker.evaluate(() => chrome.storage.local.set({portaWorkspaceV1:[null]}));
       await host.goto(origin + '/panel.html?window=' + windowId + '&bar=1&layout=b&persist=1');
       const wait = async fn => {
         for (let attempt = 0; attempt < 120; ++attempt) {
@@ -121,8 +133,57 @@ async function run(binary) {
         console.error(errors);
         throw Error('Timeout waiting for ' + fn);
       };
+      if (round === 1) {
+        const error = host.getByRole('dialog', {name:'タブの復元を中断しました'});
+        await error.waitFor();
+        assert.equal(await host.locator('#startup').isVisible(),false);
+        assert.deepEqual(await worker.evaluate(() => chrome.storage.local.get('portaWorkspaceV1')),
+          {portaWorkspaceV1:[null]});
+        await error.getByRole('button', {name:'閉じる'}).click();
+        await wait(() => location.hash === '#wide');
+        await worker.evaluate(() => chrome.storage.local.remove('portaWorkspaceV1'));
+        await host.reload();
+      } else {
+        await wait(() => !!window.resume);
+        assert.equal(await host.evaluate(async id => (await chrome.tabs.query({windowId:id})).length,windowId),2);
+        const progress = host.getByRole('progressbar', {name:'タブの準備'});
+        assert.equal(await progress.getAttribute('max'), '4');
+        assert.equal(await progress.getAttribute('value'), '2');
+        const dialog = host.getByRole('dialog', {name:'セッションを復元しています'});
+        const status = dialog.getByRole('status');
+        assert.equal((await status.innerText()).replace(/\s/g,''), 'Portaセッションを復元しています2/4');
+        assert.equal(await dialog.evaluate(node => {
+          const w = innerWidth - 1, h = innerHeight - 1;
+          return getComputedStyle(node).backgroundColor === 'rgb(25, 27, 32)' &&
+            [[0,0],[w,0],[w,h],[0,h],[w/2,h/2]].every(([x,y]) => node.contains(document.elementFromPoint(x,y)));
+        }),true);
+        assert.deepEqual(await host.evaluate(() => window.signals),['#wide','#modal','#new']);
+        const button = await host.locator('#collapse').boundingBox();
+        await host.mouse.click(button.x + 5, button.y + 5);
+        await host.keyboard.press('Escape');
+        assert.equal(await dialog.isVisible(),true);
+        assert.equal(await host.locator('html.compact').count(),0);
+        if (process.env.PORTA_STARTUP_SCREENSHOT) await host.screenshot({path:process.env.PORTA_STARTUP_SCREENSHOT});
+        await host.emulateMedia({reducedMotion:'reduce'});
+        await host.evaluate(() => window.resume());
+        await wait(() => !!window.resume);
+        assert.equal(await progress.getAttribute('value'),'3');
+        assert.ok((await status.innerText()).includes('3 / 4'));
+        assert.equal(await dialog.evaluate(node => node.getAnimations({subtree:true}).length),0);
+        await host.evaluate(() => window.resume());
+        await dialog.waitFor({state:'hidden'});
+        await wait(() => location.hash === '#wide' && window.signals.at(-1) === '#wide');
+        assert.deepEqual(await host.evaluate(() => window.signals),
+          ['#wide','#modal','#new','#created','#new','#created','#wide']);
+        assert.equal(await host.locator('.sessionRow.chosen .siteTitle').innerText(),'再開テスト');
+        await releaseBackground();
+        console.log('PASS startup cover at 2/4 and 3/4, then selected session with background request pending');
+      }
       await wait(async id => (await chrome.storage.session.get(id + ':restored'))[id + ':restored']);
       if (round === 1) {
+        await host.reload();
+        await host.locator('.sessionRow.chosen').waitFor();
+        assert.equal(await host.evaluate(() => window.signals.includes('#modal')),false);
         await verifyExpansion(host,windowId,origin,home,messages);
         await host.locator('[data-section=work] .addSession').click();
         await host.locator('[data-section=work] .sessionRow[data-slot=other]').waitFor();
@@ -156,6 +217,13 @@ async function run(binary) {
         assert.equal(tabs[3].active, true);
         assert.equal(tabs[2].sessionId, tabs[3].sessionId);
         await host.locator('[data-section=work] .sessionRow.chosen .siteTitle').filter({hasText:'再開テスト'}).waitFor();
+        await host.locator('#collapse').click();
+        await wait(() => location.hash === '#rail');
+        await host.locator('#collapse').click();
+        await host.locator('#preferences').click();
+        await host.getByRole('dialog', {name:'1Password 設定'}).waitFor();
+        await host.locator('#settingsClose').click();
+        await wait(() => location.hash === '#wide');
       }
       assert.deepEqual(errors, []);
       await context.close();

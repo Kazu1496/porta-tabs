@@ -36,19 +36,44 @@ const PortaRestore = (() => {
     return rows;
   }
 
-  function connect({api, windowId, origin, lastActive, current, create, reload, explain}) {
+  function connect({api, windowId, origin, lastActive, current, create, reload, explain,
+                    started, progress, complete}) {
     const {storage, tabs} = api;
+    const marker = windowId + ':restored';
     const loading = new Map();
+    let stall, waitingForPage, pageTimeout;
     let phase = 'waiting', queued = false, previous, warned = false;
     // The final onRemoved burst is window teardown, not a request to forget
     // every tab. A view may still receive a partial or empty tabs.query then.
     tabs.onRemoved.addListener((id, info) => {
-      if (info.windowId === windowId && info.isWindowClosing) phase = 'closed';
+      if (info.windowId === windowId && info.isWindowClosing) {
+        phase = 'closed';
+        waitingForPage = undefined;
+        clearTimeout(stall);
+        clearTimeout(pageTimeout);
+      } else if (id === waitingForPage) reveal();
       loading.delete(id);
     });
-    tabs.onUpdated.addListener((id, change) => {
+    tabs.onUpdated.addListener((id, change, tab) => {
       if (change.url && change.url !== loading.get(id)?.start) loading.delete(id);
+      if (id === waitingForPage && change.status === 'complete' && !tab?.pendingUrl) reveal();
     });
+    function reveal() {
+      waitingForPage = undefined;
+      clearTimeout(pageTimeout);
+      complete?.();
+    }
+    function fail() {
+      if (phase !== 'restoring' && phase !== 'waiting') return;
+      phase = 'failed';
+      clearTimeout(stall);
+      reveal();
+      explain('タブの復元を中断しました', '前回の保存内容を保護しました。Porta を終了し、もう一度開いてください。');
+    }
+    function watchProgress() {
+      clearTimeout(stall);
+      stall = setTimeout(fail, 15000);
+    }
     function save() {
       if (phase !== 'live' || queued) return;
       queued = true;
@@ -89,14 +114,12 @@ const PortaRestore = (() => {
     }
 
     async function start(bound) {
-      const marker = windowId + ':restored';
-      if ((await storage.session.get(marker))[marker]) {
-        if (phase !== 'closed') phase = 'live';
-        return;
-      }
       const {[key]:rows = []} = await storage.local.get(key);
+      if (phase !== 'restoring') return;
       if (!Array.isArray(rows) || rows.some(row => !known(row?.id) || typeof row.url !== 'string' ||
           typeof row.active !== 'boolean' || typeof row.selected !== 'boolean')) throw Error('Invalid workspace');
+      watchProgress();
+      if (rows.length) progress?.(0, rows.length);
       const unused = new Map(homes);
       const ids = [], selected = new Map();
       let active;
@@ -115,34 +138,56 @@ const PortaRestore = (() => {
           loading.set(id, {id:row.id, url, start:tab.url});
           await tabs.update(id, {url});
         }
+        if (phase !== 'restoring') return;
+        watchProgress();
+        progress?.(ids.length, rows.length);
       }
       if (phase !== 'restoring') return;
       if (ids.length > 1) await tabs.move(ids, {index:0});
+      if (phase !== 'restoring') return;
       if (active) await tabs.update(active, {active:true});
+      if (phase !== 'restoring') return;
       for (const [session, id] of selected) lastActive.set(session, id);
       await reload();
       if (phase !== 'restoring') return;
       // A late initial snapshot can arrive between tabs.update and the
       // first navigation commit. Do not overwrite a missing restored tab.
-      const owners = new Map(current().filter(t => t.windowId === windowId).map(t => [t.id,t.sessionId]));
-      if (ids.some((id, index) => owners.get(id) !== rows[index].id)) throw Error('Missing tab');
+      const view = current().filter(t => t.windowId === windowId);
+      const selectedTab = view.find(t => t.active);
+      if (ids.some((id, index) => view[index]?.id !== id || view[index].sessionId !== rows[index].id) ||
+          (active && selectedTab?.id !== active)) throw Error('Unexpected restored workspace');
       await storage.session.set({[marker]:true});
       if (phase !== 'restoring') return;
+      clearTimeout(stall);
       phase = 'live';
       save();
+      if (rows.length && (selectedTab?.status === 'loading' || selectedTab?.pendingUrl)) {
+        waitingForPage = selectedTab.id;
+        pageTimeout = setTimeout(reveal, 2000);
+      } else reveal();
     }
 
-    function observe(bound) {
+    function observe(bound, state) {
       if (phase === 'live') return save();
-      if (phase !== 'waiting' || !bound.a || !bound.b) return;
-      if (![...homes].every(([session, slot]) => current().some(tab =>
-        tab.id === bound[slot] && tab.sessionId === session && tab.windowId === windowId))) return;
+      if (phase !== 'waiting') return;
+      if (state[marker]) {
+        phase = 'live';
+        return;
+      }
+      if (!stall && current().some(t => t.windowId === windowId && homes.has(t.sessionId) &&
+          [t.url,t.pendingUrl].includes(origin + '/' + homes.get(t.sessionId)))) {
+        watchProgress();
+        started?.();
+      }
+      if (!bound.a || !bound.b) return;
+      for (const [session, slot] of homes) {
+        const tab = current().find(t => t.id === bound[slot] && t.windowId === windowId);
+        if (tab?.sessionId === session) continue;
+        if (tab?.url === origin + '/' + slot) fail();
+        return;
+      }
       phase = 'restoring';
-      void start(bound).catch(() => {
-        if (phase === 'closed') return;
-        phase = 'failed';
-        explain('タブの復元を中断しました', '前回の保存内容を保護しました。Porta を終了し、もう一度開いてください。');
-      });
+      void start(bound).catch(fail);
     }
     return {observe, save, busy:() => phase === 'restoring'};
   }

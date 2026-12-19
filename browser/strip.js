@@ -509,11 +509,16 @@
     }
     if (revision !== ticket) return;
     links = saved.links;
-    if (!shell || root.classList.contains('shell')) draw();
+    const firstShell = shell && !root.classList.contains('shell');
+    if (!firstShell) draw();
     else {
       root.classList.add('shell');
       $('#collapse').hidden = false;
       setCompact(false);
+    }
+    // BrowserView accepts a full-width modal only after the initial width.
+    restore?.observe(bound, session);
+    if (firstShell) {
       await chrome.storage.session.set({[windowId + ':shell']:true});
       if (!config.homeTitles) {
         for (const tab of tabs) {
@@ -521,7 +526,6 @@
         }
       }
     }
-    restore?.observe(bound);
   }
   function init() {
     if (root.dataset.strip) return;
@@ -642,6 +646,16 @@
         if (persistent) restore = PortaRestore.connect({
           api:chrome, windowId, origin:config.origin, lastActive, current:() => tabs,
           create:frame.restore, reload:() => reload(), explain,
+          started:() => $('#startup').showModal(),
+          progress(done, total) {
+            $('#startupLabel').textContent = 'セッションを復元しています';
+            $('#startupCount').textContent = done + ' / ' + total;
+            const bar = $('#startup progress');
+            bar.max = total;
+            bar.value = done;
+            bar.hidden = false;
+          },
+          complete:() => $('#startup').close(),
         });
       } else $('#plus').disabled = true;
       $('#home').disabled = true;

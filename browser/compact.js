@@ -179,6 +179,7 @@ function compactFrame({drawSaved, explain, move, reload}) {
   const observer = new MutationObserver(signal);
   for (const dialog of document.querySelectorAll('dialog')) {
     observer.observe(dialog, {attributes:true, attributeFilter:['open']});
+    if (dialog.id === 'startup') continue;
     dialog.addEventListener('click', event => {
       if (event.target !== dialog) return;
       const box = dialog.getBoundingClientRect();
@@ -191,7 +192,8 @@ function compactFrame({drawSaved, explain, move, reload}) {
     clearTimeout(pending.timer);
     pending = null;
     for (const button of document.querySelectorAll('.addSession')) button.disabled = false;
-    signal();
+    // BrowserView keeps modal bounds across the request and its reply.
+    if (!$('#startup').open) signal();
   }
   function fail() {
     const reject = pending.reject;
@@ -201,7 +203,7 @@ function compactFrame({drawSaved, explain, move, reload}) {
   }
   function create(section, key = '', resolve, reject) {
     if (pending) return reject?.(Error('作成中です。'));
-    pending = {section, key, resolve, reject, request:++serial, timer:setTimeout(fail, 10000)};
+    pending = {section, key, resolve, reject, request:++serial, timer:setTimeout(fail, resolve ? 15000 : 10000)};
     for (const button of document.querySelectorAll('.addSession')) button.disabled = true;
     location.replace('#new-' + pending.request + (key ? '-' + key : ''));
   }

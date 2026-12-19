@@ -55,7 +55,7 @@ test('names and section changes survive for saved IDs only', async () => {
 
 function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, creating, progress}={}) {
   const all = [tab(1,a,origin+'/a',true),tab(2,b,origin+'/b')];
-  const errors = [], writes = [], visits = [], lastActive = new Map(), events = {};
+  const errors = [], writes = [], visits = [], lastActive = new Map(), events = {}, cover = [];
   const session = {'9:restored':restored};
   const event = key => ({addListener(listener){ events[key] = listener; }});
   const lookup = id => all.find(t => t.id === id);
@@ -76,13 +76,15 @@ function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, cr
     local:{get:async () => ({portaWorkspaceV1:rows}),set:async values => writes.push(values.portaWorkspaceV1)},
   };
   const controller = connect({api:{tabs,storage},windowId:9,origin,lastActive,current:() => all,progress,
+    started:() => cover.push('open'), complete:() => cover.push('close'),
     create:async key => {
       if (creating) await creating();
       const id = all.length+1;
       all.push(mutate(tab(id,key === uuid ? saved : 'porta:' + key,blank)));
       return id;
     }, reload:() => reload(all),explain:msg => errors.push(msg)});
-  return {controller,visits,writes,errors,events,session,all,lastActive,storage};
+  return {controller:{...controller,observe:bound => controller.observe(bound,session)},
+    visits,writes,errors,events,session,all,lastActive,storage,cover};
 }
 
 test('shows two of four prepared tabs while the third tab is pending', async () => {
@@ -97,12 +99,14 @@ test('shows two of four prepared tabs while the third tab is pending', async () 
   f.controller.observe(bound);
   await tick();
   assert.equal(f.visits.length,2);
+  assert.deepEqual(f.cover,['open']);
   assert.deepEqual(f.writes,[]);
   assert.deepEqual(counts.at(-1),[2,4]);
   resume();
   await tick();
   assert.deepEqual(counts,[[0,4],[1,4],[2,4],[3,4],[4,4]]);
   assert.equal(f.all[3].active,true);
+  assert.deepEqual(f.cover,['open','close']);
   assert.deepEqual(f.writes,[rows]);
 });
 
@@ -157,6 +161,146 @@ test('incomplete restart keeps the original workspace intact',async () => {
   assert.equal(f.errors.length,1);
   assert.equal(f.session['9:restored'],false);
   assert.deepEqual(f.writes,[]);
+});
+
+for (const [name,change] of [
+  ['order', all => all.reverse()],
+  ['selection', all => { all[0].active = true; all[1].active = false; }],
+  ['session', all => { all[1].sessionId = temp; }],
+]) test('failed ' + name + ' verification returns control without saving', async () => {
+  const f = fixture([row(a,page),row(b,page,true)],{reload:change});
+  f.controller.observe(bound);
+  await tick();
+  assert.deepEqual(f.cover,['open','close']);
+  assert.equal(f.errors.length,1);
+  assert.deepEqual(f.writes,[]);
+  assert.equal(f.session['9:restored'],false);
+});
+
+test('no extra wait for an empty workspace or display in other and restored windows', async () => {
+  const first = fixture([]);
+  first.all[0].status = 'loading';
+  first.controller.observe(bound);
+  await tick();
+  assert.deepEqual(first.cover,['open','close']);
+  assert.equal(first.session['9:restored'],true);
+  const extra = fixture([row(a,page)]);
+  extra.all.splice(0,2,tab(7,'porta:other',page,true));
+  const restored = fixture([row(a,page)],{restored:true});
+  extra.controller.observe({});
+  restored.controller.observe(bound);
+  await tick();
+  for (const f of [extra,restored]) {
+    assert.deepEqual(f.cover,[]);
+    assert.deepEqual(f.visits,[]);
+  }
+});
+
+// 不変条件: どのタブを選んでも、背面の通信は復元画面の終了と保存を遅らせない。
+test('only the selected page may delay display, never persistence or a second release', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  for (const selected of [0,1,2,3]) for (let pending = 0; pending < 16; ++pending) {
+    const rows = [a,b,saved,saved].map((id,i) => row(id,page,i === selected));
+    const f = fixture(rows,{reload:all => all.forEach((tab,i) => {
+      tab.status = pending & (1 << i) ? 'loading' : 'complete';
+    })});
+    f.controller.observe(bound);
+    await tick();
+    assert.deepEqual(f.writes,[rows]);
+    const tab = f.all[selected];
+    for (const other of f.all) if (other !== tab) f.events.update(other.id,{status:'complete'});
+    if (tab.status === 'loading') assert.deepEqual(f.cover,['open']);
+    else assert.deepEqual(f.cover,['open','close']);
+    f.events.update(tab.id,{status:'complete'});
+    t.mock.timers.tick(15000);
+    assert.deepEqual(f.cover,['open','close']);
+    assert.deepEqual(f.errors,[]);
+  }
+});
+
+test('release after two seconds even if the selected page never finishes',async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f = fixture([row(a,page,true)]);
+  f.all[0].status = 'loading';
+  f.controller.observe(bound);
+  await tick();
+  t.mock.timers.tick(1999);
+  assert.deepEqual(f.cover,['open']);
+  t.mock.timers.tick(1);
+  assert.deepEqual(f.cover,['open','close']);
+  f.events.update(1,{status:'complete'});
+  f.controller.observe(bound);
+  await tick();
+  assert.deepEqual(f.cover,['open','close']);
+  assert.deepEqual(f.errors,[]);
+});
+
+test('late home readiness cannot restart an interrupted restore', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f = fixture([row(a,page,true)]);
+  f.controller.observe({});
+  t.mock.timers.tick(14999);
+  f.controller.observe({a:1});
+  assert.deepEqual(f.cover,['open']);
+  t.mock.timers.tick(1);
+  assert.deepEqual(f.cover,['open','close']);
+  assert.equal(f.errors.length,1);
+  f.controller.observe(bound);
+  await tick();
+  assert.deepEqual(f.visits,[]);
+  assert.deepEqual(f.writes,[]);
+});
+
+test('reject a home in the wrong session as soon as both probes return', async () => {
+  const f = fixture([row(a,page,true)]);
+  f.all[1].sessionId = temp;
+  f.controller.observe(bound);
+  await tick();
+  assert.deepEqual(f.cover,['open','close']);
+  assert.equal(f.errors.length,1);
+  assert.deepEqual(f.visits,[]);
+  assert.deepEqual(f.writes,[]);
+});
+
+test('a completion for the old page cannot reveal a pending destination', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f = fixture([row(a,page,true)]);
+  f.all[0].pendingUrl = page;
+  f.controller.observe(bound);
+  await tick();
+  f.events.update(1,{status:'complete'},f.all[0]);
+  assert.deepEqual(f.cover,['open']);
+  delete f.all[0].pendingUrl;
+  f.events.update(1,{status:'complete'},f.all[0]);
+  assert.deepEqual(f.cover,['open','close']);
+});
+
+test('progress extends the deadline but a late creation cannot resume after a stall', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  let resume;
+  const rows = [row(a,page),row(b,page),row(saved,page),row(saved,page,true)];
+  const f = fixture(rows,{creating:() => new Promise(resolve => { resume = resolve; })});
+  f.controller.observe({});
+  t.mock.timers.tick(10000);
+  f.controller.observe(bound);
+  await tick();
+  t.mock.timers.tick(10000);
+  resume();
+  await tick();
+  assert.equal(f.visits.length,3);
+  t.mock.timers.tick(14999);
+  assert.deepEqual(f.cover,['open']);
+  t.mock.timers.tick(1);
+  assert.deepEqual(f.cover,['open','close']);
+  assert.equal(f.errors.length,1);
+  resume();
+  await tick();
+  f.controller.observe(bound);
+  await tick();
+  assert.deepEqual(f.visits.map(([id]) => id),[1,2,3]);
+  assert.deepEqual(f.writes,[]);
+  assert.equal(f.session['9:restored'],false);
+  assert.equal(f.errors.length,1);
 });
 
 test('explicit tab close persists, window teardown and queued saves cannot erase the last state',async () => {
