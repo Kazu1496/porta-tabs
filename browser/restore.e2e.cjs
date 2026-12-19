@@ -124,7 +124,32 @@ async function run(binary) {
         });
       }, {ids, windowId, round});
       if (round === 1) await worker.evaluate(() => chrome.storage.local.set({portaWorkspaceV1:[null]}));
-      await host.goto(origin + '/panel.html?window=' + windowId + '&bar=1&layout=b&persist=1');
+      const panel = origin + '/panel.html?window=' + windowId + '&bar=1&layout=b&persist=1';
+      if (round === 2) {
+        let resume;
+        const waiting = new Promise(resolve => { resume = resolve; });
+        await host.route(origin + '/restore.js', async route => {
+          await waiting;
+          await route.continue();
+        }, {times:1});
+        await host.clock.install();
+        const deadline = await host.evaluate(() => Date.now() + 15000);
+        const paused = host.waitForRequest(origin + '/restore.js');
+        const opening = host.goto(panel + '&startup=' + deadline);
+        await paused;
+        await host.clock.fastForward(15001);
+        resume();
+        await opening;
+        await host.getByRole('dialog', {name:'タブの復元を中断しました'}).waitFor();
+        assert.equal(await host.locator('#startup').isVisible(),false);
+        const stillHome = await worker.evaluate(async windowId =>
+          (await chrome.tabs.query({windowId})).map(t => t.url),windowId);
+        assert.deepEqual(stillHome,['http://' + home + '/a','http://' + home + '/b']);
+        const saved = await worker.evaluate(async () => (await chrome.storage.local.get('portaWorkspaceV1')).portaWorkspaceV1);
+        assert.equal(saved.length,4);
+        assert.equal(saved[3].active,true);
+        await host.goto(panel + '&startup=' + (await host.evaluate(() => Date.now()+15000)));
+      } else await host.goto(panel);
       const wait = async fn => {
         for (let attempt = 0; attempt < 120; ++attempt) {
           if (await host.evaluate(fn, windowId)) return;
@@ -164,6 +189,11 @@ async function run(binary) {
         assert.equal(await dialog.isVisible(),true);
         assert.equal(await host.locator('html.compact').count(),0);
         if (process.env.PORTA_STARTUP_SCREENSHOT) await host.screenshot({path:process.env.PORTA_STARTUP_SCREENSHOT});
+        await host.setViewportSize({width:360,height:440});
+        assert.deepEqual(await dialog.boundingBox(),{x:0,y:0,width:360,height:440});
+        await host.mouse.click(351,5);
+        assert.equal(await dialog.isVisible(),true);
+        await host.setViewportSize({width:1280,height:720});
         await host.emulateMedia({reducedMotion:'reduce'});
         await host.evaluate(() => window.resume());
         await wait(() => !!window.resume);

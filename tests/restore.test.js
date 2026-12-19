@@ -53,10 +53,10 @@ test('names and section changes survive for saved IDs only', async () => {
   assert.equal(after.get(temp),'');
 });
 
-function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, creating, progress}={}) {
+function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, creating, progress, startupDeadline}={}) {
   const all = [tab(1,a,origin+'/a',true),tab(2,b,origin+'/b')];
   const errors = [], writes = [], visits = [], lastActive = new Map(), events = {}, cover = [];
-  const session = {'9:restored':restored};
+  const session = {'9:restored':restored}, moves = [];
   const event = key => ({addListener(listener){ events[key] = listener; }});
   const lookup = id => all.find(t => t.id === id);
   const tabs = {
@@ -67,6 +67,7 @@ function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, cr
       Object.assign(lookup(id),change);
     },
     async move(ids) {
+      moves.push(ids);
       const ordered = ids.map(lookup);
       all.splice(0,all.length,...ordered,...all.filter(t => !ids.includes(t.id)));
     },
@@ -75,7 +76,7 @@ function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, cr
     session:{get:async () => session,set:async values => Object.assign(session,values)},
     local:{get:async () => ({portaWorkspaceV1:rows}),set:async values => writes.push(values.portaWorkspaceV1)},
   };
-  const controller = connect({api:{tabs,storage},windowId:9,origin,lastActive,current:() => all,progress,
+  const controller = connect({api:{tabs,storage},windowId:9,origin,lastActive,current:() => all,progress,startupDeadline,
     started:() => cover.push('open'), complete:() => cover.push('close'),
     create:async key => {
       if (creating) await creating();
@@ -84,7 +85,7 @@ function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, cr
       return id;
     }, reload:() => reload(all),explain:msg => errors.push(msg)});
   return {controller:{...controller,observe:bound => controller.observe(bound,session)},
-    visits,writes,errors,events,session,all,lastActive,storage,cover};
+    visits,writes,errors,events,session,all,lastActive,storage,cover,moves};
 }
 
 test('shows two of four prepared tabs while the third tab is pending', async () => {
@@ -194,6 +195,59 @@ test('no extra wait for an empty workspace or display in other and restored wind
     assert.deepEqual(f.cover,[]);
     assert.deepEqual(f.visits,[]);
   }
+});
+
+for (const count of [1,2]) test('moving ' + count + ' home tabs to another window never transfers restore ownership', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
+  const f = fixture([row(b,page,true),row(a,page)]);
+  f.session['7:restored'] = true;
+  const moved = f.all.splice(0);
+  f.controller.observe({});
+  for (const home of moved.slice(0,count)) {
+    f.all.push(home);
+    f.controller.observe(home.id === 1 ? {a:1} : bound);
+    await tick();
+  }
+  t.mock.timers.tick(15000);
+  f.controller.save();
+  await tick();
+  assert.deepEqual(f.cover,[]);
+  assert.deepEqual(f.errors,[]);
+  assert.deepEqual(f.moves,[]);
+  assert.deepEqual(f.visits,[]);
+  assert.deepEqual(f.writes,[]);
+  assert.equal(f.session['9:restored'],false);
+});
+
+test('the launch frame covers an unfinished home query and keeps its original deadline', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const f = fixture([row(a,page)],{startupDeadline:15000});
+  const homes = f.all.splice(0);
+  f.controller.observe({});
+  t.mock.timers.tick(4999);
+  assert.deepEqual(f.cover,['open']);
+  t.mock.timers.tick(1);
+  assert.deepEqual(f.cover,['open','close']);
+  assert.equal(f.errors.length,1);
+  f.all.push(...homes);
+  f.controller.observe(bound);
+  await tick();
+  assert.deepEqual(f.visits,[]);
+  assert.deepEqual(f.writes,[]);
+});
+
+test('a late panel cannot take control after the launch frame timed out', async () => {
+  const f = fixture([row(a,page)],{startupDeadline:Date.now()-1});
+  f.controller.observe(bound);
+  await tick();
+  assert.equal(f.cover.includes('open'),false);
+  assert.equal(f.errors.length,1);
+  assert.deepEqual(f.visits,[]);
+  assert.deepEqual(f.writes,[]);
+  const restored = fixture([row(a,page)],{startupDeadline:Date.now()-1,restored:true});
+  restored.controller.observe(bound);
+  assert.deepEqual(restored.errors,[]);
+  assert.deepEqual(restored.cover,[]);
 });
 
 // 不変条件: どのタブを選んでも、背面の通信は復元画面の終了と保存を遅らせない。

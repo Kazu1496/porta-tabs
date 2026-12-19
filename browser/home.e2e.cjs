@@ -109,7 +109,18 @@ async function scenario(browser, separate, shell = false) {
       }
     }
     if (shell && separate) {
+      let resume;
+      const waiting = new Promise(resolve => { resume = resolve; });
+      await a.route(origin + '/check/a', async route => {
+        await waiting;
+        await route.continue();
+      }, {times:1});
       await a.reload();
+      assert.equal(await a.locator('#status').isVisible(),true);
+      assert.equal(await a.locator('#destination').isVisible(),true);
+      assert.equal(await a.locator('#destination').isDisabled(),true);
+      assert.equal(await a.locator('#startup').isVisible(),false);
+      resume();
       await a.locator('#status[data-ready]').waitFor();
       assert.equal(await a.locator('#strip,#controls').count(), 0);
       await b.locator('#destination').fill('タブ 分離');
