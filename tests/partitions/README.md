@@ -32,6 +32,7 @@ Linux のビルドスクリプトが使う専用の Xvfb 内で、実際の Ctrl
 | ブラウザ再起動後 | b・b・b | a・b・空 |
 
 - サーバーに送られる HttpOnly Cookie、localStorage、IndexedDB、Cache Storage、Service Worker の登録を個別に検査します。A と B を完全に同じ URL に移動した後と、別サイトを経由して戻った後も検査します。HTTP ディスクキャッシュは検査対象外です。
+- 初回の終了前には、最後のテストデータ書き込み完了から6秒に満たない分だけ待ち、3タブの5項目を再照合します。[Chromium 156 の通常の保存間隔](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/components/services/storage/dom_storage/local_storage_impl.cc#48)の5秒に、処理の余裕を1秒加えています。経過時間からディスクへの保存完了は判断できません。再起動時は最初の読み取りで厳密に照合し、欠落や混入があれば再読込せずに失敗します。書き込み直後の即時終了はこの試験の対象外です。
 - A が開いたポップアップを `127.0.0.1` から B と同じ localhost の URL にリダイレクトします。A の 5 項目が読め、元タブへの完了通知が届き、ポップアップで追加した HttpOnly Cookie が A に反映されることを検査します。標準版では B と通常タブにも反映され、変更版では A にだけ反映されることが合格条件です。
 - 検証用の Manifest V3 拡張で、各タブから同じウィンドウの 3 タブが列挙できること、A の `chrome.storage.local` への書き込みが B と通常タブにも見え、再起動後にも残ることを確認します。
 - 1Password 8.12.48.25 は同じ拡張 ID で有効になり、公式ワーカーを一つ検出しました。設定共有の検査に使うのは検証用拡張です。公式拡張は [検証済みの配布物](../extension/README.md) を展開して読み込んでいます。通常のストア導入、デスクトップ版との接続、保管庫のロック解除、保存・入力、パスキーの選択は別途確認が必要です。
@@ -45,6 +46,12 @@ Linux のビルドスクリプトが使う専用の Xvfb 内で、実際の Ctrl
 Chromium の [ナビゲーション処理](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/content/browser/renderer_host/navigation_request.cc#4700) と [別の SiteInstance を作る処理](https://chromium.googlesource.com/chromium/src/+/refs/tags/156.0.8078.80/content/browser/renderer_host/render_frame_host_manager.cc#4096) に固定領域を維持する実装があります。実際の保存、再起動、拡張との組み合わせは変更版での実測が必要です。
 
 固定 A/B と一時タブの実験を製品化する前に、Porta 側で管理する永続 ID の割り当て、タブの複製・復元・削除、ポップアップと OAuth の継承範囲、拡張の権限、署名と更新の検証が必要です。
+
+## 仮想パスキーの試験中にフォーカスが外れたとき
+
+ポップアップを閉じた後、localhost 上で仮想パスキーを登録・認証します。試験用の拡張で選択中のタブ ID を確認し、ページの表示状態とフォーカスも確認します。対象が非アクティブな場合や Chromium がフォーカス喪失を明示した場合に限り、最大 3 回までタブを選び直します。キャンセルや検証エラーはその場で失敗します。
+
+Windows で `Virtual WebAuthn focus timeout` が出た場合は、画面ロックを解除し、試験用のウィンドウを最小化せずに再実行してください。この試験に 1Password へのログインは不要です。実際の保管庫を使った認証は別途確認します。
 
 ## 再実行
 

@@ -3,7 +3,7 @@ import secrets
 import threading
 
 # Increment before packaging a stable release. This is independent of Chromium.
-APP_VERSION = "0.7.1"
+APP_VERSION = "0.7.2"
 REPOSITORY = "Kazu1496/porta-tabs"
 
 

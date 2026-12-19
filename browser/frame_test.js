@@ -11,19 +11,33 @@ async function sendFrameEvent(endpoint, value) {
 
 async function checkFrameLayout({active, click, until}) {
   const selected = slot => document.querySelector('.sessionRow.chosen[data-slot="' + slot + '"]');
-  const layout = (hash, width) => location.hash === hash && innerWidth === width &&
+  const signalled = hash => location.hash === hash && !document.querySelector('dialog[open]') &&
     document.documentElement.classList.contains('compact') === (hash === '#rail');
+  const layout = (hash, width) => signalled(hash) && innerWidth === width;
   await until('layout', () => layout('#wide', 206));
   click('[data-slot="b"] .siteName');
-  await until('work', async () => selected('b') && (await active())?.url === config.origin + '/b');
-  const work = await active();
+  let work;
+  await until('work', async () => {
+    const tab = await active();
+    if (!selected('b') || tab?.url !== config.origin + '/b' || !(tab.width > 0) ||
+        !layout('#wide', 206)) return false;
+    work = tab;
+    return true;
+  });
   await chrome.tabs.update(work.id, {url:config.origin + '/home.css'});
   await until('navigation', async () => {
     const tab = await active();
-    return tab?.id === work.id && tab.url === config.origin + '/home.css' && tab.status === 'complete';
+    return tab?.id === work.id && tab.url === config.origin + '/home.css' && tab.status === 'complete' &&
+      selected('b') && layout('#wide', 206) && tab.width === work.width;
   });
   click('#collapse');
-  await until('rail', async () => layout('#rail', 60) && (await active())?.width >= work.width + 140);
+  await until('rail-signal', () => signalled('#rail'));
+  await until('rail-panel', () => layout('#rail', 60));
+  await until('rail-content', async () => {
+    const tab = await active();
+    return layout('#rail', 60) && selected('b') && tab?.id === work.id &&
+      tab.width >= work.width + 140;
+  });
   click('[data-slot="a"] .siteName');
   // The active tab can change before the sidebar and its content bounds.
   // Do not request the next resize in the middle of that transition.
@@ -33,8 +47,7 @@ async function checkFrameLayout({active, click, until}) {
       layout('#rail', 60) && tab.width >= work.width + 140;
   });
   click('#collapse');
-  await until('wide-signal', () => location.hash === '#wide' &&
-    !document.documentElement.classList.contains('compact'));
+  await until('wide-signal', () => signalled('#wide'));
   await until('wide-panel', () => layout('#wide', 206));
   await until('wide-content', async () => {
     const tab = await active();

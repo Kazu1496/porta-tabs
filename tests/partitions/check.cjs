@@ -9,6 +9,7 @@ const { join, resolve } = require('node:path');
 const { setTimeout: sleep } = require('node:timers/promises');
 const { virtualPasskey } = require('../passkey-lab/virtual.cjs');
 const { checkLinks } = require('./link-tabs.cjs');
+const { markerWrites, verify } = require('./marker-lifecycle.cjs');
 const { chromium } = require('playwright-core');
 
 const [mode, binary, official] = process.argv.slice(2);
@@ -112,19 +113,11 @@ async function inspect(page, command = 'read') {
   }, command);
 }
 
-async function verify(page, label, expected) {
-  const state = await page.evaluate(() => window.readMarkers());
-  assert.deepEqual(
-    state,
-    {
-      cookie: expected,
-      localStorage: expected,
-      indexedDB: expected,
-      cacheStorage: expected,
-      serviceWorker: expected ? 'sw-' + expected + '.js' : null,
-    },
-    'Unexpected storage in ' + label + ': ' + JSON.stringify(state),
-  );
+// Inspect the sender's exact tab ID. Several tabs can have identical URLs.
+async function activeTab(page) {
+  const {active} = await inspect(page, 'active');
+  assert.equal(typeof active, 'boolean', 'Missing active tab confirmation');
+  return active;
 }
 
 // A popup leaves localhost and redirects to the exact URL used by B.
@@ -179,7 +172,7 @@ function linksFrom(source, peer, expected, peerExpected, proc, profile, temporar
     menu: liveTabs ? () => browserKeys(proc, profile, '--link-menu') : undefined });
 }
 
-async function checkLiveTabs(browser, proc, profile, tabs, expected, origin, baseline) {
+async function checkLiveTabs(browser, proc, profile, tabs, expected, origin, baseline, writes) {
   const [a, b, plain] = tabs;
   const opened = [];
   const allPages = () => browser.contexts().flatMap((context) => context.pages());
@@ -216,17 +209,16 @@ async function checkLiveTabs(browser, proc, profile, tabs, expected, origin, bas
     for (const tab of [first, second]) await verify(tab, 'new independent tab', isolated ? null : 'b');
     await originalTabs('b');
     await sharedExtension([first, second]);
-    await first.evaluate(() => window.saveMarker('a'));
+    await writes.save(first, 'a');
     await verify(first, 'new first after write', 'a');
     await verify(second, 'new second after first write', isolated ? null : 'a');
     await originalTabs('a');
-    await second.evaluate(() => window.saveMarker('b'));
+    await writes.save(second, 'b');
     await verify(first, 'new first after second write', isolated ? 'a' : 'b');
     await verify(second, 'new second after write', 'b');
     await originalTabs('b');
     await linksFrom(first, second, isolated ? 'a' : 'b', 'b', proc, profile, true);
-    await first.bringToFront();
-    await virtualPasskey(first, second);
+    await virtualPasskey(first, second, activeTab);
     await first.bringToFront();
     const hopURL = new URL('/hop', origin);
     hopURL.hostname = '127.0.0.1';
@@ -276,6 +268,9 @@ async function run(root, control, restart) {
       '--no-first-run',
       '--no-default-browser-check',
       '--disable-background-networking',
+      // Only for this disposable test window. Covering the window on Windows
+      // must not suspend the selected test tab while the popup closes.
+      '--disable-backgrounding-occluded-windows',
       '--disable-background-mode',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1',
       '--proxy-server=http://127.0.0.1:1',
@@ -362,13 +357,14 @@ async function run(root, control, restart) {
       '3 standard tabs, 1 window, shared control extension',
       core ? '(control only)' : '1 official worker',
     );
+    const writes = markerWrites();
     if (!restart) {
       for (const tab of tabs) await verify(tab, 'fresh', null);
-      await a.evaluate(() => window.saveMarker('a'));
+      await writes.save(a, 'a');
       await verify(a, 'A', 'a');
       await verify(b, 'B after A', isolated ? null : 'a');
       await verify(plain, 'default after A', isolated ? null : 'a');
-      await b.evaluate(() => window.saveMarker('b'));
+      await writes.save(b, 'b');
     }
     for (const [i, tab] of tabs.entries()) await verify(tab, labels[i], expected[i]);
     // A user can navigate both tabs to the exact same URL. A destination
@@ -396,16 +392,16 @@ async function run(root, control, restart) {
     if (!restart) {
       await linksFrom(a, b, expected[0], expected[1], proc, profile);
       await checkPopup(tabs, expected, port);
-      for (const tab of [a, b]) {
-        await tab.bringToFront();
-        await virtualPasskey(tab);
-      }
-      await a.bringToFront();
-      await virtualPasskey(a, b);
+      for (const tab of [a, b]) await virtualPasskey(tab, tab, activeTab);
+      await virtualPasskey(a, b, activeTab);
       for (const [i, tab] of tabs.entries()) await verify(tab, labels[i], expected[i]);
+      if (liveTabs)
+        await checkLiveTabs(browser, proc, profile, tabs, expected, origin, info[0], writes);
+      const elapsed = await writes.settle();
+      for (const [i, tab] of tabs.entries())
+        await verify(tab, 'before close ' + labels[i], expected[i]);
+      console.log('Porta storage before close: all five markers checked after', elapsed, 'ms');
     }
-    if (liveTabs && !restart)
-      await checkLiveTabs(browser, proc, profile, tabs, expected, origin, info[0]);
     const cdp = await browser.newBrowserCDPSession();
     await cdp.send('Browser.close').catch(() => {});
     const [code] = await Promise.race([

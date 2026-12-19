@@ -8,20 +8,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 
-// Exercise the actual layout driver in the extension. Skip the first native
-// expansion while keeping its committed URL, modelling a stale 60px surface.
+// Exercise the actual driver. Keep 206px through two collapse requests
+// and 60px through one expansion even though the URL is already committed.
 async function verifyExpansion(host, windowId, origin, home, messages) {
   await host.setViewportSize({width:206,height:760});
   await host.addScriptTag({url:origin + '/frame_test.js'});
-  let requests = 0, narrow = false;
+  let expansions = 0, collapses = 0;
   const resize = frame => {
     if (frame !== host.mainFrame()) return;
     const hash = new URL(frame.url()).hash;
-    if (hash === '#rail') {
-      narrow = true;
+    if (hash === '#rail' && ++collapses === 3)
       return host.setViewportSize({width:60,height:760});
-    }
-    if (narrow && hash === '#wide' && ++requests === 2)
+    if (collapses >= 3 && hash === '#wide' && ++expansions === 2)
       return host.setViewportSize({width:206,height:760});
   };
   host.on('framenavigated',resize);
@@ -42,8 +40,11 @@ async function verifyExpansion(host, windowId, origin, home, messages) {
       };
       await checkFrameLayout({active,click,until});
     }, {windowId,home});
-    assert.equal(requests,2);
-    assert.deepEqual(messages,['layout','work','navigation','rail','personal','wide-signal','wide-panel','wide-content']);
+    assert.equal(collapses,3);
+    assert.equal(expansions,2);
+    assert.deepEqual(messages,['layout','work','navigation','rail-signal','rail-panel',
+      'rail-content','personal','wide-signal','wide-panel','wide-content']);
+    console.log('PASS recovery after two missed collapse signals at 206px (simulated native layout)');
     console.log('PASS frame callbacks and 206 -> 60 -> 206 after a missed expansion (simulated native layout)');
   } finally {
     host.off('framenavigated',resize);
