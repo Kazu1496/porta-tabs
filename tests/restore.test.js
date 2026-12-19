@@ -1,5 +1,6 @@
 'use strict';
 const {test} = require('node:test');
+const {once} = require('node:events');
 const assert = require('node:assert/strict');
 const {connect, destination, snapshot} = require('../browser/restore');
 const sessions = require('../browser/sessions');
@@ -56,6 +57,7 @@ test('names and section changes survive for saved IDs only', async () => {
 function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, creating, progress, startupDeadline}={}) {
   const all = [tab(1,a,origin+'/a',true),tab(2,b,origin+'/b')];
   const errors = [], writes = [], visits = [], lastActive = new Map(), events = {}, cover = [];
+  const closed = Promise.withResolvers();
   const session = {'9:restored':restored}, moves = [];
   const event = key => ({addListener(listener){ events[key] = listener; }});
   const lookup = id => all.find(t => t.id === id);
@@ -77,7 +79,7 @@ function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, cr
     local:{get:async () => ({portaWorkspaceV1:rows}),set:async values => writes.push(values.portaWorkspaceV1)},
   };
   const controller = connect({api:{tabs,storage},windowId:9,origin,lastActive,current:() => all,progress,startupDeadline,
-    started:() => cover.push('open'), complete:() => cover.push('close'),
+    started:() => cover.push('open'), complete:() => { cover.push('close'); closed.resolve(); },
     create:async key => {
       if (creating) await creating();
       const id = all.length+1;
@@ -85,7 +87,7 @@ function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, cr
       return id;
     }, reload:() => reload(all),explain:msg => errors.push(msg)});
   return {controller:{...controller,observe:bound => controller.observe(bound,session)},
-    visits,writes,errors,events,session,all,lastActive,storage,cover,moves};
+    visits,writes,errors,events,session,all,lastActive,storage,cover,moves,closed:closed.promise};
 }
 
 test('shows two of four prepared tabs while the third tab is pending', async () => {
@@ -271,6 +273,60 @@ test('a late panel cannot take control after the launch frame timed out', async 
   restored.controller.observe(bound);
   assert.deepEqual(restored.errors,[]);
   assert.deepEqual(restored.cover,[]);
+});
+
+test('only this window’s restored selection can release the cover after a late or reopened tab bar',
+  {timeout:3000}, async t => {
+    t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+    const rows = [row(a,page),row(saved,page),row(b,page),row(saved,page,true)];
+    const f = fixture(rows,{startupDeadline:15000});
+    t.after(() => f.events.remove(1,{windowId:9,isWindowClosing:true}));
+    f.controller.observe(bound);
+    await tick();
+    assert.deepEqual(f.writes,[rows]);
+    assert.deepEqual(f.cover,['open']);
+    const other = new BroadcastChannel('restore-7');
+    const late = new BroadcastChannel('restore-9');
+    t.after(() => { other.close(); late.close(); });
+    late.postMessage({attached:'first'});
+    const [{data:first}] = await once(late,'message');
+    late.close();
+    assert.deepEqual(first.ids,[3,4]);
+    assert.equal(first.active,4);
+    const reopened = new BroadcastChannel('restore-9');
+    t.after(() => reopened.close());
+    other.postMessage(first.ticket);
+    reopened.postMessage({attached:'second'});
+    reopened.postMessage(first.ticket);
+    const [{data:request}] = await once(reopened,'message');
+    assert.deepEqual(request,{ids:[3,4],active:4,ticket:'second'});
+    reopened.postMessage({attached:'second'});
+    await once(reopened,'message');
+    assert.deepEqual(f.cover,['open']);
+    reopened.postMessage(request.ticket);
+    await f.closed;
+    assert.deepEqual(f.cover,['open','close']);
+    t.mock.timers.tick(5000);
+    assert.deepEqual(f.cover,['open','close']);
+  });
+
+test('a silent tab bar uses the remaining launch deadline even after waiting for the selected page', async t => {
+  t.mock.timers.enable({apis:['setTimeout','Date'],now:10000});
+  const rows = [row(b,page,true)];
+  const f = fixture(rows,{startupDeadline:15000});
+  f.all[1].status = 'loading';
+  f.controller.observe(bound);
+  await tick();
+  assert.equal(f.session['9:restored'],true);
+  assert.equal(f.writes[0][0].active,true);
+  t.mock.timers.tick(2000);
+  t.mock.timers.tick(2999);
+  assert.deepEqual(f.cover,['open']);
+  t.mock.timers.tick(1);
+  assert.deepEqual(f.cover,['open','close']);
+  f.events.update(2,{status:'complete'});
+  assert.deepEqual(f.cover,['open','close']);
+  assert.deepEqual(f.errors,[]);
 });
 
 // 不変条件: どのタブを選んでも、背面の通信は復元画面の終了と保存を遅らせない。

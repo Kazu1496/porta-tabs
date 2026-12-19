@@ -200,9 +200,11 @@ async function run(binary) {
           chrome.tabs.get = async id => item(await get(id));
           chrome.tabs.query = async filter => {
             const tabs = await query(filter);
-            if (tabs.length > 2) {
+            if (tabs.length > 2 && !sessionStorage.reopened) {
               window.resume = pending.resolve;
               await pending.promise;
+              // Keep the right active tab but deliver an earlier order.
+              tabs.reverse();
             }
             return tabs.map(item);
           };
@@ -279,6 +281,10 @@ async function run(binary) {
         assert.ok(ids.includes(Number(await bar.locator('#row .active').getAttribute('data-tab-id'))));
         assert.equal(await dialog.isVisible(),true,'the tab bar still shows a home tab');
         await bar.evaluate(() => window.resume());
+        await bar.locator('#row .active[data-tab-id="' + restored[3].id + '"]:first-child').waitFor();
+        assert.equal(await dialog.isVisible(),true,'the restored tabs are still reversed');
+        await bar.evaluate(() => { sessionStorage.reopened = 'yes'; });
+        await bar.reload();
         await dialog.waitFor({state:'hidden'});
         assert.deepEqual(await bar.locator('#row .tab').evaluateAll(nodes =>
           nodes.map(node => [Number(node.dataset.tabId),node.classList.contains('active')])),

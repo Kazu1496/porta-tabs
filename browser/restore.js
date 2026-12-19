@@ -41,7 +41,7 @@ const PortaRestore = (() => {
     const {storage, tabs} = api;
     const marker = windowId + ':restored';
     const loading = new Map();
-    let stall, waitingForPage, pageTimeout;
+    let stall, waitingForPage, pageTimeout, barTarget, finishBar;
     let phase = 'waiting', queued = false, previous, warned = false;
     // The final onRemoved burst is window teardown, not a request to forget
     // every tab. A view may still receive a partial or empty tabs.query then.
@@ -51,6 +51,7 @@ const PortaRestore = (() => {
         waitingForPage = undefined;
         clearTimeout(stall);
         clearTimeout(pageTimeout);
+        finishBar?.();
       } else if (id === waitingForPage) reveal();
       loading.delete(id);
     });
@@ -61,7 +62,28 @@ const PortaRestore = (() => {
     function reveal() {
       waitingForPage = undefined;
       clearTimeout(pageTimeout);
-      complete?.();
+      const remaining = startupDeadline - Date.now();
+      const target = barTarget;
+      barTarget = undefined;
+      if (!target || remaining <= 0) return complete?.();
+      // The bar can load or reload after the panel. Only a reply to this
+      // window's final selection may release the startup dialog.
+      const channel = new BroadcastChannel('restore-' + windowId);
+      let ticket;
+      finishBar = () => {
+        clearTimeout(timeout);
+        channel.close();
+        finishBar = undefined;
+        if (phase === 'live') complete?.();
+      };
+      const timeout = setTimeout(finishBar, remaining);
+      channel.onmessage = ({data}) => {
+        if (data?.attached) {
+          ticket = data.attached;
+          channel.postMessage({...target, ticket});
+        } else if (ticket && data === ticket) finishBar?.();
+      };
+      channel.postMessage('identify');
     }
     function fail() {
       if (phase !== 'restoring' && phase !== 'waiting') return;
@@ -161,6 +183,10 @@ const PortaRestore = (() => {
       clearTimeout(stall);
       phase = 'live';
       save();
+      if (startupDeadline && rows.length && selectedTab) {
+        const ids = view.filter(t => t.sessionId === selectedTab.sessionId).map(t => t.id);
+        barTarget = {active:selectedTab.id, ids};
+      }
       if (rows.length && (selectedTab?.status === 'loading' || selectedTab?.pendingUrl)) {
         waitingForPage = selectedTab.id;
         pageTimeout = setTimeout(reveal, 2000);
