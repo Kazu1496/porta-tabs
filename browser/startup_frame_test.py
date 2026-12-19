@@ -18,8 +18,10 @@ def check(path):
 #include <memory>
 #include <string_view>
 namespace gfx {
+struct Point { int x, y; };
 struct Rect {
   int x = 0, y = 0, w = 0, h = 0;
+  bool Contains(Point p) const { return p.x >= x && p.x < x + w && p.y >= y && p.y < y + h; }
   void SetRect(int a, int b, int c, int d) { *this = {a, b, c, d}; }
 };
 }
@@ -27,6 +29,7 @@ namespace views {
 struct View {
   gfx::Rect rect;
   bool visible = false;
+  bool GetVisible() const { return visible; }
   void SetVisible(bool value) { visible = value; }
   void SetBoundsRect(gfx::Rect r) { rect = r; }
   void SetBounds(int x, int y, int w, int h) { rect = {x, y, w, h}; }
@@ -69,8 +72,8 @@ struct Frame {
     cpp += section("  raw_ptr<views::View> loading_", "  const GURL page_;")
     cpp += section("  bool bar_ready_", "  base::ScopedObservation<")
     cpp += section("  bool ready_", "  std::vector<base::WeakPtr<")
-    cpp += section("  int Width() const {", "  bool Hit(")
-    cpp += section("  void FinishStartup()", "  // Neither view lives")
+    cpp += section("  int Width() const {", "  bool HitGrip(")
+    cpp += section("  void FinishStartup()", "  class BarObserver final")
     cpp += section("  void SetBarReady(", "  static void Trace(")
     cpp += section("  void SetReady(", "  void PrimaryMainFrameRenderProcessGone(")
     cpp += "  void Signal(Url url) {\n"
@@ -80,23 +83,29 @@ struct Frame {
   }
 };
 int main() {
-  for (int ready_at : {0, 1, 2}) {
+  enum Stage { before_panel, before_restore, during_restore, after_restore };
+  for (Stage ready_at : {before_panel, before_restore, during_restore, after_restore}) {
     Frame f;
-    if (ready_at == 0) f.SetBarReady(true);
+    if (ready_at == before_panel) f.SetBarReady(true);
     f.Signal({"wide"});
-    if (ready_at == 1) f.SetBarReady(true);
-    assert(f.window.removals == 0);
+    if (ready_at == before_restore) f.SetBarReady(true);
+    f.Layout(0, 0, 132);
+    assert(f.window.removals == 0 && f.Hit({900, 80}));
+    assert(!f.bar.visible && !f.panel.visible);
     f.Signal({"modal"});
+    if (ready_at == during_restore) f.SetBarReady(true);
     f.Layout(0, 0, 132);
     assert(!f.bar.visible && f.panel.visible && f.panel.rect.w == 1280);
     f.Signal({"wide"});
-    if (ready_at == 2) {
+    if (ready_at == after_restore) {
       f.Layout(0, 0, 132);
-      assert(f.window.removals == 0 && !f.panel.visible && !f.bar.visible && f.Width() > 0);
+      assert(f.window.removals == 0 && f.Hit({900, 80}));
+      assert(!f.panel.visible && !f.bar.visible && f.Width() > 0);
       f.SetBarReady(true);
     }
     f.Layout(0, 0, 132);
-    assert(f.window.removals == 1 && f.bar.visible && f.panel.visible && f.panel.rect.w == 206);
+    assert(!f.Hit({900, 80}) && f.window.removals == 1);
+    assert(f.bar.visible && f.panel.visible && f.panel.rect.w == 206);
     f.Signal({"modal"});
     f.Layout(0, 0, 132);
     assert(f.bar.visible && f.panel.rect.w == 1280);
@@ -112,7 +121,8 @@ int main() {
     assert(f.window.removals == 0);
     f.Signal({"wide"});
     if (!timed_out_during_restore) f.OnStartupTimeout();
-    assert(f.window.removals == 1 && f.Width() == 0);
+    f.Layout(0, 0, 132);
+    assert(!f.Hit({900, 80}) && f.window.removals == 1 && f.Width() == 0);
     f.SetBarReady(true);
     assert(f.window.removals == 1 && f.Width() == 206);
   }

@@ -42,8 +42,8 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
 +      label->SetBackgroundColor(background);
 +      label->SetEnabledColor(SkColorSetRGB(215, 219, 230));
 +      loading_ = owner_->AddChildView(std::move(cover));
-+      // The extension may never attach. Once its dialog is open, the
-+      // restore controller owns the progress and page deadlines.
++      // The extension may never attach. The same deadline bounds a missing
++      // tab bar, but the restore controller owns the active dialog's timeout.
 +      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
 +          FROM_HERE, base::BindOnce(&PortaFrame::OnStartupTimeout,
 +                                    weak_.GetWeakPtr()),
@@ -113,7 +113,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
      // The grip is painted inside the bar, after the new-tab button.
      return !modal_ && bar_ && bar_->GetVisible() &&
             bar_->bounds().Contains(point) &&
-@@ -539,6 +593,31 @@
+@@ -539,6 +593,32 @@
    }
 
   private:
@@ -137,6 +137,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
 +  }
 +
 +  void OnStartupTimeout() {
++    startup_expired_ = true;
 +    if (!modal_) {
 +      FinishStartup();
 +    }
@@ -145,7 +146,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
    // Neither view lives in the TabStripModel. Only observe the extension
    // WebContents created here, never navigations inside a user's tab.
    class BarObserver final : public content::WebContentsObserver {
-@@ -629,6 +708,7 @@
+@@ -629,6 +709,7 @@
    }
 
    void Detach() {
@@ -153,7 +154,7 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
      Observe(nullptr);
      bar_observer_.Watch(nullptr);
      bar_ready_ = false;
-@@ -782,6 +862,9 @@
+@@ -782,7 +863,12 @@
 
    void SetReady(bool ready) {
      if (!ready) {
@@ -161,15 +162,20 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
 +        FinishStartup();
 +      }
        modal_ = false;
++    } else if (loading_ && restored_ && (bar_ready_ || startup_expired_)) {
++      FinishStartup();
      }
      ready_ = ready;
-@@ -809,13 +892,28 @@
+     account_->SetVisible(ready && bar_ready_);
+@@ -809,13 +895,29 @@
      if (url.ref() == "rail" || url.ref() == "wide") {
        Trace(url.ref() == "rail" ? "native-rail" : "native-wide");
        compact_ = url.ref() == "rail";
-+      if (modal_) {
-+        FinishStartup();
++      // The first width signal only allows the panel to open its dialog.
++      if (modal_ && loading_) {
++        restored_ = true;
 +      }
++      startup_error_ = false;
        modal_ = false;
        if (auto* view = host_->host_contents()->GetRenderWidgetHostView()) {
          view->SetBackgroundColor(SK_ColorTRANSPARENT);
@@ -186,19 +192,20 @@ diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/v
 +        startup_error_ = true;
 +        panel_->SetVisible(true);
 +      } else if (loading_) {
-+        loading_->RemoveAllChildViews();
 +        panel_->SetBoundsRect(loading_->bounds());
 +        panel_->SetVisible(true);
 +      }
        owner_->InvalidateLayout();
        panel_->RequestFocus();
      } else if (ready_ && url.ref().starts_with("child-")) {
-@@ -858,6 +956,10 @@
+@@ -858,6 +960,12 @@
    }
 
    const raw_ptr<BrowserView> owner_;
 +  const int64_t startup_deadline_;
 +  raw_ptr<views::View> loading_ = nullptr;
++  bool restored_ = false;
++  bool startup_expired_ = false;
 +  bool startup_error_ = false;
 +  gfx::Rect startup_grip_;
    const GURL page_;
