@@ -1,0 +1,83 @@
+name: Porta Windows acceptance
+run-name: Windows AC07 · ${{ github.sha }}
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: porta-windows-ac07
+  cancel-in-progress: false
+
+jobs:
+  ac07:
+    if: >-
+      github.repository == 'Kazu1496/porta-tabs' &&
+      github.event.repository.private == true &&
+      github.ref == 'refs/heads/main'
+    runs-on: porta-win-ac07
+    timeout-minutes: 180
+    env:
+      PORTA_NATIVE_HOME: 'F:\PortaNative'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Update existing build and verify AC07
+        shell: py -3 -X utf8 -B "{0}"
+        run: |
+          import ctypes, json, os, platform, subprocess, sys, tempfile
+          from pathlib import Path
+
+          if sys.platform != 'win32' or platform.machine().upper() != 'AMD64':
+              sys.exit('Windows x64 is required.')
+          if ctypes.windll.shell32.IsUserAnAdmin():
+              sys.exit('Start the runner without administrator privileges.')
+          if not ctypes.windll.user32.GetForegroundWindow():
+              sys.exit('Unlock the interactive Windows desktop and retry.')
+          if not Path(os.environ['PORTA_NATIVE_HOME']).is_dir():
+              sys.exit('F drive build folder is unavailable.')
+          out = Path(tempfile.mkdtemp(prefix='ac07-', dir=os.environ['RUNNER_TEMP']))
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+              print('report=' + str(out), file=f)
+          cmd = [sys.executable, '-X', 'utf8', '-B', 'tests/acceptance/run.py',
+                 '--native', '--update', '--out', str(out)]
+          print('Checking the existing engine and running 7 tests in temporary profiles.', flush=True)
+          # Keep compiler diagnostics and local file paths off GitHub.
+          with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                encoding='utf-8', errors='replace') as proc:
+              for line in proc.stdout:
+                  if line.strip() in ('Porta AC07 BEGIN', 'Porta engine reused', 'Porta engine rebuilt'):
+                      print(line.strip(), flush=True)
+              status = proc.wait()
+          if not (out / 'results.json').is_file() or not (out / 'index.html').is_file():
+              sys.exit('Missing report. Run the Porta update locally for diagnostics.')
+          data = json.loads((out / 'results.json').read_text(encoding='utf-8'))
+          expected = [f'AC07-{i:02}' for i in range(1, 8)]
+          cases = [c for c in data['cases'] if c['id'].startswith('AC07-')]
+          if (data.get('target') != 'native' or data.get('update') is not True
+                  or data.get('worker_only') is not False
+                  or sorted(c['id'] for c in cases) != expected):
+              sys.exit('Unexpected report. Expected the seven native cases.')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
+              print('## Porta Windows · AC07', os.environ['GITHUB_SHA'], sep='\n\n', file=f)
+              for c in cases:
+                  state = c['status'] if c['status'] in ('PASS', 'FAIL', 'BLOCKED') else 'UNKNOWN'
+                  print('-', c['id'], state, file=f)
+                  print(c['id'], state)
+          if status or any(c['status'] != 'PASS' for c in cases):
+              sys.exit('AC07 incomplete. See the acceptance report.')
+        id: acceptance
+      - name: Save only the two acceptance reports
+        if: ${{ !cancelled() && steps.acceptance.outputs.report != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Porta-Windows-AC07-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ steps.acceptance.outputs.report }}/results.json
+            ${{ steps.acceptance.outputs.report }}/index.html
+          retention-days: 3
+          if-no-files-found: error
