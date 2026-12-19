@@ -159,10 +159,12 @@ function compactFrame({drawSaved, explain, move, reload}) {
   function signal() {
     clearTimeout(resizeCheck);
     if (!root.classList.contains('shell') || (pending && !pending.tab)) return;
-    const state = $('dialog[open]') ? 'modal' : root.classList.contains('compact') ? 'rail' : 'wide';
+    const dialog = $('dialog[open]');
+    const state = dialog ? (dialog.dataset.startupError === 'true' ? 'startup-error' : 'modal')
+      : root.classList.contains('compact') ? 'rail' : 'wide';
     const hash = '#' + state;
     if (location.hash !== hash) location.replace(hash);
-    if (state === 'modal') return;
+    if (dialog) return;
     // A tab activation and a frame resize can overlap. The fragment may
     // already be committed while BrowserView still has the previous width.
     // Re-assert the same layout once, never toggle or replay a tab request.

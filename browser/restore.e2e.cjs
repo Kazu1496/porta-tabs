@@ -108,7 +108,8 @@ async function run(binary) {
         };
         window.signals = [];
         window.addEventListener('hashchange', async event => {
-          window.signals.push(new URL(event.newURL).hash.split('-')[0]);
+          const hash = new URL(event.newURL).hash;
+          window.signals.push(hash.replace(/^(#(?:new|created|child))-.+$/, '$1'));
           const match = /^#new-(\d+)(?:-(.+))?$/.exec(location.hash);
           if (!match) return;
           const key = match[2];
@@ -143,11 +144,13 @@ async function run(binary) {
         await opening;
         const notice = host.getByRole('dialog', {name:'タブの復元を中断しました'});
         await notice.waitFor();
+        assert.equal(await host.locator('#startup').isVisible(),false);
         assert.match(await notice.innerText(),/もう一度開いてください/);
         assert.equal(await notice.evaluate(node => {
           const box = node.getBoundingClientRect();
           return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
         }),true);
+        await host.waitForFunction(() => window.signals.length >= 2);
         assert.deepEqual(await host.evaluate(() => window.signals),['#wide','#startup-error']);
         await notice.getByRole('button', {name:'閉じる'}).click();
         await host.waitForFunction(() => location.hash === '#wide');
@@ -163,6 +166,29 @@ async function run(binary) {
         const saved = await worker.evaluate(async () => (await chrome.storage.local.get('portaWorkspaceV1')).portaWorkspaceV1);
         assert.equal(saved.length,4);
         assert.equal(saved[3].active,true);
+
+        await worker.evaluate(row => chrome.storage.local.set({portaWorkspaceV1:[row]}),saved[3]);
+        await host.goto(panel + '&startup=' + (await host.evaluate(() => Date.now()+15000)));
+        await host.waitForFunction(() => !!window.resume);
+        const request = await host.evaluate(() => location.hash.split('-')[1]);
+        await host.clock.fastForward(15001);
+        await notice.waitFor();
+        assert.equal(await host.locator('#startup').isVisible(),false);
+        await host.waitForFunction(() => window.signals.at(-1) === '#startup-error');
+        assert.deepEqual(await host.evaluate(() => window.signals),['#wide','#modal','#new','#startup-error']);
+        await host.evaluate(({request,id}) => location.replace('#created-' + request + '-' + id),
+          {request,id:ids[0]});
+        await host.waitForFunction(() => window.signals.at(-1) === '#created');
+        assert.equal(await notice.isVisible(),true);
+        await notice.getByRole('button', {name:'閉じる'}).click();
+        await host.waitForFunction(() => location.hash === '#wide');
+        assert.deepEqual(await worker.evaluate(async id => (await chrome.tabs.query({windowId:id})).map(t => t.url),
+          windowId),stillHome);
+        assert.deepEqual(await worker.evaluate(() => chrome.storage.local.get('portaWorkspaceV1')),
+          {portaWorkspaceV1:[saved[3]]});
+        console.log('PASS narrow restart notice and late creation reply after timeout');
+
+        await worker.evaluate(rows => chrome.storage.local.set({portaWorkspaceV1:rows}),saved);
         await host.goto(panel + '&startup=' + (await host.evaluate(() => Date.now()+15000)));
       } else {
         await host.goto(panel + '&startup=0');

@@ -68,7 +68,7 @@ const PortaRestore = (() => {
       phase = 'failed';
       clearTimeout(stall);
       reveal();
-      explain('タブの復元を中断しました', '前回の保存内容を保護しました。Porta を終了し、もう一度開いてください。');
+      explain('タブの復元を中断しました', '前回の保存内容を保護しました。Porta を終了し、もう一度開いてください。', startupDeadline > 0);
     }
     function watchProgress(delay = 15000) {
       clearTimeout(stall);
@@ -143,7 +143,7 @@ const PortaRestore = (() => {
         progress?.(ids.length, rows.length);
       }
       if (phase !== 'restoring') return;
-      if (ids.length > 1) await tabs.move(ids, {index:0});
+      if (ids.length) await tabs.move(ids, {index:0});
       if (phase !== 'restoring') return;
       if (active) await tabs.update(active, {active:true});
       if (phase !== 'restoring') return;

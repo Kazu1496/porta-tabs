@@ -72,10 +72,11 @@
     node.textContent = text;
     return node;
   }
-  function explain(title, message) {
+  function explain(title, message, startupError = false) {
     if (compact && !dense) setCompact(false);
     $('#heading').textContent = title;
     $('#message').textContent = message;
+    $('#info').dataset.startupError = String(startupError);
     $('#info').showModal();
   }
   const from = root.dataset.slot;
