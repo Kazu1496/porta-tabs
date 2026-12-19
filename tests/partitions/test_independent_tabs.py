@@ -314,8 +314,9 @@ class IndependentTabsPatchTest(OfflineCase):
             lab = self.real_prepare(work)
             self.assertEqual((lab / "tests/partitions/tab_key.py").read_bytes(),
                              (probes.HERE / "tab_key.py").read_bytes())
-            self.assertEqual((lab / "tests/partitions/link-tabs.cjs").read_bytes(),
-                             (probes.HERE / "link-tabs.cjs").read_bytes())
+            for name in ("link-tabs.cjs", "marker-lifecycle.cjs"):
+                self.assertEqual((lab / "tests/partitions" / name).read_bytes(),
+                                 (probes.HERE / name).read_bytes())
             download.assert_not_called()
 
 

@@ -5,6 +5,10 @@ chrome.runtime.onMessage.addListener((command, sender, reply) => {
     if (url.hostname !== 'localhost' || sender.frameId !== 0) throw Error();
     const { id, windowId } = sender.tab;
     const tabs = await chrome.tabs.query({ windowId });
+    if (command === 'active') {
+      reply({active: tabs.some(tab => tab.id === id && tab.active)});
+      return;
+    }
     const previous = (await chrome.storage.local.get('marker')).marker ?? null;
     if (command === 'write') await chrome.storage.local.set({ marker: 'shared' });
     const official = (await chrome.management.getAll()).filter(

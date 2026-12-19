@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { relyingParty } = require('./rp.cjs');
+const { focusedRequest } = require('./focus.cjs');
 
 // CDP virtual devices belong to one target. Model a sync between two fresh
 // devices using only this test's newly generated localhost registration.
@@ -49,30 +50,15 @@ async function withVirtualPasskey(a, exercise) {
 
 // Verify the signature outside the page. An installed extension or a credential
 // ID match alone must never be counted as an authenticated 1Password session.
-async function virtualPasskey(page, other = page) {
-  const rp = relyingParty(new URL(page.url()).origin);
+async function virtualPasskey(page, other = page, isActive) {
+  const origin = new URL(page.url()).origin;
+  const rp = relyingParty(origin);
   await withVirtualPasskey(page, async (syncTo) => {
-    const created = await page.evaluate(
-      async (options) => {
-        const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(options);
-        return (await navigator.credentials.create({ publicKey })).toJSON();
-      },
-      await rp.registration(),
-    );
+    const created = await focusedRequest(page, origin, 'create', () => rp.registration(), isActive);
     const registration = await rp.register(created);
     assert.notEqual(registration.hint, '1Password');
-    if (other !== page) {
-      await syncTo(other);
-      await other.bringToFront();
-    }
-    const assertion = async () =>
-      other.evaluate(
-        async (options) => {
-          const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(options);
-          return (await navigator.credentials.get({ publicKey })).toJSON();
-        },
-        await rp.authentication(),
-      );
+    if (other !== page) await syncTo(other);
+    const assertion = () => focusedRequest(other, origin, 'get', () => rp.authentication(), isActive);
     const tampered = await assertion();
     const bytes = Buffer.from(tampered.response.signature, 'base64url');
     bytes[bytes.length - 1] ^= 1;

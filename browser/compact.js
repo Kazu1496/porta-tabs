@@ -97,7 +97,28 @@ function setupUpdates(settings, $) {
   };
 }
 
-if (typeof module !== 'undefined') module.exports = {updateDetails, updateView};
+// Re-send only the last layout request when the native surface still has
+// the opposite width. Each user action or dialog transition cancels the old
+// sequence. Never click again or repeat a session/tab creation command.
+function panelResizeSync(read, notify, later = setTimeout, cancel = clearTimeout) {
+  const delays = [250, 500, 1000, 2000];
+  let timer;
+  return function expect(state) {
+    cancel(timer);
+    if (state !== 'rail' && state !== 'wide') return;
+    let attempt = 0;
+    function check() {
+      const view = read();
+      if (!view || view.state !== state || !['#wide', '#rail'].includes(view.hash) ||
+          view.width !== (state === 'rail' ? 206 : 60)) return;
+      notify('#' + state);
+      if (++attempt < delays.length) timer = later(check, delays[attempt]);
+    }
+    timer = later(check, delays[0]);
+  };
+}
+
+if (typeof module !== 'undefined') module.exports = {updateDetails, updateView, panelResizeSync};
 
 // Only the BrowserView instance with layout=b supports expanding the panel.
 // Section names, URLs and account data never appear in the frame signals.
@@ -155,26 +176,19 @@ function compactFrame({drawSaved, explain, move, reload}) {
   $('#newSite').onclick = () => open('saved');
   $('#settingsClose').onclick = () => settings.close();
 
-  let resizeCheck;
+  const panelState = () => root.classList.contains('compact') ? 'rail' : 'wide';
+  const expectWidth = panelResizeSync(() => {
+    if (pending || !root.classList.contains('shell') || $('dialog[open]')) return null;
+    return {state:panelState(), hash:location.hash, width:innerWidth};
+  }, hash => history.replaceState(history.state, '', hash));
   function signal() {
-    clearTimeout(resizeCheck);
-    if (!root.classList.contains('shell') || (pending && !pending.tab)) return;
+    if (!root.classList.contains('shell') || (pending && !pending.tab)) return expectWidth(null);
     const dialog = $('dialog[open]');
     const state = dialog ? (dialog.dataset.startupError === 'true' ? 'startup-error' : 'modal')
-      : root.classList.contains('compact') ? 'rail' : 'wide';
+      : panelState();
     const hash = '#' + state;
     if (location.hash !== hash) location.replace(hash);
-    if (dialog) return;
-    // A tab activation and a frame resize can overlap. The fragment may
-    // already be committed while BrowserView still has the previous width.
-    // Re-assert the same layout once, never toggle or replay a tab request.
-    resizeCheck = setTimeout(() => {
-      if (pending || !root.classList.contains('shell') || $('dialog[open]') ||
-          root.classList.contains('compact') !== (state === 'rail') ||
-          !['#rail','#wide'].includes(location.hash) ||
-          innerWidth !== (state === 'wide' ? 60 : 206)) return;
-      history.replaceState(history.state, '', hash);
-    }, 500);
+    expectWidth(state);
   }
   // Includes the edit, move, add bookmark and error dialogs. Switching from
   // one to another in a single event must not collapse the native surface.
@@ -205,6 +219,7 @@ function compactFrame({drawSaved, explain, move, reload}) {
   }
   function create(section, key = '', resolve, reject) {
     if (pending) return reject?.(Error('作成中です。'));
+    expectWidth(null);
     pending = {section, key, resolve, reject, request:++serial, timer:setTimeout(fail, resolve ? 15000 : 10000)};
     for (const button of document.querySelectorAll('.addSession')) button.disabled = true;
     location.replace('#new-' + pending.request + (key ? '-' + key : ''));
