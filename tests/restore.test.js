@@ -53,7 +53,7 @@ test('names and section changes survive for saved IDs only', async () => {
   assert.equal(after.get(temp),'');
 });
 
-function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}}={}) {
+function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}, creating, progress}={}) {
   const all = [tab(1,a,origin+'/a',true),tab(2,b,origin+'/b')];
   const errors = [], writes = [], visits = [], lastActive = new Map(), events = {};
   const session = {'9:restored':restored};
@@ -75,14 +75,36 @@ function fixture(rows, {restored=false, mutate=t => t, reload=async () => {}}={}
     session:{get:async () => session,set:async values => Object.assign(session,values)},
     local:{get:async () => ({portaWorkspaceV1:rows}),set:async values => writes.push(values.portaWorkspaceV1)},
   };
-  const controller = connect({api:{tabs,storage},windowId:9,origin,lastActive,current:() => all,
+  const controller = connect({api:{tabs,storage},windowId:9,origin,lastActive,current:() => all,progress,
     create:async key => {
+      if (creating) await creating();
       const id = all.length+1;
       all.push(mutate(tab(id,key === uuid ? saved : 'porta:' + key,blank)));
       return id;
     }, reload:() => reload(all),explain:msg => errors.push(msg)});
   return {controller,visits,writes,errors,events,session,all,lastActive,storage};
 }
+
+test('shows two of four prepared tabs while the third tab is pending', async () => {
+  const rows = [row(a,page),row(b,page),row(saved,page),row(saved,page,true)];
+  const counts = [];
+  let resume;
+  const pending = new Promise(resolve => { resume = resolve; });
+  const f = fixture(rows, {
+    creating:() => pending,
+    progress:(done,total) => counts.push([done,total]),
+  });
+  f.controller.observe(bound);
+  await tick();
+  assert.equal(f.visits.length,2);
+  assert.deepEqual(f.writes,[]);
+  assert.deepEqual(counts.at(-1),[2,4]);
+  resume();
+  await tick();
+  assert.deepEqual(counts,[[0,4],[1,4],[2,4],[3,4],[4,4]]);
+  assert.equal(f.all[3].active,true);
+  assert.deepEqual(f.writes,[rows]);
+});
 
 test('waits for both homes, then matches native IDs, reorders and selects only once',async () => {
   const rows = [row(b,''),row(saved,page,false,true),row(a,page),row(a,page,true),row(saved,page)];
