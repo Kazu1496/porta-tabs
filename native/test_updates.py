@@ -1,5 +1,8 @@
 """Exercise launcher updates without a GitHub account, native builds or real profiles."""
 import hashlib
+import io
+import urllib.error
+import urllib.request
 import http.client
 import json
 import os
@@ -43,11 +46,11 @@ class ReleaseTests(TempTest):
                 child.wait.return_value = code
                 output = io.BytesIO()
                 if ok:
-                    release.github("repos/Kazu1496/porta-tabs/releases/assets/42", 7, output)
+                    release.github_authenticated("repos/Kazu1496/porta-tabs/releases/assets/42", 7, output)
                     self.assertEqual(output.getvalue(), body)
                 else:
                     with self.assertRaises(UpdateError):
-                        release.github("repos/Kazu1496/porta-tabs/releases/assets/42", 7, output)
+                        release.github_authenticated("repos/Kazu1496/porta-tabs/releases/assets/42", 7, output)
                     self.assertFalse(output.getvalue())
                 args = popen.call_args
                 self.assertEqual(args.args[0][:4], ["gh", "api", "--hostname", "github.com"])
@@ -61,11 +64,64 @@ class ReleaseTests(TempTest):
             child = popen.return_value.__enter__.return_value
             child.stdout = io.BytesIO(json.dumps(metadata()).encode())
             child.wait.return_value = 0
-            self.assertEqual(release.ReleaseUpdate("win32", self.root).check().asset_id, 42)
+            url = "https://api.github.com/" + release.PREFIX + "/latest"
+            with patch.object(urllib.request, "build_opener") as http:
+                http.return_value.open.side_effect = urllib.error.HTTPError(url, 404, "", {}, io.BytesIO())
+                self.assertEqual(release.ReleaseUpdate("win32", self.root).check().asset_id, 42)
             self.assertEqual(popen.call_args.args[0][-1], "repos/Kazu1496/porta-tabs/releases/latest")
         with patch.object(os, "get_exec_path", return_value=["."]), patch.object(Path, "is_file", return_value=False):
             with self.assertRaisesRegex(UpdateError, "GitHub CLI"):
                 release.github_cli()
+
+    def test_public_installation_without_gh(self):
+        with patch.object(urllib.request, "build_opener") as http, patch.object(release, "github_cli") as cli:
+            payload = b"approved"
+            responses = [io.BytesIO(raw) for raw in (json.dumps(metadata()).encode(), payload)]
+            for response in responses:
+                response.status = 200
+            http.return_value.open.side_effect = responses
+            provider = release.ReleaseUpdate("win32", self.root)
+            candidate = provider.check()
+            provider.download(candidate)
+            self.assertEqual(provider.path.read_bytes(), payload)
+            cli.assert_not_called()
+            for call, suffix in zip(http.return_value.open.call_args_list, ["/latest", "/assets/42"]):
+                req = call.args[0]
+                self.assertEqual(req.full_url, "https://api.github.com/" + release.PREFIX + suffix)
+                self.assertFalse(req.has_header("Authorization"))
+
+    def test_public_download_constraints(self):
+        for content, status in [(b"truncated", 200), (b"x" * 11, 200), (b"x" * 10, 206)]:
+            with self.subTest(content=content), patch.object(urllib.request, "build_opener") as http, \
+                    patch.object(release, "github_cli") as cli, self.assertRaises(UpdateError):
+                response = io.BytesIO(content)
+                response.status = status
+                http.return_value.open.return_value = response
+                release.github(release.PREFIX + "/assets/42", 10, io.BytesIO())
+            cli.assert_not_called()
+
+    def test_public_rejects_untrusted_paths_and_redirects(self):
+        req = urllib.request.Request("https://api.github.com/test", headers={"Accept": "application/octet-stream"})
+        handler = release.AssetRedirect()
+        good = "https://release-assets.githubusercontent.com/file"
+        self.assertEqual(handler.redirect_request(req, None, 302, "", {}, good).full_url, good)
+        for url in ["http://release-assets.githubusercontent.com/file", good.replace(".com/", ".com.other/"),
+                    "https://example.org/file", "https://user@objects.githubusercontent.com/file"]:
+            with self.subTest(url=url), self.assertRaises(UpdateError):
+                handler.redirect_request(req, None, 302, "", {}, url)
+        with self.assertRaises(UpdateError):
+            handler.redirect_request(urllib.request.Request("https://api.github.com/test"), None, 302, "", {}, good)
+        with self.assertRaises(UpdateError):
+            release.github("repos/other/project/releases/latest", 100)
+
+    def test_public_errors_do_not_trigger_credentialed_retry_on_redirect(self):
+        for url, code in [("https://release-assets.githubusercontent.com/test", 403),
+                          ("https://api.github.com/" + release.PREFIX + "/latest", 500)]:
+            with self.subTest(url=url), patch.object(urllib.request, "build_opener") as http, \
+                    patch.object(release, "github_cli") as cli, self.assertRaises(UpdateError):
+                http.return_value.open.side_effect = urllib.error.HTTPError(url, code, "", {}, io.BytesIO())
+                release.github(release.PREFIX + "/latest", 1024)
+            cli.assert_not_called()
 
     def test_stable_numeric_versions_and_platform_filter(self):
         for system in release.ARTIFACTS:

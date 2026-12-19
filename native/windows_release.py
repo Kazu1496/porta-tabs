@@ -79,15 +79,22 @@ def value_at(commit, file, key):
     return match[0]
 
 
-def resolve():
-    data = request("/releases/latest")
+def local_query(path):
+    result = subprocess.check_output([updater.github_cli(), "api", "--hostname", "github.com", path],
+                                     cwd=ROOT, timeout=45)
+    return json.loads(result)
+
+
+def resolve(*, local=False):
+    query = (lambda path: local_query(PREFIX + path)) if local else request
+    data = query("/releases/latest")
     tag = data.get("tag_name")
     require(data.get("draft") is False and data.get("prerelease") is False
             and type(data.get("id")) is int and data["id"] > 0
             and isinstance(tag, str) and tag.startswith("v"), "Expected the latest stable release.")
     updater.version(tag[1:])
     ref = "refs/tags/" + tag
-    obj = request("/git/ref/tags/" + tag)
+    obj = query("/git/ref/tags/" + tag)
     require(obj["ref"] == ref and obj["object"]["sha"] == git("rev-parse", ref).decode().strip(),
             "Tag changed since checkout.")
     commit = git("rev-parse", ref + "^{commit}").decode().strip()
@@ -96,7 +103,12 @@ def resolve():
     git("merge-base", "--is-ancestor", commit, "HEAD")
     require(tag == "v" + value_at(commit, "native/updates.py", "APP_VERSION"),
             "Tag does not match the packaged Porta version.")
-    if os.environ["GITHUB_EVENT_NAME"] == "release":
+    if local:
+        require(git("symbolic-ref", "--short", "HEAD").strip() == b"main"
+                and git("rev-parse", "HEAD").decode().strip() == query("/commits/main")["sha"]
+                and not git("status", "--porcelain", "--untracked-files=no"),
+                "Use an unmodified checkout of the latest upstream main.")
+    elif os.environ["GITHUB_EVENT_NAME"] == "release":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
         require(event["release"]["id"] == data["id"] and os.environ["GITHUB_REF"] == ref
                 and os.environ["GITHUB_SHA"] == commit, "Published release is no longer latest.")
@@ -171,13 +183,17 @@ def pending():
 
 
 def build():
+    digest = build_installer(os.environ["PORTA_COMMIT"], os.environ["PORTA_TAG"], pending())
+    output(digest=digest)
+
+
+def build_installer(commit, tag, asset):
     require(sys.platform == "win32" and platform.machine().upper() == "AMD64" and sys.maxsize > 2**32,
             "Windows x64 and 64-bit Python required.")
     require(not ctypes.windll.shell32.IsUserAnAdmin() and ctypes.windll.user32.GetForegroundWindow(),
             "Use the non-elevated runner on an unlocked desktop.")
-    commit = os.environ["PORTA_COMMIT"]
     require(re.fullmatch("[0-9a-f]{40}", commit), "Missing target commit.")
-    require(os.environ["PORTA_TAG"] == "v" + value_at(commit, "native/updates.py", "APP_VERSION"),
+    require(tag == "v" + value_at(commit, "native/updates.py", "APP_VERSION"),
             "Unexpected application version.")
     engine = value_at(commit, "tests/partitions/run.py", "VERSION")
     folder = Path(os.environ["PORTA_NATIVE_HOME"]) / "Windows-x64" / engine
@@ -187,50 +203,79 @@ def build():
         with zipfile.ZipFile(io.BytesIO(git("archive", "--format=zip", commit))) as source:
             source.extractall(tmp)
         staged_build(Path(tmp), folder / NAME)
-    asset = pending()
-    asset.parent.mkdir()
+    asset.parent.mkdir(exist_ok=True)
+    require(not asset.exists() and not asset.is_symlink(), "Unexpected installer in staging.")
     require(not (folder / NAME).is_symlink(), "Refusing a linked installer.")
     shutil.copyfile(folder / NAME, asset)
-    output(digest=checked_file(asset))
+    return checked_file(asset)
 
 
 def publish():
     target = Target(os.environ["PORTA_TAG"], os.environ["PORTA_COMMIT"], int(os.environ["PORTA_RELEASE_ID"]))
-    path = pending()
-    digest = checked_file(path)
-    require(digest == os.environ["PORTA_DIGEST"], "Installer changed after the build.")
+    publish_installer(target, pending(), os.environ["PORTA_DIGEST"])
+
+
+def publish_installer(target, path, digest, *, local=False):
+    require(checked_file(path) == digest, "Installer changed after the build.")
     size = path.stat().st_size
-    latest, data = resolve()
+    latest, data = resolve(local=local)
     require(target == latest and not data.get("immutable"), "Release changed during the build.")
     asset = existing(data)
-    if asset is None:
+    if asset is None and local:
+        # gh refuses a collision by default. Never pass --clobber.
+        subprocess.run([updater.github_cli(), "release", "upload", target.tag, str(path),
+                        "--repo", "github.com/" + REPOSITORY], cwd=ROOT, check=True)
+        asset_id = None
+    elif asset is None:
         # Do not follow redirects or replace a same-name asset. A collision returns HTTP 422.
         with path.open("rb") as stream:
             result = request(f"/releases/{target.release_id}/assets?name={NAME}", stream=stream, size=size)
         asset_id = result["id"]
     else:
         asset_id = asset.asset_id
-    latest, data = resolve()
+    latest, data = resolve(local=local)
     selected = updater.select_release(data, "win32", current="0.0.0")
+    if asset_id is None:
+        asset_id = selected.asset_id
     require(latest == target and selected == updater.Release(target.tag, asset_id, size, digest),
             "Latest release does not match the tested installer. Inspect the asset before retrying.")
     require(updater.select_release(data, "win32", current=target.tag[1:]) is None,
             "The current application would incorrectly update itself.")
     print("Verified Windows update", target.tag, NAME, size, digest)
+    if local:
+        return
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
         print(f"## [Porta {target.tag}](https://github.com/{REPOSITORY}/releases/tag/{target.tag})\n"
               f"\n- Commit `{target.commit}`\n- `{NAME}` ({size} bytes)\n- SHA-256 `{digest}`\n"
               "- Staged browser tests and Windows update metadata verified.", file=f)
 
 
+def local_release():
+    """Owner-operated alternative to connecting a personal PC to a public repository."""
+    require(not os.environ.get("GITHUB_ACTIONS"), "Run locally, outside GitHub Actions.")
+    require(local_query("/user")["login"] == REPOSITORY.split("/")[0], "Sign in as the owner.")
+    target, data = resolve(local=True)
+    if existing(data):
+        print("Existing Windows asset found. Skipping build and upload.")
+        return
+    require(not data.get("immutable"), "This release cannot accept new assets.")
+    print("Build, test and attach", NAME, "to", REPOSITORY, target.tag, target.commit)
+    require(input("Type the release tag to continue: ").strip() == target.tag, "Cancelled.")
+    os.environ.setdefault("PORTA_NATIVE_HOME", r"F:\PortaNative")
+    with tempfile.TemporaryDirectory(prefix="porta-upload-") as directory:
+        path = Path(directory) / NAME
+        digest = build_installer(target.commit, target.tag, path)
+        publish_installer(target, path, digest, local=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    actions = {"plan": plan, "build": build, "publish": publish}
+    actions = {"plan": plan, "build": build, "publish": publish, "local": local_release}
     parser.add_argument("action", choices=actions)
     args = parser.parse_args()
     try:
         actions[args.action]()
     except (RuntimeError, UpdateError) as exc:
         sys.exit(str(exc))
-    except (OSError, subprocess.CalledProcessError, http.client.HTTPException, ValueError, KeyError) as exc:
+    except (OSError, EOFError, subprocess.SubprocessError, http.client.HTTPException, ValueError, KeyError) as exc:
         sys.exit(f"Windows release {args.action} failed ({type(exc).__name__}).")

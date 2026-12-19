@@ -15,6 +15,8 @@ jobs:
     if: >-
       github.repository == 'Kazu1496/porta-tabs' &&
       github.event.repository.private == true &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
       github.ref == 'refs/heads/main'
     runs-on: porta-win-ac07
     timeout-minutes: 180

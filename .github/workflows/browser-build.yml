@@ -25,7 +25,12 @@ jobs:
           free -h
           bash tests/partitions/build-linux.sh --preflight
   build:
-    if: inputs.target == 'dedicated-build' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'Kazu1496/porta-tabs' &&
+      github.event.repository.private == true &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      inputs.target == 'dedicated-build' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, linux, x64, porta-chromium]
     timeout-minutes: 1440
     steps:
