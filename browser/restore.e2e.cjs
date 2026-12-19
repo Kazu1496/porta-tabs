@@ -149,7 +149,14 @@ async function run(binary) {
         assert.equal(saved.length,4);
         assert.equal(saved[3].active,true);
         await host.goto(panel + '&startup=' + (await host.evaluate(() => Date.now()+15000)));
-      } else await host.goto(panel);
+      } else {
+        await host.goto(panel + '&startup=0');
+        await host.locator('.sessionRow.chosen').waitFor();
+        assert.equal(await host.evaluate(() => window.signals.includes('#modal')),false);
+        assert.equal(await host.getByRole('dialog').count(),0);
+        assert.match(await host.locator('.addSession').first().getAttribute('title'),/保存セッション/);
+        await host.goto(panel);
+      }
       const wait = async fn => {
         for (let attempt = 0; attempt < 120; ++attempt) {
           if (await host.evaluate(fn, windowId)) return;

@@ -37,7 +37,7 @@ const PortaRestore = (() => {
   }
 
   function connect({api, windowId, origin, lastActive, current, create, reload, explain,
-                    started, progress, complete}) {
+                    started, progress, complete, startupDeadline}) {
     const {storage, tabs} = api;
     const marker = windowId + ':restored';
     const loading = new Map();
@@ -70,9 +70,9 @@ const PortaRestore = (() => {
       reveal();
       explain('タブの復元を中断しました', '前回の保存内容を保護しました。Porta を終了し、もう一度開いてください。');
     }
-    function watchProgress() {
+    function watchProgress(delay = 15000) {
       clearTimeout(stall);
-      stall = setTimeout(fail, 15000);
+      stall = setTimeout(fail, delay);
     }
     function save() {
       if (phase !== 'live' || queued) return;
@@ -174,9 +174,16 @@ const PortaRestore = (() => {
         phase = 'live';
         return;
       }
-      if (!stall && current().some(t => t.windowId === windowId && homes.has(t.sessionId) &&
-          [t.url,t.pendingUrl].includes(origin + '/' + homes.get(t.sessionId)))) {
-        watchProgress();
+      // Earlier frames also send persist=1 in windows receiving a moved home.
+      if (!startupDeadline && Object.keys(state).some(key => /^\d+:restored$/.test(key) && state[key])) {
+        phase = 'other';
+        return;
+      }
+      if (!stall && (startupDeadline || current().some(t => t.windowId === windowId && homes.has(t.sessionId) &&
+          [t.url,t.pendingUrl].includes(origin + '/' + homes.get(t.sessionId))))) {
+        const remaining = startupDeadline ? startupDeadline - Date.now() : 15000;
+        if (remaining <= 0) return fail();
+        watchProgress(remaining);
         started?.();
       }
       if (!bound.a || !bound.b) return;

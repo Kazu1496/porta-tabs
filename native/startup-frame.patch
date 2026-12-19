@@ -1,0 +1,188 @@
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -25,7 +25,10 @@
+ #include "content/public/browser/storage_partition_config.h"
+ #include "ui/base/mojom/menu_source_type.mojom.h"
+ #include "ui/menus/simple_menu_model.h"
++#include "base/time/time.h"
++#include "ui/views/background.h"
+ #include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/label.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+
+ #include "base/auto_reset.h"
+@@ -454,8 +457,11 @@
+  public:
+   PortaFrame(BrowserView* owner, const std::string& extension_id)
+       : owner_(owner),
++        startup_deadline_(StartupDeadline()),
+         page_("chrome-extension://" + extension_id + "/panel.html?window=" +
+-              base::NumberToString(owner->browser()->GetSessionID().id()) + "&bar=1&layout=b&persist=1"),
++              base::NumberToString(owner->browser()->GetSessionID().id()) +
++              "&bar=1&layout=b&persist=1&startup=" +
++              base::NumberToString(startup_deadline_)),
+         bar_page_("chrome-extension://" + extension_id + "/tabbar.html?window=" +
+                   base::NumberToString(owner->browser()->GetSessionID().id()) + "&layout=b") {
+     auto* toolbar = owner->toolbar();
+@@ -470,6 +476,21 @@
+                            ? toolbar->GetIndexOf(toolbar->location_bar_view())
+                            : std::nullopt;
+     account_ = toolbar->AddChildViewAt(std::move(button), index ? *index + 1 : 0);
++    if (startup_deadline_) {
++      auto label = std::make_unique<views::Label>(u"Porta　起動しています");
++      const auto background = SkColorSetRGB(25, 27, 32);
++      label->SetPaintToLayer();
++      label->SetBackground(views::CreateSolidBackground(background));
++      label->SetBackgroundColor(background);
++      label->SetEnabledColor(SkColorSetRGB(215, 219, 230));
++      loading_ = owner_->AddChildView(std::move(label));
++      // The extension may never attach. Once its dialog is open, the
++      // restore controller owns the progress and page deadlines.
++      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE, base::BindOnce(&PortaFrame::OnStartupTimeout,
++                                    weak_.GetWeakPtr()),
++          base::Seconds(15));
++    }
+     // --load-extension may finish before or after the first BrowserView.
+     // Observe first, then check the current set after widget initialization.
+     registry_.Observe(extensions::ExtensionRegistry::Get(owner_->GetProfile()));
+@@ -483,16 +504,37 @@
+   }
+
+   int Width() const {
+-    if (!panel_ || !bar_ || !ready_ || !bar_ready_ || owner_->IsFullscreen()) {
++    if (!loading_ && (!panel_ || !bar_ || !ready_ || !bar_ready_ ||
++                      owner_->IsFullscreen())) {
+       return 0;
+     }
+-    // Keep native controls accessible when the window becomes too narrow.
+     const int requested = compact_ ? 60 : 206;
+     const int minimum = owner_->toolbar()->GetMinimumSize().width() + 160;
+-    return owner_->width() >= minimum + requested ? requested : 0;
++    if (owner_->width() >= minimum + requested) {
++      return requested;
++    }
++    // A zero inset would put Chromium's own tabs in the caption row.
++    return loading_ ? 60 : 0;
+   }
+
+   void Layout(int leading, int caption_height, int trailing) {
++    if (loading_) {
++      // Reserve only the OS caption. The independent tab bar could otherwise
++      // receive clicks above the panel on macOS.
++      const int top = std::max(caption_height, trailing > 0 ? 36 : 0);
++      startup_grip_.SetRect(leading, 0,
++                            std::max(0, owner_->width() - leading - trailing), top);
++      loading_->SetBounds(0, top, owner_->width(),
++                          std::max(0, owner_->height() - top));
++      if (panel_ && bar_) {
++        // ExtensionViewViews::OnLoaded can restore visibility on its own.
++        bar_->SetBoundsRect(gfx::Rect());
++        bar_->SetVisible(false);
++        panel_->SetBoundsRect(modal_ ? loading_->bounds() : gfx::Rect());
++        panel_->SetVisible(modal_);
++      }
++      return;
++    }
+     if (!panel_ || !bar_) {
+       return;
+     }
+@@ -514,11 +556,15 @@
+   }
+
+   bool Hit(const gfx::Point& point) const {
+-    return (panel_ && panel_->GetVisible() && panel_->bounds().Contains(point)) ||
++    return (loading_ && loading_->bounds().Contains(point)) ||
++           (panel_ && panel_->GetVisible() && panel_->bounds().Contains(point)) ||
+            (bar_ && bar_->GetVisible() && bar_->bounds().Contains(point));
+   }
+
+   bool HitGrip(const gfx::Point& point) const {
++    if (loading_) {
++      return startup_grip_.Contains(point);
++    }
+     // The grip is painted inside the bar, after the new-tab button.
+     return !modal_ && bar_ && bar_->GetVisible() &&
+            bar_->bounds().Contains(point) &&
+@@ -539,6 +585,30 @@
+   }
+
+  private:
++  static int64_t StartupDeadline() {
++    // The launcher opens one normal Porta window per browser process.
++    // Moving its home tabs cannot transfer ownership to another frame.
++    static bool claimed = false;
++    if (std::exchange(claimed, true)) {
++      return 0;
++    }
++    return (base::Time::Now() + base::Seconds(15)).InMillisecondsSinceUnixEpoch();
++  }
++
++  void FinishStartup() {
++    if (loading_) {
++      auto label = owner_->RemoveChildViewT(loading_.get());
++      loading_ = nullptr;
++      owner_->InvalidateLayout();
++    }
++  }
++
++  void OnStartupTimeout() {
++    if (!modal_) {
++      FinishStartup();
++    }
++  }
++
+   // Neither view lives in the TabStripModel. Only observe the extension
+   // WebContents created here, never navigations inside a user's tab.
+   class BarObserver final : public content::WebContentsObserver {
+@@ -629,6 +699,7 @@
+   }
+
+   void Detach() {
++    FinishStartup();
+     Observe(nullptr);
+     bar_observer_.Watch(nullptr);
+     bar_ready_ = false;
+@@ -782,6 +853,9 @@
+
+   void SetReady(bool ready) {
+     if (!ready) {
++      if (modal_) {
++        FinishStartup();
++      }
+       modal_ = false;
+     }
+     ready_ = ready;
+@@ -809,6 +883,9 @@
+     if (url.ref() == "rail" || url.ref() == "wide") {
+       Trace(url.ref() == "rail" ? "native-rail" : "native-wide");
+       compact_ = url.ref() == "rail";
++      if (modal_) {
++        FinishStartup();
++      }
+       modal_ = false;
+       if (auto* view = host_->host_contents()->GetRenderWidgetHostView()) {
+         view->SetBackgroundColor(SK_ColorTRANSPARENT);
+@@ -816,6 +893,11 @@
+       SetReady(true);
+     } else if (ready_ && url.ref() == "modal") {
+       modal_ = true;
++      if (loading_) {
++        loading_->SetText(u"");
++        panel_->SetBoundsRect(loading_->bounds());
++        panel_->SetVisible(true);
++      }
+       owner_->InvalidateLayout();
+       panel_->RequestFocus();
+     } else if (ready_ && url.ref().starts_with("child-")) {
+@@ -858,6 +940,9 @@
+   }
+
+   const raw_ptr<BrowserView> owner_;
++  const int64_t startup_deadline_;
++  raw_ptr<views::Label> loading_ = nullptr;
++  gfx::Rect startup_grip_;
+   const GURL page_;
+   const GURL bar_page_;
+   std::unique_ptr<extensions::ExtensionViewHost> bar_host_;

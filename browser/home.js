@@ -57,8 +57,11 @@ function lock() {
 }
 
 async function start() {
-  const cover = address ? null : document.querySelector('#startup');
-  const timeout = cover && setTimeout(() => { cover.hidden = true; }, 15000);
+  let cover = address ? null : document.querySelector('#startup');
+  const timeout = cover && setTimeout(() => {
+    cover.hidden = true;
+    cover = null;
+  }, 15000);
   try {
     const deadline = Date.now() + 25000;
     while (Date.now() < deadline) {
@@ -72,7 +75,7 @@ async function start() {
         return;
       }
       if (state !== 'wait') break;
-      if (cover) cover.querySelector('[role=status]').hidden = false;
+      if (cover) cover.hidden = false;
       await new Promise(resolve => setTimeout(resolve, 240));
     }
   } catch {} finally {

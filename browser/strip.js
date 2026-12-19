@@ -643,8 +643,10 @@
         root.classList.add('dense');
         $('#plus').remove();
         frame = compactFrame({drawSaved, explain, move:editor.move, reload:() => reload()});
-        if (persistent) restore = PortaRestore.connect({
+        const startup = new URLSearchParams(location.search).get('startup');
+        if (persistent && startup !== '0') restore = PortaRestore.connect({
           api:chrome, windowId, origin:config.origin, lastActive, current:() => tabs,
+          startupDeadline:Number(startup),
           create:frame.restore, reload:() => reload(), explain,
           started:() => $('#startup').showModal(),
           progress(done, total) {
