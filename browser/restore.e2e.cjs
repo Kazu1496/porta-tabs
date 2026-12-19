@@ -94,6 +94,7 @@ async function run(binary) {
       const [host] = await Promise.all([context.waitForEvent('page'),
         worker.evaluate(url => chrome.windows.create({url}), origin + '/fixture.html')]);
       const errors = [];
+      let bar;
       host.on('pageerror', e => errors.push(e.message));
       await host.addInitScript(({ids, windowId, round}) => {
         if (!chrome.tabs) return;
@@ -188,6 +189,27 @@ async function run(binary) {
           {portaWorkspaceV1:[saved[3]]});
         console.log('PASS narrow restart notice and late creation reply after timeout');
 
+        [bar] = await Promise.all([context.waitForEvent('page'),
+          worker.evaluate(url => chrome.windows.create({url}), origin + '/fixture.html')]);
+        bar.on('pageerror', e => errors.push(e.message));
+        await bar.addInitScript(({ids, saved}) => {
+          const query = chrome.tabs.query.bind(chrome.tabs), get = chrome.tabs.get.bind(chrome.tabs);
+          const item = tab => ({...tab,sessionId:tab.id === ids[0] ? 'porta:personal' :
+            tab.id === ids[1] ? 'porta:work' : saved});
+          const pending = Promise.withResolvers();
+          chrome.tabs.get = async id => item(await get(id));
+          chrome.tabs.query = async filter => {
+            const tabs = await query(filter);
+            if (tabs.length > 2) {
+              window.resume = pending.resolve;
+              await pending.promise;
+            }
+            return tabs.map(item);
+          };
+        }, {ids,saved:saved[3].id});
+        await bar.goto(origin + '/tabbar.html?window=' + windowId + '&layout=b');
+        await bar.waitForFunction(() => location.hash === '#ready');
+        await host.bringToFront();
         await worker.evaluate(rows => chrome.storage.local.set({portaWorkspaceV1:rows}),saved);
         await host.goto(panel + '&startup=' + (await host.evaluate(() => Date.now()+15000)));
       } else {
@@ -249,7 +271,19 @@ async function run(binary) {
         assert.ok((await status.innerText()).includes('3 / 4'));
         assert.equal(await dialog.evaluate(node => node.getAnimations({subtree:true}).length),0);
         await host.evaluate(() => window.resume());
+        await bar.waitForFunction(() => !!window.resume);
+        await wait(async id => (await chrome.storage.session.get(id + ':restored'))[id + ':restored']);
+        await wait(async id => (await chrome.tabs.query({windowId:id,active:true}))[0].status === 'complete');
+        const restored = await host.evaluate(id => chrome.tabs.query({windowId:id}),windowId);
+        assert.equal(restored[3].active,true);
+        assert.ok(ids.includes(Number(await bar.locator('#row .active').getAttribute('data-tab-id'))));
+        assert.equal(await dialog.isVisible(),true,'the tab bar still shows a home tab');
+        await bar.evaluate(() => window.resume());
         await dialog.waitFor({state:'hidden'});
+        assert.deepEqual(await bar.locator('#row .tab').evaluateAll(nodes =>
+          nodes.map(node => [Number(node.dataset.tabId),node.classList.contains('active')])),
+          [[restored[2].id,false],[restored[3].id,true]]);
+        console.log('PASS cover until the tab bar shows both restored tabs in order with the last selected');
         await wait(() => location.hash === '#wide' && window.signals.at(-1) === '#wide');
         assert.deepEqual(await host.evaluate(() => window.signals),
           ['#wide','#modal','#new','#created','#new','#created','#wide']);
