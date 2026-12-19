@@ -1,0 +1,62 @@
+name: Porta Windows installer
+run-name: Windows installer · ${{ github.event.release.tag_name || 'latest' }}
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+# One interactive job per run. The existing runner stops after a single job.
+concurrency:
+  group: porta-windows-installer
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    if: >-
+      github.repository == 'Kazu1496/porta-tabs' &&
+      github.event.repository.private == true &&
+      github.event.repository.default_branch == 'main' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'release' && github.event.release.draft == false &&
+        github.event.release.prerelease == false && startsWith(github.ref, 'refs/tags/v')))
+    runs-on: porta-win-ac07
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: cmd
+    env:
+      PYTHONUTF8: '1'
+      PORTA_NATIVE_HOME: 'F:\PortaNative'
+    steps:
+      - name: Check out trusted release tooling and history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || 'main' }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the latest stable release on main
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: py -3 -I -B -X utf8 native/windows_release.py plan
+      - name: Build the tagged installer and test its staged browser
+        if: steps.target.outputs.build == 'yes'
+        id: package
+        env:
+          PORTA_COMMIT: ${{ steps.target.outputs.commit }}
+          PORTA_TAG: ${{ steps.target.outputs.tag }}
+        run: py -3 -I -B -X utf8 native/windows_release.py build
+      - name: Attach once and verify the Windows update
+        if: steps.target.outputs.build == 'yes' && steps.package.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PORTA_COMMIT: ${{ steps.target.outputs.commit }}
+          PORTA_TAG: ${{ steps.target.outputs.tag }}
+          PORTA_RELEASE_ID: ${{ steps.target.outputs.release_id }}
+          PORTA_DIGEST: ${{ steps.package.outputs.digest }}
+        run: py -3 -I -B -X utf8 native/windows_release.py publish
