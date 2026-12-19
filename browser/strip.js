@@ -72,10 +72,11 @@
     node.textContent = text;
     return node;
   }
-  function explain(title, message) {
+  function explain(title, message, startupError = false) {
     if (compact && !dense) setCompact(false);
     $('#heading').textContent = title;
     $('#message').textContent = message;
+    $('#info').dataset.startupError = String(startupError);
     $('#info').showModal();
   }
   const from = root.dataset.slot;
@@ -509,11 +510,16 @@
     }
     if (revision !== ticket) return;
     links = saved.links;
-    if (!shell || root.classList.contains('shell')) draw();
+    const firstShell = shell && !root.classList.contains('shell');
+    if (!firstShell) draw();
     else {
       root.classList.add('shell');
       $('#collapse').hidden = false;
       setCompact(false);
+    }
+    // BrowserView accepts a full-width modal only after the initial width.
+    restore?.observe(bound, session);
+    if (firstShell) {
       await chrome.storage.session.set({[windowId + ':shell']:true});
       if (!config.homeTitles) {
         for (const tab of tabs) {
@@ -521,7 +527,6 @@
         }
       }
     }
-    restore?.observe(bound);
   }
   function init() {
     if (root.dataset.strip) return;
@@ -639,9 +644,21 @@
         root.classList.add('dense');
         $('#plus').remove();
         frame = compactFrame({drawSaved, explain, move:editor.move, reload:() => reload()});
-        if (persistent) restore = PortaRestore.connect({
+        const startup = new URLSearchParams(location.search).get('startup');
+        if (persistent && startup !== '0') restore = PortaRestore.connect({
           api:chrome, windowId, origin:config.origin, lastActive, current:() => tabs,
+          startupDeadline:Number(startup),
           create:frame.restore, reload:() => reload(), explain,
+          started:() => $('#startup').showModal(),
+          progress(done, total) {
+            $('#startupLabel').textContent = 'セッションを復元しています';
+            $('#startupCount').textContent = done + ' / ' + total;
+            const bar = $('#startup progress');
+            bar.max = total;
+            bar.value = done;
+            bar.hidden = false;
+          },
+          complete:() => $('#startup').close(),
         });
       } else $('#plus').disabled = true;
       $('#home').disabled = true;

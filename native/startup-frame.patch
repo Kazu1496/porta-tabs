@@ -1,0 +1,213 @@
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -25,7 +25,10 @@
+ #include "content/public/browser/storage_partition_config.h"
+ #include "ui/base/mojom/menu_source_type.mojom.h"
+ #include "ui/menus/simple_menu_model.h"
++#include "base/time/time.h"
++#include "ui/views/background.h"
+ #include "ui/views/controls/button/md_text_button.h"
++#include "ui/views/controls/label.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+
+ #include "base/auto_reset.h"
+@@ -454,8 +457,11 @@
+  public:
+   PortaFrame(BrowserView* owner, const std::string& extension_id)
+       : owner_(owner),
++        startup_deadline_(StartupDeadline()),
+         page_("chrome-extension://" + extension_id + "/panel.html?window=" +
+-              base::NumberToString(owner->browser()->GetSessionID().id()) + "&bar=1&layout=b&persist=1"),
++              base::NumberToString(owner->browser()->GetSessionID().id()) +
++              "&bar=1&layout=b&persist=1&startup=" +
++              base::NumberToString(startup_deadline_)),
+         bar_page_("chrome-extension://" + extension_id + "/tabbar.html?window=" +
+                   base::NumberToString(owner->browser()->GetSessionID().id()) + "&layout=b") {
+     auto* toolbar = owner->toolbar();
+@@ -470,6 +476,26 @@
+                            ? toolbar->GetIndexOf(toolbar->location_bar_view())
+                            : std::nullopt;
+     account_ = toolbar->AddChildViewAt(std::move(button), index ? *index + 1 : 0);
++    if (startup_deadline_) {
++      // A non-selectable Label is skipped by Views hit testing. Its parent
++      // must intercept clicks before the extension panel is ready.
++      auto cover = std::make_unique<views::View>();
++      cover->SetUseDefaultFillLayout(true);
++      cover->SetPaintToLayer();
++      const auto background = SkColorSetRGB(25, 27, 32);
++      cover->SetBackground(views::CreateSolidBackground(background));
++      auto* label = cover->AddChildView(
++          std::make_unique<views::Label>(u"Porta　起動しています"));
++      label->SetBackgroundColor(background);
++      label->SetEnabledColor(SkColorSetRGB(215, 219, 230));
++      loading_ = owner_->AddChildView(std::move(cover));
++      // The extension may never attach. The same deadline bounds a missing
++      // tab bar, but the restore controller owns the active dialog's timeout.
++      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++          FROM_HERE, base::BindOnce(&PortaFrame::OnStartupTimeout,
++                                    weak_.GetWeakPtr()),
++          base::Seconds(15));
++    }
+     // --load-extension may finish before or after the first BrowserView.
+     // Observe first, then check the current set after widget initialization.
+     registry_.Observe(extensions::ExtensionRegistry::Get(owner_->GetProfile()));
+@@ -483,16 +509,40 @@
+   }
+
+   int Width() const {
+-    if (!panel_ || !bar_ || !ready_ || !bar_ready_ || owner_->IsFullscreen()) {
++    if (!loading_ && !startup_error_ &&
++        (!panel_ || !bar_ || !ready_ || !bar_ready_ || owner_->IsFullscreen())) {
+       return 0;
+     }
+-    // Keep native controls accessible when the window becomes too narrow.
+     const int requested = compact_ ? 60 : 206;
+     const int minimum = owner_->toolbar()->GetMinimumSize().width() + 160;
+-    return owner_->width() >= minimum + requested ? requested : 0;
++    if (owner_->width() >= minimum + requested) {
++      return requested;
++    }
++    // A zero inset would put Chromium's own tabs in the caption row.
++    return loading_ || startup_error_ ? 60 : 0;
+   }
+
+   void Layout(int leading, int caption_height, int trailing) {
++    if (loading_ || startup_error_) {
++      // Reserve only the OS caption. The independent tab bar could otherwise
++      // receive clicks above the panel on macOS.
++      const int top = std::max(caption_height, trailing > 0 ? 36 : 0);
++      startup_grip_.SetRect(leading, 0,
++                            std::max(0, owner_->width() - leading - trailing), top);
++      const gfx::Rect bounds(0, top, owner_->width(),
++                             std::max(0, owner_->height() - top));
++      if (loading_) {
++        loading_->SetBoundsRect(bounds);
++      }
++      if (panel_ && bar_) {
++        // ExtensionViewViews::OnLoaded can restore visibility on its own.
++        bar_->SetBoundsRect(gfx::Rect());
++        bar_->SetVisible(false);
++        panel_->SetBoundsRect(modal_ ? bounds : gfx::Rect());
++        panel_->SetVisible(modal_);
++      }
++      return;
++    }
+     if (!panel_ || !bar_) {
+       return;
+     }
+@@ -514,11 +564,15 @@
+   }
+
+   bool Hit(const gfx::Point& point) const {
+-    return (panel_ && panel_->GetVisible() && panel_->bounds().Contains(point)) ||
++    return (loading_ && loading_->bounds().Contains(point)) ||
++           (panel_ && panel_->GetVisible() && panel_->bounds().Contains(point)) ||
+            (bar_ && bar_->GetVisible() && bar_->bounds().Contains(point));
+   }
+
+   bool HitGrip(const gfx::Point& point) const {
++    if (loading_ || startup_error_) {
++      return startup_grip_.Contains(point);
++    }
+     // The grip is painted inside the bar, after the new-tab button.
+     return !modal_ && bar_ && bar_->GetVisible() &&
+            bar_->bounds().Contains(point) &&
+@@ -539,6 +593,32 @@
+   }
+
+  private:
++  static int64_t StartupDeadline() {
++    // The launcher opens one normal Porta window per browser process.
++    // Moving its home tabs cannot transfer ownership to another frame.
++    static bool claimed = false;
++    if (std::exchange(claimed, true)) {
++      return 0;
++    }
++    return (base::Time::Now() + base::Seconds(15)).InMillisecondsSinceUnixEpoch();
++  }
++
++  void FinishStartup() {
++    startup_error_ = false;
++    if (loading_) {
++      auto cover = owner_->RemoveChildViewT(loading_.get());
++      loading_ = nullptr;
++      owner_->InvalidateLayout();
++    }
++  }
++
++  void OnStartupTimeout() {
++    startup_expired_ = true;
++    if (!modal_) {
++      FinishStartup();
++    }
++  }
++
+   // Neither view lives in the TabStripModel. Only observe the extension
+   // WebContents created here, never navigations inside a user's tab.
+   class BarObserver final : public content::WebContentsObserver {
+@@ -629,6 +709,7 @@
+   }
+
+   void Detach() {
++    FinishStartup();
+     Observe(nullptr);
+     bar_observer_.Watch(nullptr);
+     bar_ready_ = false;
+@@ -782,7 +863,12 @@
+
+   void SetReady(bool ready) {
+     if (!ready) {
++      if (modal_) {
++        FinishStartup();
++      }
+       modal_ = false;
++    } else if (loading_ && restored_ && (bar_ready_ || startup_expired_)) {
++      FinishStartup();
+     }
+     ready_ = ready;
+     account_->SetVisible(ready && bar_ready_);
+@@ -809,13 +895,29 @@
+     if (url.ref() == "rail" || url.ref() == "wide") {
+       Trace(url.ref() == "rail" ? "native-rail" : "native-wide");
+       compact_ = url.ref() == "rail";
++      // The first width signal only allows the panel to open its dialog.
++      if (modal_ && loading_) {
++        restored_ = true;
++      }
++      startup_error_ = false;
+       modal_ = false;
+       if (auto* view = host_->host_contents()->GetRenderWidgetHostView()) {
+         view->SetBackgroundColor(SK_ColorTRANSPARENT);
+       }
+       SetReady(true);
+-    } else if (ready_ && url.ref() == "modal") {
++    } else if (ready_ && (url.ref() == "modal" ||
++                          (startup_deadline_ && url.ref() == "startup-error"))) {
+       modal_ = true;
++      if (url.ref() == "startup-error") {
++        // The deadline may already have removed the cover. Keep only the
++        // restart notice visible even when the sidebar would not fit.
++        FinishStartup();
++        startup_error_ = true;
++        panel_->SetVisible(true);
++      } else if (loading_) {
++        panel_->SetBoundsRect(loading_->bounds());
++        panel_->SetVisible(true);
++      }
+       owner_->InvalidateLayout();
+       panel_->RequestFocus();
+     } else if (ready_ && url.ref().starts_with("child-")) {
+@@ -858,6 +960,12 @@
+   }
+
+   const raw_ptr<BrowserView> owner_;
++  const int64_t startup_deadline_;
++  raw_ptr<views::View> loading_ = nullptr;
++  bool restored_ = false;
++  bool startup_expired_ = false;
++  bool startup_error_ = false;
++  gfx::Rect startup_grip_;
+   const GURL page_;
+   const GURL bar_page_;
+   std::unique_ptr<extensions::ExtensionViewHost> bar_host_;

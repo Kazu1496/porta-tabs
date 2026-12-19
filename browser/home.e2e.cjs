@@ -23,14 +23,23 @@ async function scenario(browser, separate, shell = false) {
       p.setDefaultTimeout(12000);
       await p.route(/^https:/, route => route.abort());
     }
+    if (shell && !separate) await a.clock.install();
     await a.goto(origin + '/a');
     assert.ok(await a.locator('#destination').isDisabled());
+    if (shell) await a.getByText('起動しています').waitFor();
+    assert.equal(await a.getByText('起動しています').isVisible(),shell);
+    if (shell && !separate) {
+      await a.clock.fastForward(15000);
+      assert.equal(await a.locator('#status').isVisible(),true);
+      assert.equal(await a.locator('#destination').isEnabled(),false);
+    }
     await b.goto(origin + '/b');
     for (const p of [a, b]) {
       await p.locator(separate ? '#status[data-ready]' : '#status[data-blocked]').waitFor();
       assert.equal(await p.locator('#destination').isEnabled(), separate);
       assert.equal(await p.locator('#entry button').isEnabled(), separate);
       if (shell) {
+        assert.equal(await p.getByText('起動しています').isVisible(),false);
         assert.equal(await p.locator('#strip,#controls,#address,#drawer').count(), 0);
         assert.equal(await p.title(), separate ? (p === a ? '個人用' : '仕事用') + ' — Porta' : 'Porta');
       } else {
@@ -100,7 +109,18 @@ async function scenario(browser, separate, shell = false) {
       }
     }
     if (shell && separate) {
+      let resume;
+      const waiting = new Promise(resolve => { resume = resolve; });
+      await a.route(origin + '/check/a', async route => {
+        await waiting;
+        await route.continue();
+      }, {times:1});
       await a.reload();
+      assert.equal(await a.locator('#status').isVisible(),true);
+      assert.equal(await a.locator('#destination').isVisible(),true);
+      assert.equal(await a.locator('#destination').isDisabled(),true);
+      assert.equal(await a.locator('#startup').isVisible(),false);
+      resume();
       await a.locator('#status[data-ready]').waitFor();
       assert.equal(await a.locator('#strip,#controls').count(), 0);
       await b.locator('#destination').fill('タブ 分離');

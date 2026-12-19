@@ -305,5 +305,34 @@
       if (!prev.hidden) reveal();
     },
   });
+  if (document.documentElement.classList.contains('nativeBar')) {
+    // #ready may describe a home tab. A pending query can still change the
+    // selection or order, including through incremental tab events.
+    const channel = new BroadcastChannel('restore-' + windowId);
+    const ticket = crypto.randomUUID();
+    let target;
+    const observer = new MutationObserver(check);
+    const timeout = setTimeout(stop, 15000);
+    function stop() {
+      clearTimeout(timeout);
+      observer.disconnect();
+      channel.close();
+    }
+    function check() {
+      if (row.children.length !== target.ids.length ||
+          !target.ids.every((id, i) => Number(row.children[i].dataset.tabId) === id &&
+            row.children[i].classList.contains('active') === (id === target.active))) return;
+      channel.postMessage(ticket);
+      stop();
+    }
+    channel.onmessage = ({data}) => {
+      if (data === 'identify') return channel.postMessage({attached:ticket});
+      if (data?.ticket !== ticket || !Array.isArray(data.ids)) return;
+      target = data;
+      observer.observe(row, {childList:true, subtree:true, attributes:true, attributeFilter:['class']});
+      check();
+    };
+    channel.postMessage({attached:ticket});
+  }
   refresh();
 })();

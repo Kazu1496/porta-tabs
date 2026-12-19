@@ -14,10 +14,11 @@ PATCHES = [HERE / (name + ".patch") for name in (
 )]
 NATIVE = Path(__file__).parent
 SAVED = NATIVE / "saved-sessions.patch"
+STARTUP = NATIVE / "startup-frame.patch"
 WIN_ICON = NATIVE / "windows-icon.patch"
 MAC_ICON = NATIVE / "mac-icon.patch"
-WINDOWS_PATCHES = [*PATCHES, SAVED, NATIVE / "windows-acl.patch", WIN_ICON]
-MAC_PATCHES = [*PATCHES, SAVED, MAC_ICON]
+WINDOWS_PATCHES = [*PATCHES, SAVED, STARTUP, NATIVE / "windows-acl.patch", WIN_ICON]
+MAC_PATCHES = [*PATCHES, SAVED, STARTUP, MAC_ICON]
 ICON_INPUTS = {
     WIN_ICON: "chrome/app/porta.ico",
     MAC_ICON: "chrome/app/porta.icns",
@@ -91,6 +92,9 @@ COMPACT_FRAME = {
     "chrome/browser/ui/views/frame/browser_view.cc": "5609b698a144d6d3d46ddb5475264ee95d16c1c1c7f717f3260aeccb490490ad",
     "chrome/browser/ui/navigator/browser_navigator_params.h": "551649c191abf4a0ea22da4c371eed277217dfec75bf5d5631d902c240cd3d25",
 }
+SAVED_FRAME = {
+    "chrome/browser/ui/views/frame/browser_view.cc": "f05e98ae0fc49de81fd4eebe33e2abfe806cf8b3a5a7f29cb09a8b22127ad00b",
+}
 
 
 def install(src, clean, originals):
@@ -101,7 +105,7 @@ def install(src, clean, originals):
         wanted = (clean / name).read_bytes()
         if target.is_symlink() or (actual not in (original, wanted) and
                                    hashlib.sha256(actual).hexdigest() not in
-                                   (PREVIOUS_FRAME.get(name), COMPACT_FRAME.get(name))):
+                                   (PREVIOUS_FRAME.get(name), COMPACT_FRAME.get(name), SAVED_FRAME.get(name))):
             raise RuntimeError(f"既存の変更を保護するため停止しました。{target}")
         if actual != wanted:
             changes[target] = wanted
@@ -124,19 +128,20 @@ def verify():
         originals = assemble(clean, patches=combined)
         subprocess.run([sys.executable, "-X", "utf8", "-B", Path(__file__).with_name("check_acl.py"),
                         clean / "testing/scripts/common.py"], check=True)
-        # Reconstruct both supported predecessors without touching a user's checkout.
-        for compact in (True, False):
-            old = Path(directory) / ("compact" if compact else "classic")
-            previous = Path(old)
+        if sys.platform == "linux":
+            subprocess.run([sys.executable, "-B", NATIVE.parent / "browser/startup_frame_test.py",
+                            clean / "chrome/browser/ui/views/frame/browser_view.cc"], check=True)
+        # Reconstruct each supported predecessor without touching a user's checkout.
+        for version, patches in (("saved", [STARTUP]), ("compact", [STARTUP, SAVED]),
+                                 ("classic", [STARTUP, SAVED, HERE / "compact-frame.patch"])):
+            previous = clean / version
             subset = {name: originals[name] for name in COMPACT_FRAME.keys() | PREVIOUS_FRAME.keys()}
             for name in subset:
                 path = previous / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((clean / name).read_bytes())
-            subprocess.run(["git", "apply", "--reverse", SAVED], cwd=previous, check=True)
-            if not compact:
-                subprocess.run(["git", "apply", "--reverse", HERE / "compact-frame.patch"],
-                               cwd=previous, check=True)
+            for patch in patches:
+                subprocess.run(["git", "apply", "--reverse", patch], cwd=previous, check=True)
             expected = sum((previous / name).read_bytes() != (clean / name).read_bytes() for name in subset)
             if (not expected or install(previous, clean, subset) != expected or
                     install(previous, clean, subset) != 0):
