@@ -65,11 +65,26 @@ GitHub の `Kazu1496/porta-tabs` を直接クローンした main で使用し�
 - Mac の `/Applications/Porta.app` または `~/Applications/Porta.app` では、バンドル識別子・版・ローカル署名の整合性と同梱 UI を検証し、APFS 上でアプリを交換します。起動要求が失敗した場合は旧版に戻します。書き込み権限がない場合や設置先が異なる場合は DMG を開きます。管理端末では社内の導入手順に従ってください。
 - どちらも保存済みセッションと 1Password のプロファイルを更新対象に含めません。アプリ終了後の更新中は手動で二重起動しないでください。
 
-### 配布物を用意するとき
+### Windows のインストーラーを自動配布する
 
-1. `native/updates.py` の `APP_VERSION` を次の版に変更し、同じコミットから各 OS でメニュー **I** または `native/build.py installer` を実行します。
-2. 作成した `Porta-Setup-Windows-x64.exe` と `Porta-macOS-arm64.dmg` を、同じ版のタグを付けた GitHub Release に名前を変えずに添付します。配布前に各 OS での動作と GitHub のアセットの SHA-256 が手元のファイルと一致することを確認します。
-3. 正式版として公開し、GitHub の Latest に設定すると更新候補に入ります。ソースのマージやタグの作成だけでは配布物は作成されません。
+[Porta Windows installer](https://github.com/Kazu1496/porta-tabs/actions/workflows/windows-release.yml) は、非公開の本リポジトリで最新の正式版を公開すると起動します。既存の正式版に EXE を追加する場合や、公開に使った別の Actions の `GITHUB_TOKEN` により公開イベントが発生しなかった場合は、**Run workflow → main** で起動します。対象は常に Latest の1件です。
+
+1. `native/updates.py` の `APP_VERSION` を更新して main に取り込みます。そのコミットを `vX.Y.Z` でタグ付けし、GitHub Releases で Latest の正式版として公開します。公開後のアセット追加が可能なリリースを使います。
+2. 登録済みの Windows x64 PC で Porta を終了し、実行待ちのジョブを確認します。通常権限の PowerShell で以下を実行し、試験中はデスクトップをロックしたり、試験用ブラウザを最小化したりしないでください。
+
+   ```powershell
+   Set-Location "$env:LOCALAPPDATA\PortaWinRunner"
+   .\run.cmd --once
+   ```
+
+3. `porta-win-ac07` のジョブがタグのコミットとアプリの版を確認し、`F:\PortaNative` の既存ビルドを使って `native/build.py installer` を実行します。初回フルビルドやインストーラーの実行は行いません。試験用プロファイルで同梱ブラウザの起動、セッション分離、再起動、仮想パスキー、公式拡張の起動を検証します。
+4. 成功すると、GitHub Releases に `Porta-Setup-Windows-x64.exe` を直接添付し、アプリの更新処理で対象 OS、サイズ、SHA-256 を照合します。Actions の Summary と Releases を確認します。ランナーは1件で終了します。
+
+ビルド中に Latest やタグが変わると添付を中止します。同名ファイルは上書きしません。中断されたアップロードや配布後の検証エラーは、そのアセットの状態とハッシュを調べてから対応してください。ジョブへの書き込み権限は信頼できる人だけに限定し、専用の対話型ランナーを使ってください。リリース用トークンを Windows に手動で保存する必要はありません。
+
+### 手動で配布する場合と Mac 版
+
+同じ版のタグからメニュー **I** でインストーラーを作り、対象 OS で動作を確認します。Windows は `Porta-Setup-Windows-x64.exe`、Mac は `Porta-macOS-arm64.dmg` を同じタグのリリースに添付し、GitHub のアセットの SHA-256 と手元の値を照合します。インストール版は現在より新しい Latest の正式版に対象 OS の配布物がある場合に更新できます。
 
 ## 横タブ版からコンパクト表示に更新する
 
