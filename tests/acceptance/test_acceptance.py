@@ -20,8 +20,8 @@ class AcceptanceTests(unittest.TestCase):
         self.cases = run.scenarios(self.source)
 
     def test_scope(self):
-        self.assertEqual(len(self.cases), 45)
-        for keys, count in ((run.PROOFS, 32), (run.NATIVE, 7), (run.OPEN, 6)):
+        self.assertEqual(len(self.cases), 47)
+        for keys, count in ((run.PROOFS, 34), (run.NATIVE, 7), (run.OPEN, 6)):
             with self.subTest(count=count):
                 self.assertEqual(sum(c["suite"] in keys for c in self.cases), count)
 
@@ -173,7 +173,7 @@ class AcceptanceTests(unittest.TestCase):
                 result = json.loads(report)
                 self.assertTrue(result['update'])
                 self.assertEqual(result['counts'].get('PASS', 0), passed)
-                self.assertEqual(result['counts']['BLOCKED'], 32 + blocked)
+                self.assertEqual(result['counts']['BLOCKED'], 34 + blocked)
                 self.assertEqual(result['suites']['frame']['test'], 'native/build.py update')
                 self.assertFalse((Path(tmp) / 'out/acceptance').exists())
 
@@ -292,7 +292,7 @@ class AcceptanceTests(unittest.TestCase):
         self.assertNotIn("<script>example", html)
         self.assertIn("&lt;script&gt;example", html)
         report = json.loads(raw)
-        self.assertEqual(report["counts"], dict(PASS=5, BLOCKED=34, MANUAL=6))
+        self.assertEqual(report["counts"], dict(PASS=5, BLOCKED=36, MANUAL=6))
         self.assertEqual([c["status"] for c in report["cases"] if c["id"].startswith("AC07")],
                          ["BLOCKED"] * 7)
 

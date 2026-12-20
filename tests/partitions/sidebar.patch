@@ -1,0 +1,176 @@
+diff --git a/content/public/browser/platform_notification_service.h b/content/public/browser/platform_notification_service.h
+--- a/content/public/browser/platform_notification_service.h
++++ b/content/public/browser/platform_notification_service.h
+@@ -13,4 +13,5 @@
+ #include <vector>
+
++#include "base/callback_list.h"
+ #include "base/functional/callback_forward.h"
+ #include "base/time/time.h"
+@@ -27,4 +28,7 @@
+ namespace content {
+
++class RenderFrameHost;
++class ServiceWorkerContext;
++
+ // The service using which notifications can be presented to the user. There
+ // should be a unique instance of the PlatformNotificationService depending
+@@ -33,4 +37,9 @@
+  public:
+   virtual ~PlatformNotificationService() {}
++
++  // UI-thread only. No notification text, identifiers or actions are forwarded.
++  using PortaAlerts = base::RepeatingCallbackList<
++      void(ServiceWorkerContext*, RenderFrameHost*, const GURL&)>;
++  static PortaAlerts& GetPortaAlerts();
+
+   using DisplayedNotificationsCallback =
+diff --git a/content/browser/notifications/platform_notification_service_proxy.cc b/content/browser/notifications/platform_notification_service_proxy.cc
+--- a/content/browser/notifications/platform_notification_service_proxy.cc
++++ b/content/browser/notifications/platform_notification_service_proxy.cc
+@@ -9,4 +9,5 @@
+
+ #include "base/check_op.h"
++#include "base/no_destructor.h"
+ #include "content/browser/notifications/devtools_event_logging.h"
+ #include "content/browser/service_worker/service_worker_context_wrapper.h"
+@@ -20,4 +21,11 @@
+
+ namespace content {
++
++PlatformNotificationService::PortaAlerts&
++PlatformNotificationService::GetPortaAlerts() {
++  DCHECK_CURRENTLY_ON(BrowserThread::UI);
++  static base::NoDestructor<PortaAlerts> observers;
++  return *observers;
++}
+
+ PlatformNotificationServiceProxy::PlatformNotificationServiceProxy(
+@@ -48,4 +56,9 @@
+         data.notification_data,
+         data.notification_resources.value_or(blink::NotificationResources()));
++    // This path runs only at display time, after registration verification.
++    if (service_worker_context_) {
++      PlatformNotificationService::GetPortaAlerts().Notify(
++          service_worker_context_.get(), nullptr, data.origin);
++    }
+     notifications::LogNotificationDisplayedEventToDevTools(browser_context_,
+                                                            data);
+diff --git a/content/browser/notifications/blink_notification_service_impl.cc b/content/browser/notifications/blink_notification_service_impl.cc
+--- a/content/browser/notifications/blink_notification_service_impl.cc
++++ b/content/browser/notifications/blink_notification_service_impl.cc
+@@ -201,4 +201,13 @@
+       notification_id, storage_key_.origin().GetURL(), document_url_,
+       platform_notification_data, notification_resources);
++  // Reuse the permission-checked display path. Never infer the partition
++  // from a site URL or from whichever tab happens to be active.
++  auto* document = weak_document_ptr_.AsRenderFrameHostIfValid();
++  if (service_worker_context_ &&
++      (document || creator_type_ ==
++                       RenderProcessHost::NotificationServiceCreatorType::kSharedWorker)) {
++    PlatformNotificationService::GetPortaAlerts().Notify(
++        service_worker_context_.get(), document, storage_key_.origin().GetURL());
++  }
+ }
+
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -22,4 +22,7 @@
+ #include "extensions/common/extension.h"
+ #include "components/sessions/core/session_id.h"
++#include "content/public/browser/message_port_provider.h"
++#include "content/public/browser/platform_notification_service.h"
++#include "url/origin.h"
+ #include "content/public/browser/storage_partition.h"
+ #include "content/public/browser/storage_partition_config.h"
+@@ -473,5 +476,8 @@
+     // --load-extension may finish before or after the first BrowserView.
+     // Observe first, then check the current set after widget initialization.
++    page_ = GURL(page_.spec() + "&resize=1");
+     registry_.Observe(extensions::ExtensionRegistry::Get(owner_->GetProfile()));
++    alerts_ = content::PlatformNotificationService::GetPortaAlerts().Add(
++        base::BindRepeating(&PortaFrame::OnPortaAlert, weak_.GetWeakPtr()));
+     Trace("waiting-extension");
+     ScheduleAttach();
+@@ -490,2 +496,5 @@
+-    const int requested = compact_ ? 60 : 206;
++    const int available = owner_->width() -
++                          owner_->toolbar()->GetMinimumSize().width() - 160;
++    const int requested =
++        compact_ ? 60 : std::min(sidebar_width_, std::max(176, available));
+     const int minimum = owner_->toolbar()->GetMinimumSize().width() + 160;
+@@ -745,4 +754,42 @@
+   }
+
++  void OnPortaAlert(content::ServiceWorkerContext* partition,
++                    content::RenderFrameHost* document,
++                    const GURL& origin) {
++    if (!ready_ || !host_ || !partition || !origin.SchemeIsHTTPOrHTTPS()) {
++      return;
++    }
++    auto* panel = host_->host_contents();
++    if (panel->GetLastCommittedURL().GetWithoutRef() != page_) {
++      return;
++    }
++    auto* tabs = owner_->browser()->GetTabStripModel();
++    content::WebContents* target = nullptr;
++    for (int i = 0; i < tabs->count(); ++i) {
++      auto* tab = tabs->GetWebContentsAt(i);
++      auto* frame = tab->GetPrimaryMainFrame();
++      auto* storage = frame->GetStoragePartition();
++      if ((document && document->GetMainFrame() != frame) ||
++          storage->GetServiceWorkerContext() != partition ||
++          frame->GetLastCommittedOrigin().GetURL() != origin ||
++          PortaSessionId(storage->GetConfig()) == "porta:other") {
++        continue;
++      }
++      // A service worker has no source tab. Mark just one matching tab,
++      // preferring the one already visible in this window.
++      if (!target || tab == tabs->GetActiveWebContents()) {
++        target = tab;
++      }
++    }
++    if (!target) {
++      return;
++    }
++    const auto id = sessions::SessionTabHelper::IdForTab(target).id();
++    const auto trusted = url::Origin::Create(page_);
++    content::MessagePortProvider::PostMessageToFrame(
++        panel->GetPrimaryPage(), &trusted, &trusted,
++        u"porta-alert:" + base::NumberToString16(id));
++  }
++
+   void OpenChild(const GURL& url) {
+     // Resolve the tab again in this window in case it moved or closed.
+@@ -805,5 +852,12 @@
+     }
+     // The extension signals readiness only after its first tabs query.
+-    if (url.ref() == "rail" || url.ref() == "wide") {
++    int width = 206;
++    if (url.ref() == "rail" || url.ref() == "wide" ||
++        (url.ref().starts_with("wide-") && url.ref().size() == 8 &&
++         base::StringToInt(url.ref().substr(5), &width) &&
++         width >= 176 && width <= 420)) {
++      if (url.ref() != "rail") {
++        sidebar_width_ = width;
++      }
+       Trace(url.ref() == "rail" ? "native-rail" : "native-wide");
+       compact_ = url.ref() == "rail";
+@@ -850,3 +904,3 @@
+-  const GURL page_;
++  GURL page_;
+   const GURL bar_page_;
+   std::unique_ptr<extensions::ExtensionViewHost> bar_host_;
+@@ -860,4 +914,5 @@
+   raw_ptr<views::MdTextButton> account_ = nullptr;
+   bool ready_ = false;
++  int sidebar_width_ = 206;
+   bool compact_ = false;
+   bool modal_ = false;
+@@ -865,4 +920,5 @@
+   std::unique_ptr<ui::SimpleMenuModel> model_;
+   std::unique_ptr<views::MenuRunner> runner_;
++  base::CallbackListSubscription alerts_;
+   base::WeakPtrFactory<PortaFrame> weak_{this};
+ };

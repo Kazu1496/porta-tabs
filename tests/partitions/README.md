@@ -97,6 +97,8 @@ git apply --check "$PORTA/tests/partitions/caption.patch"
 git apply "$PORTA/tests/partitions/caption.patch"
 git apply --check "$PORTA/tests/partitions/compact-frame.patch"
 git apply "$PORTA/tests/partitions/compact-frame.patch"
+git apply --check "$PORTA/tests/partitions/sidebar.patch"
+git apply "$PORTA/tests/partitions/sidebar.patch"
 gn gen out/Porta --args='is_debug=false symbol_level=0'
 autoninja -C out/Porta chrome
 xvfb-run -a env PORTA_LIVE_TABS=1 python3 -B "$PORTA/browser/frame_test.py" "$PWD/out/Porta/chrome"

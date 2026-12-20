@@ -34,6 +34,55 @@ const PortaSessions = (() => {
       tabs.reduce((a,b) => (b.lastAccessed || 0) > (a.lastAccessed || 0) ? b : a);
   }
 
+  // A page can hint at unread activity in its own title. Only a positive
+  // leading counter qualifies. Never use the text to identify a session.
+  function unreadCount(title) {
+    if (typeof title !== 'string') return 0;
+    const match = title.slice(0, 32).normalize('NFKC').trimStart()
+      .match(/^(?:\((\d{1,6})\+?\)|\[(\d{1,6})\+?\]|【(\d{1,6})\+?】)/);
+    return match ? Number(match[1] || match[2] || match[3]) : 0;
+  }
+
+  function alerts() {
+    // Runtime tab ID -> the last counter and two independent unread signals.
+    // Nothing is persisted or shared with other windows.
+    const states = new Map();
+    function update(tab, {native = false, read = false, navigated = false, freshTitle = false} = {}) {
+      if (!/^https?:\/\//i.test(tab.url)) {
+        states.delete(tab.id);
+        return;
+      }
+      if (navigated || states.get(tab.id)?.session !== tab.sessionId) states.delete(tab.id);
+      const state = states.get(tab.id) || {session:tab.sessionId, count:0};
+      const count = navigated && !freshTitle ? 0 : unreadCount(tab.title);
+      state.title = !read && count > 0 && (state.title || count > state.count);
+      state.native = !read && (native || !!state.native);
+      state.count = count;
+      states.set(tab.id, state);
+    }
+    function first(row) {
+      return row.tabs.find(tab => {
+        const state = states.get(tab.id);
+        return state && state.session === tab.sessionId && (state.title || state.native);
+      });
+    }
+    function sync(membership, focused) {
+      for (const id of states.keys()) if (!membership.has(id)) states.delete(id);
+      for (const row of new Set(membership.values()))
+        for (const tab of row.tabs) update(tab, {read:focused && tab.active});
+    }
+    return {first, update, sync, remove:id => states.delete(id)};
+  }
+
+  function alertTarget(event, origin) {
+    // Embedder messages have no renderer source. Reject web postMessage,
+    // other extensions and synthetic DOM events, even with a valid tab ID.
+    if (!event.isTrusted || event.source !== null || event.origin !== origin ||
+        typeof event.data !== 'string') return;
+    const match = /^porta-alert:([1-9]\d{0,9})$/.exec(event.data);
+    if (match) return Number(match[1]);
+  }
+
   const prefix = 'sessionName:';
   function areaFor(id) {
     if (id === 'porta:personal' || id === 'porta:work' || saved.test(id)) return 'local';
@@ -275,6 +324,6 @@ const PortaSessions = (() => {
       if (!target.active) return api.update(id, {active:true});
     });
   }
-  return {group, watch, focus, withTab, names, representative, pageName, saved};
+  return {group, watch, alerts, alertTarget, unreadCount, focus, withTab, names, representative, pageName, saved};
 })();
 if (typeof module !== 'undefined') module.exports = PortaSessions;

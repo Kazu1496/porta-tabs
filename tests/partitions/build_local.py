@@ -198,15 +198,19 @@ COMPACT_FILES = {
 }
 
 
+SIDEBAR_FRAME = "01f71b8e34dd2292e376f0ec851c6996fcd3e09740c607fbf3c3b843409ea1cd"
+
+
 def apply_patches(src):
     frame = source_hash(src / FRAME)
     if frame in PREVIEW_SESSION_FRAMES:
         raise RuntimeError("旧試作版の session-tabs.patch が残っています。旧版のパッチを取り消してから再実行してください。")
     # A stopped upgrade can also leave the caption patch installed alone.
-    has_compact = frame == COMPACT_FILES[FRAME]
+    has_sidebar = frame == SIDEBAR_FRAME
+    has_compact = has_sidebar or frame == COMPACT_FILES[FRAME]
     has_caption = has_compact or frame == CAPTION_FRAME
     has_bar = has_caption or frame == BAR_FILES[FRAME]
-    expected = COMPACT_FILES if has_compact else {**BAR_FILES, FRAME: frame}
+    expected = {**(COMPACT_FILES if has_compact else BAR_FILES), FRAME: frame}
     if has_bar and any(source_hash(src / path) != digest for path, digest in expected.items()):
         raise RuntimeError("タブ列の変更ファイルが一致しません。上書きせず停止します。")
     apply_before_links(src, "chromium.patch")
@@ -230,7 +234,9 @@ def apply_patches(src):
     if not has_caption:
         apply_patch(src, HERE / "session-bar.patch")
         apply_patch(src, HERE / "caption.patch")
-    apply_patch(src, HERE / "compact-frame.patch")
+    if not has_sidebar:
+        apply_patch(src, HERE / "compact-frame.patch")
+    apply_patch(src, HERE / "sidebar.patch")
 
 
 def build(work, setup, jobs):

@@ -121,6 +121,16 @@ async function runNativeFrame() {
     await until('saved-tabs', () =>
       [...document.querySelectorAll('.site.opened')].map(row => row.dataset.slot).sort().join(',') === 'a,b');
     const work = await checkFrameLayout({active, click, until});
+    if (new URLSearchParams(location.search).get('resize') === '1') {
+      const divider = document.querySelector('#sidebarDivider:not([hidden])');
+      const key = value => divider.dispatchEvent(new KeyboardEvent('keydown', {key:value}));
+      key('ArrowRight');
+      await until('sidebar-resize', async () => location.hash === '#wide-216' &&
+        innerWidth === 216 && (await active())?.width === work.width - 10);
+      key('Enter');
+      await until('sidebar-reset', async () => location.hash === '#wide' &&
+        innerWidth === 206 && (await active())?.width === work.width);
+    }
     phase = 'section-actions';
     const before = await tabs();
     if (document.querySelector('#plus') || document.querySelectorAll('.addSession').length !== 3)

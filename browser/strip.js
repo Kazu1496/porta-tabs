@@ -20,6 +20,9 @@
   let frame, restore;
   const lastActive = new Map();
   const sessionLines = new Map();
+  const foldedAlerts = new Map();
+  const alerts = bar && PortaSessions.alerts();
+  let focused = true;
   const membership = new Map();
   let selection = 0;
   let reload, savedRead, stateRead, selectedRow, bound = {};
@@ -165,7 +168,48 @@
     const line = sessionLines.get(row.tabId);
     if (line) labelSession(line, row);
   }
+  function showAlert(line, row) {
+    const unread = !!alerts.first(row);
+    if (line.classList.contains('unread') === unread) return;
+    line.classList.toggle('unread', unread);
+    const button = line.querySelector('.siteName');
+    if (unread) button.setAttribute('aria-description', '新しい通知があります。通知のあるタブを開く');
+    else button.removeAttribute('aria-description');
+  }
+  function refreshAlert(row) {
+    if (!row) return;
+    const line = sessionLines.get(row.tabId);
+    if (line) showAlert(line, row);
+    foldedAlerts.get(row.tabId)?.();
+  }
+  function observeAlerts() {
+    let focusChanged = false;
+    function focus(value) {
+      focused = value;
+      const activeTab = value && tabs.find(tab => tab.active);
+      if (activeTab) {
+        alerts.update(activeTab, {read:true});
+        refreshAlert(membership.get(activeTab.id));
+      }
+    }
+    chrome.windows.onFocusChanged.addListener(id => {
+      focusChanged = true;
+      focus(id === windowId);
+    });
+    chrome.windows.get(windowId).then(win => {
+      if (!focusChanged) focus(win.focused);
+    }).catch(() => {});
+    window.addEventListener('message', event => {
+      const id = PortaSessions.alertTarget(event, location.origin);
+      const row = membership.get(id);
+      const tab = row?.known && row.tabs.find(item => item.id === id);
+      if (!tab) return;
+      alerts.update(tab, {native:true, read:focused && tab.active});
+      refreshAlert(row);
+    });
+  }
   function labelSession(line, row) {
+    showAlert(line, row);
     const label = row.caption;
     const button = line.querySelector('.siteName');
     button.title = label + '（' + (row.known && row.label !== label ? row.label + '・' : '') + row.tabs.length + ' タブ）';
@@ -193,7 +237,7 @@
       // still supersedes any earlier click awaiting a tab lookup.
       const ticket = ++selection;
       // A surviving row may outlive its original tab and its last selection.
-      const id = currentTab(row).id;
+      const id = (alerts.first(row) || currentTab(row)).id;
       const currentRequest = () => ticket === selection && membership.get(id) === row;
       if (row.known) {
         await PortaSessions.focus(chrome.tabs, windowId, row.tabId, id, currentRequest)
@@ -260,7 +304,19 @@
       add.disabled = frame.busy();
       header.append(add);
     }
-    if (folded.has(key)) return;
+    if (folded.has(key)) {
+      if (bar) {
+        const refresh = () => {
+          const unread = matches.some(row => alerts.first(row));
+          toggle.classList.toggle('unread', unread);
+          if (unread) toggle.setAttribute('aria-description', '新しい通知があります');
+          else toggle.removeAttribute('aria-description');
+        };
+        for (const row of matches) foldedAlerts.set(row.tabId, refresh);
+        refresh();
+      }
+      return;
+    }
     let previous, parent = container;
     for (const item of matches) {
       if (bar && item.tabs) {
@@ -314,6 +370,7 @@
   }
   function draw() {
     sessionLines.clear();
+    foldedAlerts.clear();
     $('#tabs').replaceChildren();
     if (sessions) {
       if (bar) for (const row of sessions) row.caption = displayName(row);
@@ -401,6 +458,8 @@
     const previous = selectedRow;
     selectedRow = row;
     if (row) {
+      alerts.update(tab, {read:true});
+      refreshAlert(row);
       lastActive.set(row.tabId, tab.id);
       refreshName(row);
     }
@@ -432,7 +491,7 @@
   let revision = 0;
   async function refresh(snapshot) {
     const ticket = ++revision;
-    const local = () => chrome.storage.local.get({links:[], sections:null});
+    const local = () => chrome.storage.local.get({links:[], sections:null, sidebarWidth:null});
     const [saved, stored] = bar ? await Promise.all([
       savedRead ??= local(), stateRead ??= chrome.storage.session.get(null),
     ]) : [native ? await local() : {links}];
@@ -482,6 +541,7 @@
           membership.clear();
           for (const row of sessions)
             for (const tab of row.tabs) membership.set(tab.id, row);
+          alerts.sync(membership, focused);
           for (const [key, value] of lastActive)
             if (membership.get(value)?.tabId !== key) lastActive.delete(key);
           selectedRow = membership.get(selected?.id);
@@ -513,6 +573,7 @@
     const firstShell = shell && !root.classList.contains('shell');
     if (!firstShell) draw();
     else {
+      frame?.initWidth?.(saved.sidebarWidth);
       root.classList.add('shell');
       $('#collapse').hidden = false;
       setCompact(false);
@@ -542,6 +603,7 @@
     };
     $('#newSite').onclick = add;
     if (bar) {
+      observeAlerts();
       names = PortaSessions.names(chrome.storage, id => refreshName(sessions?.find(row => row.tabId === id)));
       root.classList.add('withBar');
       $('#tabs').setAttribute('aria-label', 'セッション一覧');
@@ -666,6 +728,9 @@
         replace:refresh, activate, membership,
         membershipChanged(row, tab, added) {
           restore?.save();
+          if (added) alerts.update(tab, {read:focused && tab.active});
+          else alerts.remove(tab.id);
+          refreshAlert(row);
           if (!added && lastActive.get(row.tabId) === tab.id) lastActive.delete(row.tabId);
           refreshName(row);
           const line = sessionLines.get(row.tabId);
@@ -687,6 +752,8 @@
           if ('url' in change) restore?.save();
           // Home sets its title only after both Cookie probes succeeded.
           if ('title' in change || 'url' in change) {
+            alerts.update(tab, {read:focused && tab.active, navigated:'url' in change, freshTitle:'title' in change});
+            refreshAlert(membership.get(tab.id));
             if (!bound.a || !bound.b) reload();
             else refreshName(membership.get(tab.id));
           }
