@@ -103,3 +103,18 @@ for (const failure of ['rail-signal', 'rail-panel', 'rail-content']) {
     assert.deepEqual(clicks, ['[data-slot="b"] .siteName', '#collapse']);
   });
 }
+
+for (const [state, old, target] of [['wide-316', 206, 316], ['rail', 316, 60], ['wide-176', 60, 176]]) {
+  test(state + ' retries a custom width and stops on acknowledgement', () => {
+    const {view, sent, tick} = timers(state, old);
+    tick();
+    view.width = target;
+    tick();
+    assert.deepEqual(sent, ['#' + state]);
+  });
+}
+for (const state of ['wide-000', 'wide-175', 'wide-421', 'wide-210-extra']) {
+  test('invalid layout never triggers a retry ' + state, () => {
+    assert.equal(timers(state,60).tick(),undefined);
+  });
+}

@@ -76,13 +76,14 @@ async function run() {
           frame.style.cssText += ';height:100vh;grid-row:1/3;position:relative;z-index:2';
           frame.onload = () => frame.contentWindow.addEventListener('hashchange', () => {
             const hash = frame.contentWindow.location.hash;
-            if (hash === '#rail' || hash === '#wide') {
-              document.body.style.gridTemplateColumns = (hash === '#rail' ? '60px' : '206px') + ' minmax(0,1fr)';
+            const wide = /^#wide-(\d{3})$/.exec(hash);
+            if (hash === '#rail' || hash === '#wide' || wide) {
+              document.body.style.gridTemplateColumns = (hash === '#rail' ? '60px' : (wide?.[1] || '206') + 'px') + ' minmax(0,1fr)';
               frame.style.width = '100%';
             } else if (hash === '#modal') frame.style.width = '100vw';
           });
         }
-        frame.src = key + '.html?window=' + id + '&layout=b' + (key === 'panel' ? '&bar=1' : '');
+        frame.src = key + '.html?window=' + id + '&layout=b' + (key === 'panel' ? '&bar=1&resize=1' : '');
         document.body.append(frame);
       }
     }, windowId);
@@ -132,6 +133,102 @@ async function run() {
       assert.ok(box.width > 206 && Math.abs(box.x + box.width / 2 - 625) < 1);
       assert.ok(Math.abs(box.y + box.height / 2 - 380) < 1);
     };
+    const divider = side.getByRole('separator', {name:'サイドバーの幅'});
+    const dragDivider = async (distance, cancel = false) => {
+      const box = await divider.boundingBox();
+      const x = box.x + box.width / 2;
+      await host.mouse.move(x, 320);
+      await host.mouse.down();
+      await host.mouse.move(x + distance, 320, {steps:5});
+      if (cancel) await host.keyboard.press('Escape');
+      await host.mouse.up();
+    };
+    await host.bringToFront();
+    await dragDivider(100);
+    await panelWidth(306);
+    assert.equal((await bar.locator('body').boundingBox()).x, 306);
+    await dragDivider(45, true);
+    await panelWidth(306);
+    await side.locator('#collapse').click();
+    await panelWidth(60);
+    assert.ok(await divider.isHidden());
+    await side.locator('#collapse').click();
+    await panelWidth(306);
+    await side.locator('#preferences').click();
+    await modal('#settings');
+    assert.equal((await side.locator('#strip').boundingBox()).width, 306);
+    await side.locator('#settingsClose').click();
+    await panelWidth(306);
+    assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get('sidebarWidth')).sidebarWidth),306);
+    // The parent retains the native width. The panel must read the saved
+    // preference again from a fresh document, even with no initial hash.
+    await panel.evaluate(el => {
+      const url = new URL(el.src);
+      url.searchParams.set('reopen', '1');
+      el.src = url.href;
+    });
+    await divider.waitFor();
+    await host.waitForFunction(() => document.querySelector('[name=panel]').contentWindow.location.search.includes('reopen=1') &&
+      document.querySelector('[name=panel]').contentDocument
+        ?.querySelector('#sidebarDivider')?.getAttribute('aria-valuenow') === '306');
+    await divider.press('Home');
+    await panelWidth(176);
+    assert.ok(await side.locator('#strip').evaluate(el => el.scrollWidth === el.clientWidth));
+    await divider.press('End');
+    await panelWidth(420);
+    await divider.press('ArrowLeft');
+    await panelWidth(410);
+    await divider.dblclick();
+    await panelWidth(206);
+    console.log('PASS resizable sidebar drag, cancel, rail, modal, reload, bounds, keyboard and reset');
+
+    const badge = slot => side.locator('.sessionRow.unread[data-slot="' + slot + '"]');
+    const countTitle = async (i,n) => pages[i].evaluate(value => { document.title = value; },
+      n ? '(' + n + ') ' + titles[i] : titles[i]);
+    await countTitle(2, 3);
+    await countTitle(3, 1);
+    await badge('b').waitFor();
+    assert.equal(await side.locator('.sessionRow.unread').count(), 1);
+    assert.match(await badge('b').locator('.siteName').getAttribute('aria-description'), /通知/);
+    const color = () => badge('b').locator('.mini').evaluate(el => getComputedStyle(el,'::before').backgroundColor);
+    assert.equal(await color(), 'rgb(255, 83, 93)');
+    if (process.env.PORTA_SIDEBAR_PREVIEW) {
+      await dragDivider(100);
+      await panelWidth(306);
+      await countTitle(4, 2);
+      await badge('other').waitFor();
+      await host.mouse.move(302, 320);
+      await panel.screenshot({path:process.env.PORTA_SIDEBAR_PREVIEW, animations:'disabled'});
+      await countTitle(4, 0);
+      await badge('other').waitFor({state:'detached'});
+      await divider.dblclick();
+      await panelWidth(206);
+    }
+    await panel.evaluate((el,id) => el.contentWindow.postMessage('porta-alert:' + id, '*'),ids[1]);
+    await side.locator('#collapse').click();
+    await panelWidth(60);
+    assert.equal(await color(), 'rgb(255, 83, 93)');
+    assert.equal(await badge('a').count(), 0);
+    await side.locator('#collapse').click();
+    await panelWidth(206);
+    const fold = side.locator('[data-section=work] .fold');
+    await fold.click();
+    await side.locator('[data-section=work] .fold.unread').waitFor();
+    await fold.click();
+    await badge('b').locator('.siteName').click();
+    await selected('(3) ' + titles[2]);
+    await badge('b').locator('.siteName').click();
+    await selected('(1) ' + titles[3]);
+    await badge('b').waitFor({state:'detached'});
+    await countTitle(2,4);
+    await badge('b').waitFor();
+    await countTitle(2,0);
+    await countTitle(3,0);
+    await badge('b').waitFor({state:'detached'});
+    await tab(titles[0]).click();
+    await selected(titles[0]);
+    await session(titles[0]).waitFor();
+    console.log('PASS unread dots scoped to tabs, folded section, rail, activation, reset and rejected page message');
     assert.equal(await side.locator('#plus').count(), 0);
     assert.equal(await side.locator('.addSession:visible').count(), 3);
     assert.equal(await bar.locator('#grip').evaluate(el => el.getBoundingClientRect().right === innerWidth), true);

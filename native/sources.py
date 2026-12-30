@@ -17,8 +17,9 @@ SAVED = NATIVE / "saved-sessions.patch"
 STARTUP = NATIVE / "startup-frame.patch"
 WIN_ICON = NATIVE / "windows-icon.patch"
 MAC_ICON = NATIVE / "mac-icon.patch"
-WINDOWS_PATCHES = [*PATCHES, SAVED, STARTUP, NATIVE / "windows-acl.patch", WIN_ICON]
-MAC_PATCHES = [*PATCHES, SAVED, STARTUP, MAC_ICON]
+SIDEBAR = HERE / "sidebar.patch"
+WINDOWS_PATCHES = [*PATCHES, SAVED, STARTUP, SIDEBAR, NATIVE / "windows-acl.patch", WIN_ICON]
+MAC_PATCHES = [*PATCHES, SAVED, STARTUP, SIDEBAR, MAC_ICON]
 ICON_INPUTS = {
     WIN_ICON: "chrome/app/porta.ico",
     MAC_ICON: "chrome/app/porta.icns",
@@ -97,6 +98,11 @@ SAVED_FRAME = {
 }
 
 
+STARTUP_FRAME = {
+    "chrome/browser/ui/views/frame/browser_view.cc": "58b2ccf54bb470ed6526cb91b2cc4b1014981fb7960ae84c8710dfb81d9d89f8",
+}
+
+
 def install(src, clean, originals):
     changes = {}
     for name, original in originals.items():
@@ -105,7 +111,8 @@ def install(src, clean, originals):
         wanted = (clean / name).read_bytes()
         if target.is_symlink() or (actual not in (original, wanted) and
                                    hashlib.sha256(actual).hexdigest() not in
-                                   (PREVIOUS_FRAME.get(name), COMPACT_FRAME.get(name), SAVED_FRAME.get(name))):
+                                   (PREVIOUS_FRAME.get(name), COMPACT_FRAME.get(name), SAVED_FRAME.get(name),
+                                    STARTUP_FRAME.get(name))):
             raise RuntimeError(f"既存の変更を保護するため停止しました。{target}")
         if actual != wanted:
             changes[target] = wanted
@@ -132,15 +139,15 @@ def verify():
             subprocess.run([sys.executable, "-B", NATIVE.parent / "browser/startup_frame_test.py",
                             clean / "chrome/browser/ui/views/frame/browser_view.cc"], check=True)
         # Reconstruct each supported predecessor without touching a user's checkout.
-        for version, patches in (("saved", [STARTUP]), ("compact", [STARTUP, SAVED]),
+        for version, patches in (("startup", []), ("saved", [STARTUP]), ("compact", [STARTUP, SAVED]),
                                  ("classic", [STARTUP, SAVED, HERE / "compact-frame.patch"])):
             previous = clean / version
-            subset = {name: originals[name] for name in COMPACT_FRAME.keys() | PREVIOUS_FRAME.keys()}
+            subset = {name: originals[name] for name in COMPACT_FRAME.keys() | PREVIOUS_FRAME.keys() | set(files([SIDEBAR]))}
             for name in subset:
                 path = previous / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes((clean / name).read_bytes())
-            for patch in patches:
+            for patch in [SIDEBAR, *patches]:
                 subprocess.run(["git", "apply", "--reverse", patch], cwd=previous, check=True)
             expected = sum((previous / name).read_bytes() != (clean / name).read_bytes() for name in subset)
             if (not expected or install(previous, clean, subset) != expected or

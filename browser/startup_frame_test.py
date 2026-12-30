@@ -15,8 +15,17 @@ def check(path):
     cpp = r"""
 #include <algorithm>
 #include <cassert>
-#include <memory>
+#include <charconv>
 #include <string_view>
+namespace base {
+bool StringToInt(std::string_view str, int* out) {
+  auto end = str.data() + str.size();
+  auto result = std::from_chars(str.data(), end, *out);
+  return result.ec == std::errc() && result.ptr == end;
+}
+}
+#include <memory>
+
 namespace gfx {
 struct Point { int x, y; };
 struct Rect {
@@ -69,7 +78,7 @@ struct Frame {
   void Trace(const char*) {}
   Frame() { loading_ = std::make_unique<views::View>(); }
 """
-    cpp += section("  raw_ptr<views::View> loading_", "  const GURL page_;")
+    cpp += section("  raw_ptr<views::View> loading_", "  GURL page_;")
     cpp += section("  bool bar_ready_", "  base::ScopedObservation<")
     cpp += section("  bool ready_", "  std::vector<base::WeakPtr<")
     cpp += section("  int Width() const {", "  bool HitGrip(")
@@ -77,12 +86,114 @@ struct Frame {
     cpp += section("  void SetBarReady(", "  static void Trace(")
     cpp += section("  void SetReady(", "  void PrimaryMainFrameRenderProcessGone(")
     cpp += "  void Signal(Url url) {\n"
-    cpp += section('    if (url.ref() == "rail"', '    } else if (ready_ && url.ref().starts_with("child-"))')
+    cpp += section('    int width = 206;', '    } else if (ready_ && url.ref().starts_with("child-"))')
     cpp += r"""
     }
   }
 };
+#include <string>
+#include <vector>
+struct GURL {
+  int site;
+  bool SchemeIsHTTPOrHTTPS() const { return site > 0; }
+  GURL GetWithoutRef() const { return *this; }
+  bool operator==(const GURL&) const = default;
+};
+namespace url {
+struct Origin {
+  GURL site;
+  GURL GetURL() const { return site; }
+  static Origin Create(GURL page) { return {page}; }
+};
+}
+namespace content {
+struct ServiceWorkerContext {};
+struct Partition {
+  ServiceWorkerContext context;
+  bool known = true;
+  ServiceWorkerContext* GetServiceWorkerContext() { return &context; }
+  bool GetConfig() { return known; }
+};
+struct RenderFrameHost {
+  Partition* storage;
+  int origin;
+  Partition* GetStoragePartition() { return storage; }
+  RenderFrameHost* GetMainFrame() { return this; }
+  url::Origin GetLastCommittedOrigin() { return {{origin}}; }
+};
+struct WebContents {
+  int id;
+  RenderFrameHost frame;
+  RenderFrameHost* GetPrimaryMainFrame() { return &frame; }
+};
+struct MessagePortProvider {
+  static void PostMessageToFrame(std::u16string& inbox, const url::Origin* sender,
+                                 const url::Origin* receiver, const std::u16string& msg) {
+    assert(sender->site.site == -1 && receiver->site.site == -1 && inbox.empty());
+    inbox = msg;
+  }
+};
+}
+namespace sessions {
+struct SessionTabHelper {
+  int value;
+  int id() const { return value; }
+  static SessionTabHelper IdForTab(content::WebContents* tab) { return {tab->id}; }
+};
+}
+namespace base {
+std::u16string NumberToString16(int id) { return std::u16string(1, u'0' + id); }
+}
+std::string PortaSessionId(bool known) { return known ? "porta:work" : "porta:other"; }
+struct AlertFrame {
+  bool ready_ = true;
+  GURL page_{-1}, current{-1};
+  std::vector<content::WebContents*> tabs;
+  content::WebContents* active = nullptr;
+  std::u16string inbox;
+  AlertFrame *host_ = this, *owner_ = this;
+  AlertFrame* host_contents() { return this; }
+  AlertFrame* browser() { return this; }
+  AlertFrame* GetTabStripModel() { return this; }
+  GURL GetLastCommittedURL() { return current; }
+  std::u16string& GetPrimaryPage() { return inbox; }
+  int count() { return static_cast<int>(tabs.size()); }
+  content::WebContents* GetWebContentsAt(int index) { return tabs.at(index); }
+  content::WebContents* GetActiveWebContents() { return active; }
+"""
+    cpp += section("  void OnPortaAlert(", "  void OpenChild(")
+    cpp += r"""
+};
+void CheckAlerts() {
+  content::Partition one, two;
+  content::WebContents a{1,{&one,10}}, b{2,{&two,10}}, c{3,{&two,10}};
+  AlertFrame f;
+  f.tabs = {&a, &b, &c};
+  f.active = &a;
+  auto check = [&](auto* partition, content::RenderFrameHost* source, int origin, std::u16string expected) {
+    f.inbox.clear();
+    f.OnPortaAlert(partition->GetServiceWorkerContext(), source, {origin});
+    assert(f.inbox == expected);
+  };
+  check(&two, &c.frame, 10, u"porta-alert:3");
+  check(&one, &c.frame, 10, u"");
+  check(&two, nullptr, 10, u"porta-alert:2");
+  f.active = &c;
+  check(&two, nullptr, 10, u"porta-alert:3");
+  check(&two, &b.frame, 10, u"porta-alert:2");
+  check(&two, nullptr, 11, u"");
+  f.tabs.pop_back();
+  check(&two, &c.frame, 10, u"");
+  two.known = false;
+  check(&two, nullptr, 10, u"");
+  f.current = {22};
+  check(&one, &a.frame, 10, u"");
+  f.current = f.page_;
+  f.ready_ = false;
+  check(&one, &a.frame, 10, u"");
+}
 int main() {
+  CheckAlerts();
   enum Stage { before_panel, before_restore, during_restore, after_restore };
   for (Stage ready_at : {before_panel, before_restore, during_restore, after_restore}) {
     Frame f;
@@ -112,6 +223,25 @@ int main() {
     f.Signal({"rail"});
     f.Layout(0, 0, 132);
     assert(f.bar.visible && f.panel.rect.w == 60);
+    f.Signal({"wide-328"});
+    f.Layout(0, 0, 132);
+    assert(f.Width() == 328 && f.panel.rect.w == 328 && f.bar.rect.x == 328);
+    f.Signal({"modal"});
+    f.Layout(0, 0, 132);
+    assert(f.Width() == 328 && f.panel.rect.w == 1280);
+    f.Signal({"wide-328"});
+    for (auto invalid : {"wide-175", "wide-421", "wide-200x", "wide--99", "wide-0"}) {
+      f.Signal({invalid});
+      assert(f.Width() == 328);
+    }
+    f.window.size = 800;
+    assert(f.Width() == 240);
+    f.window.size = 720;
+    assert(f.Width() == 0);
+    f.window.size = 1280;
+    assert(f.Width() == 328);
+    f.Signal({"wide"});
+    assert(f.Width() == 206);
   }
   for (bool timed_out_during_restore : {false, true}) {
     Frame f;
@@ -145,6 +275,7 @@ int main() {
         exe = Path(directory) / "frame"
         subprocess.run(["c++", "-std=c++20", "-x", "c++", "-", "-o", exe], input=cpp, text=True, check=True)
         subprocess.run([exe], cwd=directory, check=True)
+    print("PASS sidebar bounds and notification routing with simulated native tabs and partitions")
     print("PASS native startup cover, delayed or missing tab bar and narrow restart notice")
 
 

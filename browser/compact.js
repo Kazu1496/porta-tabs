@@ -97,6 +97,90 @@ function setupUpdates(settings, $) {
   };
 }
 
+const sidebarRange = {min:176, max:420, initial:206};
+
+function sidebarWidth(value) {
+  return Number.isFinite(value)
+    ? Math.max(sidebarRange.min, Math.min(sidebarRange.max, Math.round(value)))
+    : sidebarRange.initial;
+}
+
+function setupDivider(signal, busy) {
+  const divider = document.querySelector('#sidebarDivider');
+  const root = document.documentElement;
+  const {min, max, initial} = sidebarRange;
+  let width = initial, drag, animation;
+  divider.hidden = false;
+  divider.setAttribute('aria-valuemin', min);
+  divider.setAttribute('aria-valuemax', max);
+  function apply(next) {
+    width = sidebarWidth(next);
+    root.style.setProperty('--expanded', width + 'px');
+    divider.setAttribute('aria-valuenow', width);
+    divider.setAttribute('aria-valuetext', width + ' ピクセル');
+  }
+  function save() {
+    chrome.storage.local.set({sidebarWidth:width}).catch(() => {
+      divider.title = '幅を保存できませんでした。次回起動時に元に戻ります。';
+    });
+  }
+  function commit(next) {
+    apply(next);
+    signal();
+    save();
+  }
+  function locked() {
+    return busy() || root.classList.contains('compact') || document.querySelector('dialog[open]');
+  }
+  function finish(cancel) {
+    if (!drag) return;
+    const {id, before, next} = drag;
+    cancelAnimationFrame(animation);
+    animation = null;
+    drag = null;
+    divider.classList.remove('dragging');
+    if (divider.hasPointerCapture(id)) divider.releasePointerCapture(id);
+    if (cancel || locked()) {
+      apply(before);
+      signal();
+    } else if (next !== before || width !== before) commit(next);
+  }
+  divider.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary || drag || locked()) return;
+    divider.setPointerCapture(event.pointerId);
+    drag = {id:event.pointerId, x:event.screenX, start:innerWidth, before:width, next:width};
+    divider.classList.add('dragging');
+  };
+  divider.onpointermove = event => {
+    if (drag?.id !== event.pointerId) return;
+    drag.next = sidebarWidth(drag.start + event.screenX - drag.x);
+    if (animation || locked()) return;
+    animation = requestAnimationFrame(() => {
+      animation = null;
+      if (!drag || drag.next === width || locked()) return;
+      apply(drag.next);
+      signal();
+    });
+  };
+  divider.onpointerup = event => {
+    if (drag?.id === event.pointerId) finish(false);
+  };
+  divider.onpointercancel = divider.onlostpointercapture = () => finish(true);
+  window.addEventListener('blur', () => finish(true));
+  divider.ondblclick = () => { if (!locked()) commit(initial); };
+  divider.onkeydown = event => {
+    if (event.key === 'Escape' && drag) return finish(true);
+    if (locked() || drag || event.ctrlKey || event.metaKey || event.altKey) return;
+    const step = event.shiftKey ? 1 : 10;
+    const next = {ArrowLeft:innerWidth - step, ArrowRight:innerWidth + step,
+      Home:min, End:max, Enter:initial}[event.key];
+    if (typeof next !== 'number') return;
+    event.preventDefault();
+    commit(next);
+  };
+  return {apply, state:() => width === initial ? 'wide' : 'wide-' + width};
+}
+
 // Re-send only the last layout request when the native surface still has
 // the opposite width. Each user action or dialog transition cancels the old
 // sequence. Never click again or repeat a session/tab creation command.
@@ -105,12 +189,16 @@ function panelResizeSync(read, notify, later = setTimeout, cancel = clearTimeout
   let timer;
   return function expect(state) {
     cancel(timer);
-    if (state !== 'rail' && state !== 'wide') return;
+    const custom = /^wide-(\d{3})$/.exec(state);
+    if (state !== 'rail' && state !== 'wide' && !custom) return;
+    if (custom && sidebarWidth(Number(custom[1])) !== Number(custom[1])) return;
+    const expected = state === 'rail' ? 60 : custom ? Number(custom[1]) : sidebarRange.initial;
     let attempt = 0;
     function check() {
       const view = read();
-      if (!view || view.state !== state || !['#wide', '#rail'].includes(view.hash) ||
-          view.width !== (state === 'rail' ? 206 : 60)) return;
+      if (!view || view.state !== state || !/^#(?:rail|wide(?:-\d{3})?)$/.test(view.hash) ||
+          view.width === expected || (view.width !== 60 &&
+          (view.width < sidebarRange.min || view.width > sidebarRange.max))) return;
       notify('#' + state);
       if (++attempt < delays.length) timer = later(check, delays[attempt]);
     }
@@ -118,7 +206,7 @@ function panelResizeSync(read, notify, later = setTimeout, cancel = clearTimeout
   };
 }
 
-if (typeof module !== 'undefined') module.exports = {updateDetails, updateView, panelResizeSync};
+if (typeof module !== 'undefined') module.exports = {updateDetails, updateView, panelResizeSync, sidebarWidth};
 
 // Only the BrowserView instance with layout=b supports expanding the panel.
 // Section names, URLs and account data never appear in the frame signals.
@@ -176,7 +264,9 @@ function compactFrame({drawSaved, explain, move, reload}) {
   $('#newSite').onclick = () => open('saved');
   $('#settingsClose').onclick = () => settings.close();
 
-  const panelState = () => root.classList.contains('compact') ? 'rail' : 'wide';
+  const divider = new URLSearchParams(location.search).get('resize') === '1'
+    ? setupDivider(signal, () => !!pending) : null;
+  const panelState = () => root.classList.contains('compact') ? 'rail' : divider?.state() || 'wide';
   const expectWidth = panelResizeSync(() => {
     if (pending || !root.classList.contains('shell') || $('dialog[open]')) return null;
     return {state:panelState(), hash:location.hash, width:innerWidth};
@@ -253,5 +343,5 @@ function compactFrame({drawSaved, explain, move, reload}) {
     // Don't await a second snapshot while the current one is being rendered.
     void move(row, destination);
   }
-  return {signal, create, restore, reconcile, busy:() => !!pending};
+  return {signal, create, restore, reconcile, initWidth:divider?.apply, busy:() => !!pending};
 }

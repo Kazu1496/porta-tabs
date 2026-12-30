@@ -33,6 +33,7 @@ PROOFS = {
     "sidebar": ["PASS 1Password setup", "PASS session grouping", "PASS section controls, tab identity and drag",
                 "PASS section controls, tab identity and restart", "routing homes first", "routing panel first"],
     "bar": ["PASS local favicon cache", *BAR_BATCHES,
+            "PASS resizable sidebar drag", "PASS unread dots scoped to tabs",
             "PASS centered settings", "PASS update instructions and version-only copy",
             "PASS update check, retry, download, schedule and cancel over loopback",
             "PASS section-local +", "PASS child request checks only the active tab",
@@ -62,7 +63,7 @@ OPEN = {"device": ("MANUAL", "実機操作・実アカウントの確認が必�
 
 # Keep the IDs stable. Removing a single row from a multi-case suite must fail CI.
 GROUP_KEYS = (
-    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 13, ("sidebar",) * 4, ("sidebar",),
+    ("home",) * 5, ("omnibox",) * 3, ("bar",) * 15, ("sidebar",) * 4, ("sidebar",),
     ("stock",) * 3 + ("worker", "kit", "kit"),
     ("frame",) * 2 + ("isolated",) * 4 + ("native-worker",),
     ("device",) * 5, ("release",),

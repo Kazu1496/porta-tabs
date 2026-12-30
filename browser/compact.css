@@ -1,6 +1,6 @@
 /* The frame temporarily expands this WebView to the whole client area.
    Keep the rail stationary and let the page show through the backdrop. */
-.panel.dense { --side:206px; --blue:#a6d3ff; --dim:#b2b8c3; background:transparent }
+.panel.dense { --side:min(var(--expanded, 206px), 100vw); --blue:#a6d3ff; --dim:#b2b8c3; background:transparent }
 .panel.dense.compact { --side:60px }
 .dense #strip {
   color-scheme:dark; padding:0 9px 10px; gap:0; background:#1c1e22;
@@ -122,4 +122,28 @@
   #settings nav button { padding-inline:7px; white-space:nowrap; width:auto; font-size:12px }
   #settings .panes { padding:18px }
   #settings #settingsClose { top:12px; right:12px }
+}
+
+/* Keep the hit area inside the panel WebView, clear of session controls. */
+#sidebarDivider {
+  position:fixed; z-index:3; inset:0 0 0 auto; width:7px; cursor:col-resize;
+  touch-action:none; user-select:none; outline:none;
+}
+.compact #sidebarDivider, .panel:has(dialog[open]) #sidebarDivider { display:none }
+#sidebarDivider::after {
+  content:""; display:block; height:100%; margin-left:auto; width:3px;
+  background:transparent; transition:background-color 120ms;
+}
+#sidebarDivider:is(:hover,:focus-visible,.dragging)::after { background:var(--blue) }
+.dense #strip .sessionRow.unread .mini::before, .dense #strip .fold.unread::after {
+  content:""; width:9px; height:9px; flex:none; box-sizing:border-box;
+  border-radius:50%; background:#ff535d; box-shadow:0 0 0 2px #1c1e22;
+}
+.dense #strip .sessionRow.unread .mini::before {
+  position:absolute; z-index:1; top:-3px; right:-4px; pointer-events:none;
+}
+.dense #strip .sessionRow.unread.chosen .mini::before { box-shadow:0 0 0 2px #293a4f }
+.dense #strip .sessionRow.unread .siteName { padding-block:0 }
+@media (forced-colors:active) {
+  .dense #strip .unread .mini::before, .dense #strip .fold.unread::after { border:3px solid Highlight }
 }

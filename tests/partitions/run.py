@@ -16,6 +16,9 @@ VERSION = "156.0.8078.80"
 FRAME = Path("chrome/browser/ui/views/frame/browser_view.cc")
 FRAME_V1 = "973301492c0dd04a2cc22e3a19ab6bef077cd475022f80a88fc79901439b1801"
 SOURCES = {
+    "../../../content/public/browser/platform_notification_service.h": "790d7aa6ea6f5d0a4ec63e6a37d626165284ecbe9608c2f94710e53443e8afd3",
+    "../../../content/browser/notifications/blink_notification_service_impl.cc": "ab7e21fe168ed13377c8f22925f9c6372245834e6518b4c7fe5711a46456fa95",
+    "../../../content/browser/notifications/platform_notification_service_proxy.cc": "95bb2dfb584ca63637b2b573ea57cd82fc37af0b728f674045d32578eeda79ac",
     "../../../content/browser/web_contents/web_contents_impl.cc": "e551b400ae68665f06ce6f00807728763192866024be92e1507370d0db0a4199",
     "views/frame/browser_native_widget_aura_linux.cc": "ca116fdc558d86c5e81b0e2597bffd49e16e331ba3097e57a1f331e227546263",
     "views/frame/browser_native_widget_aura_linux.h": "f79b2336c65f8dc0ededacd33af81eed44d51b08819bd2faa9158bb45f6ebec3",
@@ -78,7 +81,8 @@ def check_patch(root):
         download(origin + path + "?format=TEXT", dest, digest, encoded=True)
     patches = [HERE / "chromium.patch", HERE / "independent-tabs.patch", HERE / "porta-shell.patch",
                HERE / "porta-window-controls.patch", HERE / "session-tabs.patch", HERE / "session-links.patch",
-               HERE / "session-bar.patch", HERE / "caption.patch", HERE / "compact-frame.patch"]
+               HERE / "session-bar.patch", HERE / "caption.patch", HERE / "compact-frame.patch",
+               HERE / "sidebar.patch"]
     for patch in patches:
         subprocess.run(["git", "apply", "--check", patch], cwd=root, check=True)
         subprocess.run(["git", "apply", patch], cwd=root, check=True)
@@ -101,9 +105,13 @@ def check_session_upgrade(root):
 
     apply_patches(root)
     expected = snapshot()
+    subprocess.run(["git", "apply", "--reverse", HERE / "sidebar.patch"], cwd=root, check=True)
+    apply_patches(root)
+    if snapshot() != expected:
+        raise RuntimeError("Sidebar upgrade differs from clean install")
 
     def previous_frame():
-        for name in ("compact-frame.patch", "caption.patch"):
+        for name in ("sidebar.patch", "compact-frame.patch", "caption.patch"):
             subprocess.run(["git", "apply", "--reverse", HERE / name], cwd=root, check=True)
 
     previous_frame()
