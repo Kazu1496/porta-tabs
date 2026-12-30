@@ -1,13 +1,34 @@
 import http.client
+from io import BytesIO
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from workspace import Probe, launch, serve
+from workspace import Home, Probe, launch, serve
 
 
 class HomeTest(unittest.TestCase):
+    def test_idle_reset_closes_only_the_unused_connection(self):
+        handler = Home.__new__(Home)
+        handler.rfile = Mock()
+        handler.rfile.readline.side_effect = ConnectionResetError(10054, 'peer reset')
+        handler.raw_requestline = b'previous request'
+        handler.close_connection = False
+        handler.handle_one_request()
+        self.assertTrue(handler.close_connection)
+        handler.rfile.readline.side_effect = OSError('unexpected read error')
+        with self.assertRaisesRegex(OSError, 'unexpected read error'):
+            handler.handle_one_request()
+
+    def test_reset_during_an_active_request_is_still_reported(self):
+        handler = Home.__new__(Home)
+        handler.rfile = BytesIO(b'GET /a HTTP/1.1\r\nHost: localhost\r\n\r\n')
+        handler.do_GET = Mock(side_effect=ConnectionResetError(10054, 'peer reset'))
+        with self.assertRaises(ConnectionResetError):
+            handler.handle_one_request()
+        handler.do_GET.assert_called_once()
+
     def test_ui_id_is_stable_across_launches_and_sensitive_to_assets(self):
         import json
         import sidebar

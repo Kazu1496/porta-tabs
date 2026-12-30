@@ -58,6 +58,17 @@ class Home(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(5)
 
+    def handle_one_request(self):
+        # Chromium may reset an unused localhost connection on shutdown.
+        # Once a request line arrives, keep reporting all handler failures.
+        self.raw_requestline = None
+        try:
+            super().handle_one_request()
+        except ConnectionResetError:
+            if self.raw_requestline is not None:
+                raise
+            self.close_connection = True
+
     def reply(self, status, content=b"", mime="text/plain", cookie=None, *, origin=None):
         self.send_response(status)
         self.send_header("Cache-Control", "no-store")
